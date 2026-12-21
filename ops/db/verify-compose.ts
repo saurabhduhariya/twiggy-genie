@@ -178,7 +178,9 @@ async function snapshot(db: NodeJS.ProcessEnv) {
       loadMigrations()[0]?.checksum,
       "Migration checksum mismatch",
     );
-    assert.equal(state?.migration_count, 1, "Expected exactly migration 001");
+    const migrations = loadMigrations().map(({ id, name, checksum }) => ({ id, name, checksum }));
+    assert.equal(state?.migration_count, migrations.length, "Expected all current migrations");
+    assert(isDeepStrictEqual(state?.migration_history, migrations), "Migration history mismatch");
     assert.equal(state?.restaurants, 120);
     assert.equal(state?.dishes, 3000);
     const rowVersionDigest = createHash("sha256")
@@ -268,6 +270,7 @@ try {
   const second = await snapshot(db);
   assert(isDeepStrictEqual(first, second), "Repeated seed changed persisted rows or row versions");
   run("pnpm", ["test:db"]);
+  run("pnpm", ["test:api"]);
   run("pnpm", ["check:mcp"]);
   run("pnpm", ["build"]);
   await verifyCompiledServer(db);

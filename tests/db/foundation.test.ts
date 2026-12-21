@@ -82,12 +82,19 @@ async function snapshot() {
 
 function temporaryMigrations(extra: string, changed = false) {
   const directory = mkdtempSync(join(tmpdir(), "twiggy-migration-test-"));
-  const original = readFileSync(join(migrationDirectory, "001_catalogue.sql"), "utf8");
-  writeFileSync(
-    join(directory, "001_catalogue.sql"),
-    changed ? `${original}\n-- drift\n` : original,
-  );
-  if (extra) writeFileSync(join(directory, "002_deliberate_failure.sql"), extra);
+  const migrations = loadMigrations();
+  for (const item of migrations) {
+    const original = readFileSync(join(migrationDirectory, item.name), "utf8");
+    writeFileSync(
+      join(directory, item.name),
+      changed && item.id === 1 ? `${original}\n-- drift\n` : original,
+    );
+  }
+  if (extra)
+    writeFileSync(
+      join(directory, `${String(migrations.length + 1).padStart(3, "0")}_deliberate_failure.sql`),
+      extra,
+    );
   return directory;
 }
 
@@ -126,16 +133,17 @@ const ready = { status: 200, body: { status: "ready" } };
 
 describe("actual PostgreSQL migration ledger", () => {
   it("applies once, records the file checksum and repeats without changes", async () => {
-    expect(await migrate(migration)).toEqual(["001_catalogue.sql"]);
+    const migrations = loadMigrations();
+    expect(await migrate(migration)).toEqual(migrations.map((item) => item.name));
     const initial = await ledger();
-    expect(initial).toEqual([
-      {
-        id: 1,
-        name: "001_catalogue.sql",
-        checksum: loadMigrations()[0]?.checksum,
+    expect(initial).toEqual(
+      migrations.map(({ id, name, checksum }) => ({
+        id,
+        name,
+        checksum,
         applied_at: expect.any(Date),
-      },
-    ]);
+      })),
+    );
     expect(await migrate(migration)).toEqual([]);
     expect(await ledger()).toEqual(initial);
     await expectLockReleased();
@@ -158,8 +166,8 @@ describe("actual PostgreSQL migration ledger", () => {
       expect(finished).toBe(0);
       await lock.query("COMMIT");
       const results = await Promise.all([a, b]);
-      expect(results.map((result) => result.length).sort()).toEqual([0, 1]);
-      expect(await ledger()).toHaveLength(1);
+      expect(results.map((result) => result.length).sort()).toEqual([0, loadMigrations().length]);
+      expect(await ledger()).toHaveLength(loadMigrations().length);
       await expectLockReleased();
     } finally {
       await lock.query("ROLLBACK");
@@ -192,7 +200,7 @@ describe("actual PostgreSQL migration ledger", () => {
       );
       expect(rows[0]).toEqual({ restaurants: null, probe: null, ledger: null });
       await expectLockReleased();
-      expect(await migrate(migration)).toEqual(["001_catalogue.sql"]);
+      expect(await migrate(migration)).toEqual(loadMigrations().map((item) => item.name));
     } finally {
       rmSync(directory, { recursive: true, force: true });
     }
@@ -205,7 +213,7 @@ describe("actual PostgreSQL migration ledger", () => {
       ["003_unknown.sql", "0".repeat(64)],
     );
     await expect(migrate(migration)).rejects.toThrow("Invalid migration history");
-    expect(await ledger()).toHaveLength(2);
+    expect(await ledger()).toHaveLength(loadMigrations().length + 1);
     await expectLockReleased();
   });
 });
@@ -386,6 +394,14 @@ describe("HTTP process liveness and bounded database readiness", () => {
     await migration.query("UPDATE twiggy.dishes SET price_paise=1 WHERE id='D0001'");
     expect(await httpStatus(runtime, "/readyz")).toEqual(unavailable);
     await migration.query("UPDATE twiggy.dishes SET price_paise=34300 WHERE id='D0001'");
+    expect(await httpStatus(runtime, "/readyz")).toEqual(ready);
+    await migration.query("UPDATE twiggy_meta.migrations SET checksum=$1 WHERE id=2", [
+      "0".repeat(64),
+    ]);
+    expect(await httpStatus(runtime, "/readyz")).toEqual(unavailable);
+    await migration.query("UPDATE twiggy_meta.migrations SET checksum=$1 WHERE id=2", [
+      loadMigrations()[1]?.checksum,
+    ]);
     expect(await httpStatus(runtime, "/readyz")).toEqual(ready);
     await migration.query("UPDATE twiggy_meta.migrations SET checksum=$1 WHERE id=1", [
       "0".repeat(64),

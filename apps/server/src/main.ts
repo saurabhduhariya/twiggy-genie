@@ -2,8 +2,11 @@ import express from "express";
 import { createPool } from "./db/pool.ts";
 import type { Pool } from "./db/pool.ts";
 import { isReady } from "./db/readiness.ts";
+import { settingsRouter } from "./http/settings.ts";
+import type { SettingsConfig } from "./http/settings.ts";
+import { supabaseVerifier } from "./auth/supabase.ts";
 
-export function createApp(pool?: Pool) {
+export function createApp(pool?: Pool, settings: SettingsConfig = {}) {
   const app = express();
   app.disable("x-powered-by");
   app.get("/healthz", (_req, res) => res.json({ status: "ok" }));
@@ -11,6 +14,7 @@ export function createApp(pool?: Pool) {
     const ready = await isReady(pool);
     res.status(ready ? 200 : 503).json({ status: ready ? "ready" : "unavailable" });
   });
+  app.use("/api", settingsRouter(pool, settings));
   return app;
 }
 
@@ -27,7 +31,21 @@ if (import.meta.main) {
       console.error("Database configuration unavailable");
     }
   }
-  const server = createApp(pool).listen(port, "127.0.0.1", () =>
+  const settings: SettingsConfig = {};
+  if (process.env.SUPABASE_URL || process.env.SUPABASE_PUBLISHABLE_KEY) {
+    try {
+      settings.verify = supabaseVerifier(
+        process.env.SUPABASE_URL ?? "",
+        process.env.SUPABASE_PUBLISHABLE_KEY ?? "",
+      );
+    } catch {
+      console.error("Auth configuration unavailable");
+    }
+  }
+  if (process.env.PUBLIC_ORIGIN) settings.publicOrigin = process.env.PUBLIC_ORIGIN;
+  if (process.env.ALLOWED_ORIGINS)
+    settings.allowedOrigins = process.env.ALLOWED_ORIGINS.split(",").map((value) => value.trim());
+  const server = createApp(pool, settings).listen(port, "127.0.0.1", () =>
     console.log(`Health endpoint listening on ${port}`),
   );
   const shutdown = () => {

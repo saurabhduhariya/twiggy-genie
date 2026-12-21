@@ -72,6 +72,7 @@ jobs:
       - run: pnpm db:seed --test
       - run: pnpm db:seed --test
       - run: pnpm test:db
+      - run: pnpm test:api
       - run: pnpm check:mcp
       - run: node packages/catalogue/src/audit.ts
   compose-verification:

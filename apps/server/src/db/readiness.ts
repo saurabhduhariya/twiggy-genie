@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from "node:util";
 import { loadMigrations } from "./migrate.ts";
 import type { Pool } from "./pool.ts";
 
@@ -18,6 +19,7 @@ export async function isReady(pool: Pool | undefined): Promise<boolean> {
         migration_checksum: string;
         migration_count: number;
         catalogue_digest: string;
+        migration_history: unknown;
       }>("SELECT * FROM twiggy.catalogue_readiness"),
       new Promise<never>((_, reject) => {
         timer = setTimeout(() => reject(new Error("Readiness timeout")), 2_000);
@@ -29,6 +31,10 @@ export async function isReady(pool: Pool | undefined): Promise<boolean> {
       row.dishes === 3000 &&
       row.migration_checksum === first.checksum &&
       row.migration_count === migrations.length &&
+      isDeepStrictEqual(
+        row.migration_history,
+        migrations.map(({ id, name, checksum }) => ({ id, name, checksum })),
+      ) &&
       row.catalogue_digest === catalogueDigest
     );
   } catch {

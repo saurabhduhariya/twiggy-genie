@@ -20,6 +20,7 @@
     "db:migrate": "node --env-file-if-exists=.env.db ops/db/cli.ts migrate",
     "db:seed": "node --env-file-if-exists=.env.db ops/db/cli.ts seed",
     "test:db": "node --env-file-if-exists=.env.db node_modules/vitest/vitest.mjs run tests/db",
+    "test:api": "node --env-file-if-exists=.env.db node_modules/vitest/vitest.mjs run tests/api",
     "check:mcp": "node apps/server/src/checks/mcp.ts"
   },
   "devDependencies": {
