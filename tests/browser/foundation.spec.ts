@@ -10,7 +10,7 @@ for (const width of [360, 1280]) {
     await page.setViewportSize({ width, height: 800 });
     await page.goto("/");
     await expect(page.getByText("Development mock")).toBeVisible();
-    await page.getByRole("button").press("Enter");
+    await page.getByRole("button", { name: "Suggest a vegetarian dish" }).press("Enter");
     await expect(page.getByRole("heading", { name: "Mysore Masala Dosa" })).toBeVisible();
     await expect(page.getByText(/₹343 · 37 min/)).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(

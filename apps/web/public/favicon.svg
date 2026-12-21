@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" fill="none">
+  <title>Twiggy Genie</title>
+  <rect width="32" height="32" rx="7" fill="#075b4e"/>
+  <rect x="6" y="5" width="20" height="22" rx="3" fill="#faf7ee"/>
+  <path d="M10 11h12M10 15.5h8" stroke="#152f2b" stroke-width="1.8" stroke-linecap="round"/>
+  <path d="M17 22c0-3.2 2.4-5.2 5.5-5.5-.3 3.1-2.3 5.5-5.5 5.5Z" fill="#b34809"/>
+  <path d="M10 20.5h4.5" stroke="#075b4e" stroke-width="1.8" stroke-linecap="round"/>
+</svg>

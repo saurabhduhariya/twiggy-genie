@@ -1,17 +1,36 @@
 import { useState } from "react";
 import type { Candidate, TwiggyTransport } from "@twiggy/contracts";
-import { scenarios } from "@twiggy/contracts/fixtures";
+import { address, profile, scenarios } from "@twiggy/contracts/fixtures";
+import { AppShell } from "../app/AppShell";
+import {
+  Alert,
+  BagIcon,
+  Badge,
+  Button,
+  Card,
+  Dialog,
+  Divider,
+  EmptyState,
+  ErrorState,
+  Input,
+  LoadingState,
+  SectionHeading,
+} from "../components";
 import { createPlayback } from "./playback";
 
-// C01 smoke consumer. No writes or approvals on mount.
+// R1 shell + preserved C01 M02 smoke consumer. No writes or approvals on mount.
 export function Demo() {
   const [busy, setBusy] = useState(false);
   const [choice, setChoice] = useState<Candidate>();
   const [message, setMessage] = useState("");
+  const [errorMessage, setErrorMessage] = useState("");
+  const [dialogOpen, setDialogOpen] = useState(false);
+
   async function play() {
     setBusy(true);
     setChoice(undefined);
     setMessage("");
+    setErrorMessage("");
     const client: TwiggyTransport = createPlayback(scenarios.M02);
     try {
       for await (const frame of client.turn({
@@ -23,35 +42,187 @@ export function Demo() {
           setChoice(frame.payload.prompt.candidates[0]);
       }
     } catch {
-      setMessage("Sample unavailable.");
+      setErrorMessage("Sample unavailable.");
     } finally {
       setBusy(false);
     }
   }
-  return (
-    <main>
-      <div className="mb-6 flex items-center justify-between gap-2 border-b border-teal-900/20 pb-4 text-xs font-bold tracking-wider uppercase">
-        <span>Bengaluru</span>
-        <span className="rounded bg-amber-100 px-3 py-1 text-amber-950">Development mock</span>
+
+  const cartPanel = (
+    <Card as="section" tone="elevated" aria-label="Cart summary panel">
+      <SectionHeading
+        title="Your cart"
+        subtitle={`Budget cap ₹${profile.budget} · ${address.city}`}
+        action={<Badge tone="neutral">0 items</Badge>}
+      />
+      <Divider />
+      <EmptyState
+        icon={<BagIcon size={22} />}
+        title="No dishes in your cart yet"
+        description="Cart editing, live totals, and checkout review will connect here in R4. No orders can be placed in R1."
+      />
+      <Divider />
+      <div className="flex items-center justify-between text-sm">
+        <span className="text-[var(--color-ink-muted)]">Estimated total</span>
+        <span className="tabular-price font-semibold text-[var(--color-ink)]">₹0</span>
       </div>
-      <h1>Twiggy Genie</h1>
-      <button type="button" onClick={play} disabled={busy}>
-        Suggest a vegetarian dish
-      </button>
-      <section aria-live="polite" className="mt-8">
-        <p>{message}</p>
-        {choice && (
-          <article className="mt-4 rounded-xl border border-teal-900/20 bg-white p-5">
-            <p className="text-sm text-teal-800">
-              {choice.restaurant.name} · {choice.restaurant.cuisine}
-            </p>
-            <h2 className="my-2 text-xl font-bold">{choice.dish.name}</h2>
-            <p>
-              ₹{choice.dish.pricePaise / 100} · {choice.dish.etaMinutes} min · Vegetarian
-            </p>
-          </article>
-        )}
-      </section>
-    </main>
+    </Card>
+  );
+
+  return (
+    <AppShell
+      activeRoute="chat"
+      locationLabel={address.city}
+      locationDetail={address.label}
+      modeBadge="Development mock"
+      cartSummary={{ itemCount: 0, totalLabel: "₹0" }}
+      cartPanel={cartPanel}
+    >
+      <div className="flex flex-col gap-6">
+        <header className="border-b border-[var(--color-border)] pb-4">
+          <div className="flex flex-wrap items-center gap-2">
+            <Badge tone="teal">Vegetarian</Badge>
+            <Badge tone="saffron">No peanuts</Badge>
+            <Badge tone="neutral">Budget ₹{profile.budget}</Badge>
+          </div>
+          <h1 className="mt-3 text-2xl font-bold leading-tight text-[var(--color-ink)] sm:text-3xl">
+            Twiggy Genie
+          </h1>
+          <p className="mt-1.5 max-w-2xl text-[0.9375rem] leading-relaxed text-[var(--color-ink-secondary)]">
+            Ask for dishes that fit your diet, allergens, and budget. Every cart edit and order
+            stays under your explicit approval.
+          </p>
+        </header>
+
+        <Card as="section" aria-labelledby="genie-workspace-heading">
+          <SectionHeading
+            title="Genie recommendation preview"
+            subtitle="Plays fixture M02 through TwiggyTransport without a backend or credentials."
+          />
+          <div id="genie-workspace-heading" className="sr-only">
+            Genie recommendation preview
+          </div>
+
+          <div className="mt-4 flex flex-wrap items-center gap-3">
+            <Button
+              variant="primary"
+              onClick={play}
+              loading={busy}
+              loadingLabel="Asking Genie…"
+            >
+              Suggest a vegetarian dish
+            </Button>
+            <Button variant="secondary" onClick={() => setDialogOpen(true)}>
+              Inspect dialog focus
+            </Button>
+          </div>
+
+          <section aria-live="polite" className="mt-5">
+            {busy && !message && (
+              <LoadingState label="Streaming scripted recommendation…" lines={2} />
+            )}
+
+            {errorMessage && (
+              <ErrorState title="Recommendation unavailable" description={errorMessage} />
+            )}
+
+            {message && (
+              <p className="rounded-[var(--radius-md)] border border-[var(--color-border)] bg-[var(--color-surface)] px-3.5 py-2.5 text-[0.9375rem] text-[var(--color-ink)]">
+                {message}
+              </p>
+            )}
+
+            {choice && (
+              <article className="mt-4 rounded-[var(--radius-lg)] border border-[var(--color-teal-border)] bg-[var(--color-surface-elevated)] p-4 sm:p-5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <p className="text-sm font-medium text-[var(--color-teal)]">
+                    {choice.restaurant.name} · {choice.restaurant.cuisine}
+                  </p>
+                  <Badge tone="success">Eligible</Badge>
+                </div>
+                <h2 className="mt-2 break-words text-xl font-bold text-[var(--color-ink)]">
+                  {choice.dish.name}
+                </h2>
+                <p className="tabular-price mt-1.5 text-[0.9375rem] font-medium text-[var(--color-ink-secondary)]">
+                  ₹{choice.dish.pricePaise / 100} · {choice.dish.etaMinutes} min · Vegetarian
+                </p>
+                <div className="mt-3 flex flex-wrap items-center gap-2">
+                  <Badge tone="neutral">Spice {choice.dish.spiceLevel}/5</Badge>
+                  <Badge tone="teal">
+                    {choice.dish.allergens.length === 0
+                      ? "No listed allergens"
+                      : `Allergens: ${choice.dish.allergens.join(", ")}`}
+                  </Badge>
+                </div>
+              </article>
+            )}
+          </section>
+        </Card>
+
+        <Card as="section" tone="paper" aria-label="Development UI state patterns">
+          <SectionHeading
+            title="Design system states"
+            subtitle="Development-only R1 presentation patterns for upcoming phases."
+            action={<Badge tone="neutral">R1 patterns</Badge>}
+          />
+          <Divider />
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <Alert tone="info" title="Informational">
+              Live chat streaming and tool traces arrive in R3.
+            </Alert>
+            <Alert tone="success" title="Success">
+              Dietary and allergen checks match your saved profile.
+            </Alert>
+            <Alert tone="warning" title="Attention">
+              Changing your delivery address invalidates active previews.
+            </Alert>
+            <Alert tone="error" title="Error">
+              Conflict or network errors never place an unconfirmed order.
+            </Alert>
+          </div>
+          <div className="mt-4 grid grid-cols-1 gap-4 sm:grid-cols-2">
+            <Input
+              label="Sample delivery note (disabled in R1)"
+              placeholder="Interactive forms arrive in R2"
+              hint="Demonstrates semantic label association and disabled styling."
+              disabled
+            />
+            <div className="flex flex-col justify-end gap-2">
+              <span className="text-[0.8125rem] font-semibold text-[var(--color-ink)]">
+                Button variants
+              </span>
+              <div className="flex flex-wrap gap-2">
+                <Button variant="secondary" size="sm" disabled>
+                  Secondary
+                </Button>
+                <Button variant="ghost" size="sm" disabled>
+                  Ghost
+                </Button>
+                <Button variant="destructive" size="sm" disabled>
+                  Destructive
+                </Button>
+              </div>
+            </div>
+          </div>
+        </Card>
+      </div>
+
+      <Dialog
+        open={dialogOpen}
+        onClose={() => setDialogOpen(false)}
+        title="Accessible dialog foundation"
+        description="Demonstrates R1 focus trapping, Escape dismissal, and focus restoration for future checkout and cancellation reviews."
+        footer={
+          <Button variant="primary" size="sm" onClick={() => setDialogOpen(false)}>
+            Close dialog
+          </Button>
+        }
+      >
+        <p className="text-sm leading-relaxed text-[var(--color-ink-secondary)]">
+          Press Tab to cycle focus inside this dialog, or press Escape to close it and return focus
+          to the triggering button.
+        </p>
+      </Dialog>
+    </AppShell>
   );
 }
