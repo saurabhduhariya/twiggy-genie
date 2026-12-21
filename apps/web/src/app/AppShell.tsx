@@ -139,7 +139,11 @@ export function AppShell({
 
           <div className="flex shrink-0 items-center gap-2">
             {headerActions}
-            {modeBadge && <Badge tone="saffron">{modeBadge}</Badge>}
+            {modeBadge && (
+              <span className={headerActions ? "hidden sm:inline-flex" : "inline-flex"}>
+                <Badge tone="saffron">{modeBadge}</Badge>
+              </span>
+            )}
             <IconButton
               label="Open navigation menu"
               variant="secondary"

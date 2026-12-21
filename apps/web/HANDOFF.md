@@ -43,3 +43,32 @@
 - **Regression evidence**:
   - Added 7 deterministic deferred-promise Vitest tests (`apps/web/src/auth/session-isolation.test.ts`) using an `AbortSignal`-ignoring transport and 5 interactive Playwright browser tests (`tests/browser/session-isolation.spec.ts`, dev-only `apps/web/src/dev/raceHarness.ts`).
   - Verified `pnpm lint` (62 files, 0 warnings), `pnpm typecheck`, `pnpm test` (58/58: 51 baseline + 7 new), `pnpm test:contracts` (29/29), `pnpm build`, `git diff --check`, and 21/21 Playwright browser tests (16 baseline + 5 new) via `/repl/tools/bin/chromium`.
+
+## R3 · Genie Chat and Streaming Experience
+
+- **Session preflight fixes**:
+  - Guarded `requestReset` in `apps/web/src/auth/sessionStore.ts` with `authOpSeq` so superseded password-reset requests reject with `{ kind: "aborted" }`.
+  - Made `SessionController.start()` safe after `dispose()` for React StrictMode double-effect mounts while keeping `generation` and `authOpSeq` monotonic.
+  - Added version-monotonic `applyCartSnapshot(snapshot, expectedGeneration)` and exposed `transport` + `createId` on `SessionContextValue` so chat stays strictly inside the existing session boundary.
+- **Stream reducer, controller & recovery** (`apps/web/src/chat/streamReducer.ts`, `apps/web/src/chat/chatController.ts`):
+  - Validates all 10 frozen `Frame` variants (`started`, `tool_started`, `tool_finished`, `delta`, `cart`, `preview`, `question`, `order`, `error`, `done`) via `Frame.safeParse`.
+  - Enforces `started` first (`seq === 1`, matching `requestId`/`conversationId`), contiguous `seq`, `turnId` correlation, exact-duplicate ignoring, conflicting-duplicate rejection, `tool_started`/`tool_finished` matching, ordered delta concatenation, and terminal prompt consistency.
+  - Handles interrupted streams (EOF before/after `started`, malformed frames, sequence gaps, `TURN_ALREADY_ACCEPTED`, `TURN_BUSY`, `VERSION_CONFLICT`, `Stop waiting`) strictly through documented read reconciliation (`lookupTurn` with bounded transient `NOT_FOUND` polling + `conversation` with bounded pending polling + `cart` on conflict codes) — never automatically replaying `POST /chat/turns`.
+  - Enforces one active turn per conversation, preserves drafts on recoverable pre-stream failures, binds `replyTo` when a server prompt is active, invalidates pending prompts on same-account profile/address changes, and ignores all late frames/reads after disposal even when `AbortSignal` is ignored.
+- **Kitchen Notebook chat UI & routing** (`apps/web/src/chat/ChatWorkspace.tsx`, `RecommendationCard.tsx`, `ToolTraceList.tsx`, `apps/web/src/navigation/router.ts`, `apps/web/src/app/GenieApp.tsx`):
+  - Implemented `/chat` and `/chat/:conversationId` (UUID-validated) restoration without duplicating turns or replaying messages.
+  - Added first-use empty state with clickable example prompts using the real submission path, compact expandable tool traces, INR-formatted read-only recommendation cards (clearly noting cart selection arrives in R4), clarification callouts, polite `aria-live` status announcements, smart scroll preservation, and plain-text rendering (zero `dangerouslySetInnerHTML`).
+  - Polished 360px mobile header layout in `AppShell.tsx` and subtitle word-wrapping in `ChatWorkspace.tsx` after visual screenshot inspection.
+- **Dev-only scenario instructions** (`pnpm dev:web:mock`, excluded from production bundle):
+  - `/?devScenario=r3-m02` — M02 vegetarian recommendation (`Suggest a vegetarian dish`)
+  - `/?devScenario=r3-m02-empty` — M02 empty results (`Dinner under ₹50`)
+  - `/?devScenario=r3-m02-clarify` — M02 clarification + follow-up (`Something nice` → `Mild South Indian`)
+  - `/?devScenario=r3-m03-allergen` — M03 allergen conflict + cart reconciliation (`Add Lemon Rice (Regular)`)
+  - `/?devScenario=r3-m03-budget` — M03 budget conflict + cart reconciliation (`Add two Mysore Masala Dosas`)
+  - `/?devScenario=r3-m07-provider` — M07 provider unavailable (`Show dinner`)
+  - `/?devScenario=r3-m07-lost` — M07 lost `started` frame → `lookupTurn` → `conversation` (`Show dinner`)
+  - `/?devScenario=r3-m07-partial` — M07 partial stream after `started` → `conversation` (`Show dinner`)
+  - `/chat/00000000-0000-4000-8000-000000000005?devScenario=r3-restore` — existing `/chat/:conversationId` restoration
+  - Toggle `Slow stream (350ms)` in the dev bar to observe live streaming and tool-call progress.
+- **Verification**:
+  - `pnpm install --frozen-lockfile`, `pnpm lint` (70 files, 0 warnings), `pnpm typecheck`, `pnpm test` (69/69: 58 prior + 2 preflight + 9 new R3), `pnpm test:contracts` (29/29), `pnpm build` (production bundle clean), `git diff --check`, and 27/27 Playwright browser tests (21 prior + 6 new R3) via `/repl/tools/bin/chromium`.

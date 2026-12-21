@@ -29,6 +29,8 @@ export type SessionSnapshot = {
 };
 
 export type SessionActions = {
+  transport: TwiggyTransport;
+  createId: () => string;
   signIn: (credentials: { email: string; password: string }) => Promise<Session>;
   signUp: (credentials: { email: string; password: string }) => Promise<Session>;
   signOut: () => Promise<void>;
@@ -47,6 +49,7 @@ export type SessionActions = {
   ) => Promise<Address>;
   archiveAddress: (id: string, version: number) => Promise<void>;
   loadCart: () => Promise<Cart | null>;
+  applyCartSnapshot: (snapshot: Cart, expectedGeneration: number) => void;
 };
 
 export type SessionController = SessionActions & {
@@ -265,6 +268,9 @@ export function createSessionController(
   }
 
   const controllerApi: SessionController = {
+    transport,
+    createId,
+
     getSnapshot() {
       return state;
     },
@@ -277,8 +283,10 @@ export function createSessionController(
     },
 
     start() {
-      if (started || disposed) return;
+      if (started && !disposed) return;
+      disposed = false;
       started = true;
+      unsubscribeTransport?.();
       unsubscribeTransport = transport.onSession((nextSession) => {
         if (disposed) return;
         if (sameSession(state.session, nextSession)) return;
@@ -291,6 +299,7 @@ export function createSessionController(
     dispose() {
       if (disposed) return;
       disposed = true;
+      started = false;
       authOpSeq += 1;
       generation += 1;
       unsubscribeTransport?.();
@@ -338,12 +347,14 @@ export function createSessionController(
 
     async requestReset(email) {
       if (disposed) throw ABORTED_TRANSPORT_ERROR;
+      abortSet(authControllers);
+      const opSeq = ++authOpSeq;
       const { controller, cleanup } = trackController(authControllers);
       try {
         await transport.requestReset(email, controller.signal);
-        if (disposed) throw ABORTED_TRANSPORT_ERROR;
+        if (disposed || opSeq !== authOpSeq) throw ABORTED_TRANSPORT_ERROR;
       } catch (err) {
-        if (disposed) throw ABORTED_TRANSPORT_ERROR;
+        if (disposed || opSeq !== authOpSeq) throw ABORTED_TRANSPORT_ERROR;
         throw err;
       } finally {
         cleanup();
@@ -468,13 +479,22 @@ export function createSessionController(
       try {
         const snapshot = await transport.cart(controller.signal);
         if (disposed || gen !== generation) throw ABORTED_TRANSPORT_ERROR;
-        updateState({ cart: snapshot });
+        if (!state.cart || snapshot.id !== state.cart.id || snapshot.version >= state.cart.version) {
+          updateState({ cart: snapshot });
+        }
         return snapshot;
       } catch (err) {
         if (disposed || gen !== generation) throw ABORTED_TRANSPORT_ERROR;
         throw err;
       } finally {
         cleanup();
+      }
+    },
+
+    applyCartSnapshot(snapshot, expectedGeneration) {
+      if (disposed || expectedGeneration !== generation) return;
+      if (!state.cart || snapshot.id !== state.cart.id || snapshot.version >= state.cart.version) {
+        updateState({ cart: snapshot });
       }
     },
   };

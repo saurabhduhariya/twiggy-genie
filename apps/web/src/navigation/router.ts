@@ -1,4 +1,4 @@
-import type { Profile, Session } from "@twiggy/contracts";
+import { Id, type Profile, type Session } from "@twiggy/contracts";
 import type { AppPath } from "./routes";
 
 export type ProfileLoadStatus = "idle" | "loading" | "ready" | "setupRequired" | "error";
@@ -9,10 +9,29 @@ export type ResolvedView =
   | { kind: "route"; path: AppPath };
 
 const PUBLIC_PATHS = new Set<AppPath>(["/login", "/signup", "/reset"]);
-const PROTECTED_PATHS = new Set<AppPath>(["/chat", "/profile", "/orders", "/settings/mcp"]);
+const STATIC_PROTECTED_PATHS = new Set<AppPath>(["/chat", "/profile", "/orders", "/settings/mcp"]);
+
+export function extractChatConversationId(path: AppPath): string | null {
+  if (!path.startsWith("/chat/")) return null;
+  const candidate = path.slice("/chat/".length);
+  const parsed = Id.safeParse(candidate);
+  return parsed.success ? parsed.data : null;
+}
+
+export function isProtectedPath(path: AppPath): boolean {
+  return STATIC_PROTECTED_PATHS.has(path) || extractChatConversationId(path) !== null;
+}
 
 export function normalizePathname(pathname: string): AppPath {
   const cleaned = pathname.replace(/\/+$/, "") || "/";
+  if (cleaned.startsWith("/chat/")) {
+    const candidate = cleaned.slice("/chat/".length);
+    const parsed = Id.safeParse(candidate);
+    if (parsed.success) {
+      return `/chat/${parsed.data}`;
+    }
+    return "/chat";
+  }
   switch (cleaned) {
     case "/login":
     case "/signup":
@@ -66,7 +85,7 @@ export function resolveEffectiveRoute(
     return { kind: "route", path: "/setup" };
   }
 
-  if (PROTECTED_PATHS.has(requestedPath)) {
+  if (isProtectedPath(requestedPath)) {
     return { kind: "route", path: requestedPath };
   }
   return { kind: "route", path: "/chat" };

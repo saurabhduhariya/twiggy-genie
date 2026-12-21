@@ -25,8 +25,20 @@ import {
   r2Scenarios,
   type DevScenarioId,
 } from "./r2Scenarios";
+import {
+  R3_RESTORE_CONVERSATION_ID,
+  R3_SCENARIO_OPTIONS,
+  r3Scenarios,
+  type R3ScenarioId,
+} from "./r3Scenarios";
 
-function readInitialScenario(): DevScenarioId | "race-isolation" {
+type AllDevScenarioId = DevScenarioId | R3ScenarioId | "race-isolation";
+
+function isR3Scenario(id: string | null): id is R3ScenarioId {
+  return id !== null && Object.hasOwn(r3Scenarios, id);
+}
+
+function readInitialScenario(): AllDevScenarioId {
   if (typeof window === "undefined") return "smoke-m02";
   const param = new URLSearchParams(window.location.search).get("devScenario");
   if (
@@ -39,7 +51,24 @@ function readInitialScenario(): DevScenarioId | "race-isolation" {
   ) {
     return param;
   }
+  if (isR3Scenario(param)) {
+    return param;
+  }
   return "smoke-m02";
+}
+
+function withStreamDelay(transport: TwiggyTransport, delayMs: number): TwiggyTransport {
+  if (delayMs <= 0) return transport;
+  return {
+    ...transport,
+    async *turn(input, signal) {
+      for await (const frame of transport.turn(input, signal)) {
+        await new Promise((resolve) => setTimeout(resolve, delayMs));
+        if (signal?.aborted) throw { kind: "aborted" };
+        yield frame;
+      }
+    },
+  };
 }
 
 function SmokeM02View() {
@@ -285,17 +314,23 @@ function RaceIsolationHarness() {
 
 // Development-only mock harness. Excluded from production bundle by Vite plugin.
 export function Demo() {
-  const [scenario, setScenario] = useState<DevScenarioId | "race-isolation">(readInitialScenario);
+  const [scenario, setScenario] = useState<AllDevScenarioId>(readInitialScenario);
   const [runNonce, setRunNonce] = useState(0);
+  const [slowStream, setSlowStream] = useState(false);
 
   const activeTransport = useMemo(() => {
     if (scenario === "smoke-m02" || scenario === "race-isolation") return null;
     void runNonce;
-    return createPlayback(r2Scenarios[scenario]);
-  }, [scenario, runNonce]);
+    const base = isR3Scenario(scenario)
+      ? createPlayback(r3Scenarios[scenario])
+      : createPlayback(r2Scenarios[scenario]);
+    return slowStream ? withStreamDelay(base, 350) : base;
+  }, [scenario, runNonce, slowStream]);
 
   const activeCreateId = useMemo(() => {
-    if (scenario === "smoke-m02" || scenario === "race-isolation") return undefined;
+    if (scenario === "smoke-m02" || scenario === "race-isolation" || isR3Scenario(scenario)) {
+      return undefined;
+    }
     void runNonce;
     return deterministicIdFactory(scenario);
   }, [scenario, runNonce]);
@@ -304,7 +339,11 @@ export function Demo() {
     return <RaceIsolationHarness />;
   }
 
-  function selectScenario(next: DevScenarioId) {
+  const r3Meta = isR3Scenario(scenario)
+    ? R3_SCENARIO_OPTIONS.find((opt) => opt.id === scenario)
+    : undefined;
+
+  function selectScenario(next: AllDevScenarioId) {
     setScenario(next);
     setRunNonce((n) => n + 1);
     if (typeof window !== "undefined") {
@@ -314,7 +353,14 @@ export function Demo() {
         url.pathname = "/";
       } else {
         url.searchParams.set("devScenario", next);
-        url.pathname = next === "reset" ? "/reset" : "/chat";
+        url.pathname =
+          next === "reset"
+            ? "/reset"
+            : next === "profile-edit" || next === "stale-conflict"
+              ? "/profile"
+              : next === "r3-restore"
+                ? `/chat/${R3_RESTORE_CONVERSATION_ID}`
+                : "/chat";
       }
       window.history.replaceState(null, "", url.toString());
     }
@@ -327,7 +373,7 @@ export function Demo() {
         className="border-b border-[var(--color-saffron-border)] bg-[var(--color-saffron-soft)] px-3 py-2 text-xs text-[var(--color-saffron-ink)]"
       >
         <div className="mx-auto flex max-w-[var(--shell-max-width)] flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <span className="font-bold tracking-wide uppercase">Dev-only scenario</span>
             <label htmlFor="dev-scenario-select" className="sr-only">
               Select scenario
@@ -335,7 +381,7 @@ export function Demo() {
             <select
               id="dev-scenario-select"
               value={scenario}
-              onChange={(e) => selectScenario(e.target.value as DevScenarioId)}
+              onChange={(e) => selectScenario(e.target.value as AllDevScenarioId)}
               className="min-h-8 rounded-[var(--radius-sm)] border border-[var(--color-saffron-border)] bg-[var(--color-surface-elevated)] px-2 py-1 text-xs font-semibold text-[var(--color-ink)]"
             >
               {DEV_SCENARIO_OPTIONS.map((opt) => (
@@ -343,7 +389,22 @@ export function Demo() {
                   {opt.label}
                 </option>
               ))}
+              {R3_SCENARIO_OPTIONS.map((opt) => (
+                <option key={opt.id} value={opt.id}>
+                  {opt.label}
+                </option>
+              ))}
             </select>
+            {isR3Scenario(scenario) && (
+              <label className="inline-flex items-center gap-1.5 font-semibold">
+                <input
+                  type="checkbox"
+                  checked={slowStream}
+                  onChange={(e) => setSlowStream(e.target.checked)}
+                />
+                <span>Slow stream (350ms)</span>
+              </label>
+            )}
           </div>
           {scenario !== "smoke-m02" && (
             <button
@@ -364,13 +425,16 @@ export function Demo() {
           key={`${scenario}-${runNonce}`}
           transport={activeTransport}
           {...(activeCreateId ? { createId: activeCreateId } : {})}
+          {...(r3Meta ? { chatExamples: r3Meta.examples } : {})}
           modeBadge="Development mock"
           initialPath={
             scenario === "reset"
               ? "/reset"
               : scenario === "profile-edit" || scenario === "stale-conflict"
                 ? "/profile"
-                : "/chat"
+                : scenario === "r3-restore"
+                  ? `/chat/${R3_RESTORE_CONVERSATION_ID}`
+                  : "/chat"
           }
           syncHistory={true}
         />

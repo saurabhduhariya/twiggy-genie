@@ -1,5 +1,7 @@
 export type AppRouteId = "chat" | "orders" | "profile" | "mcp";
 
+export type ChatConversationPath = `/chat/${string}`;
+
 export type AppPath =
   | "/login"
   | "/signup"
@@ -8,6 +10,7 @@ export type AppPath =
   | "/setup"
   | "/profile"
   | "/chat"
+  | ChatConversationPath
   | "/orders"
   | "/settings/mcp";
 

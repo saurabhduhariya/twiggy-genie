@@ -49,6 +49,8 @@ export function SessionProvider({
   const value = useMemo<SessionContextValue>(
     () => ({
       ...snapshot,
+      transport: controller.transport,
+      createId: controller.createId,
       signIn: controller.signIn,
       signUp: controller.signUp,
       signOut: controller.signOut,
@@ -61,6 +63,7 @@ export function SessionProvider({
       replaceAddress: controller.replaceAddress,
       archiveAddress: controller.archiveAddress,
       loadCart: controller.loadCart,
+      applyCartSnapshot: controller.applyCartSnapshot,
     }),
     [snapshot, controller],
   );

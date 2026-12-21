@@ -405,4 +405,49 @@ describe("R2.1 asynchronous session isolation", () => {
     expect(notifications).toBe(0);
     expect(ctrl.getSnapshot().session).toBe("loading");
   });
+
+  it("8. (R3 preflight) rejects superseded requestReset after a session transition", async () => {
+    const mock = createAbortIgnoringTransport();
+    const ctrl = createSessionController(mock.transport);
+    ctrl.start();
+
+    must(mock.queues.session[0]).resolve({ state: "anonymous" });
+    await flushMicrotasks();
+
+    const resetP = ctrl.requestReset("a@example.invalid");
+    mock.emitSession({ state: "authenticated", email: "b@example.invalid" });
+    await flushMicrotasks();
+
+    must(mock.queues.requestReset[0]).resolve(undefined);
+    await expect(resetP).rejects.toEqual({ kind: "aborted" });
+
+    ctrl.dispose();
+  });
+
+  it("9. (R3 preflight) supports React StrictMode start -> dispose -> start lifecycle cleanly", async () => {
+    const mock = createAbortIgnoringTransport();
+    const ctrl = createSessionController(mock.transport);
+
+    // StrictMode mount 1 -> cleanup -> mount 2
+    ctrl.start();
+    const firstSessionCall = must(mock.queues.session[0]);
+    ctrl.dispose();
+    expect(mock.listenerCount()).toBe(0);
+
+    ctrl.start();
+    expect(mock.listenerCount()).toBe(1);
+    const secondSessionCall = must(mock.queues.session[1]);
+
+    // Pre-dispose session response must remain ignored
+    firstSessionCall.resolve({ state: "authenticated", email: "stale@example.invalid" });
+    await flushMicrotasks();
+    expect(ctrl.getSnapshot().session).toBe("loading");
+
+    // Second mount's session response applies normally
+    secondSessionCall.resolve({ state: "anonymous" });
+    await flushMicrotasks();
+    expect(ctrl.getSnapshot().session).toEqual({ state: "anonymous" });
+
+    ctrl.dispose();
+  });
 });

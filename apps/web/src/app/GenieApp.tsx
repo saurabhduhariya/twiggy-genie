@@ -19,11 +19,16 @@ import {
   LoadingState,
   SectionHeading,
 } from "../components";
-import { normalizePathname, resolveEffectiveRoute } from "../navigation/router";
+import { ChatWorkspace, type ChatExamplePrompt } from "../chat/ChatWorkspace";
+import {
+  extractChatConversationId,
+  normalizePathname,
+  resolveEffectiveRoute,
+} from "../navigation/router";
 import { R2_NAV_ITEMS, type AppPath } from "../navigation/routes";
 import { ProfileScreen } from "../profile/ProfileScreen";
 import { SetupScreen } from "../profile/SetupScreen";
-import { formatBudgetInr, getAllergenLabel, getDietLabel } from "../profile/validation";
+import { formatBudgetInr } from "../profile/validation";
 import { AppShell } from "./AppShell";
 
 type GenieAppProps = {
@@ -32,26 +37,30 @@ type GenieAppProps = {
   modeBadge?: string;
   initialPath?: AppPath;
   syncHistory?: boolean;
+  chatExamples?: readonly ChatExamplePrompt[];
 };
 
 function ProtectedWorkspace({
   path,
   onNavigate,
   modeBadge,
+  chatExamples,
 }: {
-  path: "/chat" | "/profile" | "/orders" | "/settings/mcp";
+  path: "/chat" | `/chat/${string}` | "/profile" | "/orders" | "/settings/mcp";
   onNavigate: (next: AppPath) => void;
   modeBadge?: string;
+  chatExamples?: readonly ChatExamplePrompt[];
 }) {
-  const { session, profile, addresses, cart, loadCart, signOut } = useSession();
+  const { profile, addresses, cart, loadCart, signOut } = useSession();
   const [cartBusy, setCartBusy] = useState(false);
   const [cartError, setCartError] = useState<string | null>(null);
   const [signOutBusy, setSignOutBusy] = useState(false);
 
-  const userEmail = session !== "loading" && session.state === "authenticated" ? session.email : "";
   const activeAddress = addresses.find((a) => a.id === profile?.addressId) ?? null;
   const locationLabel = activeAddress?.city ?? "Saved address";
   const locationDetail = activeAddress?.label;
+  const conversationId = extractChatConversationId(path);
+  const isChatPath = path === "/chat" || conversationId !== null;
 
   const itemCount = cart?.items.reduce((sum, item) => sum + item.quantity, 0) ?? 0;
   const totalLabel = cart ? `₹${(cart.totalPaise / 100).toLocaleString("en-IN")}` : "₹0";
@@ -172,45 +181,17 @@ function ProtectedWorkspace({
     >
       {path === "/profile" ? (
         <ProfileScreen />
-      ) : path === "/chat" ? (
-        <div className="flex flex-col gap-6">
-          <header className="border-b border-[var(--color-border)] pb-4">
-            <div className="flex flex-wrap items-center gap-2">
-              {profile && <Badge tone="teal">{getDietLabel(profile.diet)}</Badge>}
-              {profile?.allergens.map((a) => (
-                <Badge key={a} tone="saffron">
-                  No {getAllergenLabel(a)}
-                </Badge>
-              ))}
-              {profile && <Badge tone="neutral">{formatBudgetInr(profile.budget)}</Badge>}
-            </div>
-            <h1 className="mt-3 text-2xl font-bold leading-tight text-[var(--color-ink)] sm:text-3xl">
-              Twiggy Genie
-            </h1>
-            <p className="mt-1.5 break-all text-sm text-[var(--color-ink-secondary)]">
-              Signed in as <strong className="text-[var(--color-ink)]">{userEmail}</strong>. Your
-              dietary and delivery profile is active.
-            </p>
-          </header>
-
-          <Card as="section">
-            <SectionHeading
-              title="Genie chat workspace"
-              subtitle="Streaming conversation, tool traces, and recommendations connect in R3."
-              action={
-                <Button variant="secondary" size="sm" onClick={() => onNavigate("/profile")}>
-                  Edit profile
-                </Button>
-              }
-            />
-            <Divider />
-            <Alert tone="info" title="Account ready for R3">
-              Your profile (version {profile?.version ?? 0}) is loaded and isolated to your active
-              session. Use Profile in the navigation bar to update restrictions or manage delivery
-              addresses.
-            </Alert>
-          </Card>
-        </div>
+      ) : isChatPath ? (
+        <ChatWorkspace
+          initialConversationId={conversationId}
+          onConversationIdChange={(nextConvId) => {
+            const target: AppPath = `/chat/${nextConvId}`;
+            if (path !== target) {
+              onNavigate(target);
+            }
+          }}
+          {...(chatExamples ? { examples: chatExamples } : {})}
+        />
       ) : (
         <Card as="section">
           <SectionHeading
@@ -219,7 +200,7 @@ function ProtectedWorkspace({
           />
           <Divider />
           <Alert tone="info">
-            This screen is planned for R5 and is unavailable in R2.
+            This screen is planned for R5 and is unavailable in R3.
           </Alert>
         </Card>
       )}
@@ -231,10 +212,12 @@ function GenieRouter({
   initialPath,
   syncHistory,
   modeBadge,
+  chatExamples,
 }: {
   initialPath?: AppPath;
   syncHistory: boolean;
   modeBadge?: string;
+  chatExamples?: readonly ChatExamplePrompt[];
 }) {
   const { session, sessionGeneration, profile, profileStatus, profileError, reloadProfile, signOut } =
     useSession();
@@ -325,16 +308,14 @@ function GenieRouter({
       );
     case "/setup":
       return <SetupScreen key={sessionGeneration} {...(modeBadge ? { modeBadge } : {})} />;
-    case "/profile":
-    case "/chat":
-    case "/orders":
-    case "/settings/mcp":
+    default:
       return (
         <ProtectedWorkspace
           key={sessionGeneration}
-          path={resolved.path}
+          path={resolved.path as "/chat" | `/chat/${string}` | "/profile" | "/orders" | "/settings/mcp"}
           onNavigate={navigate}
           {...(modeBadge ? { modeBadge } : {})}
+          {...(chatExamples ? { chatExamples } : {})}
         />
       );
   }
@@ -346,6 +327,7 @@ export function GenieApp({
   modeBadge,
   initialPath,
   syncHistory = true,
+  chatExamples,
 }: GenieAppProps) {
   return (
     <SessionProvider transport={transport} {...(createId ? { createId } : {})}>
@@ -353,6 +335,7 @@ export function GenieApp({
         syncHistory={syncHistory}
         {...(initialPath ? { initialPath } : {})}
         {...(modeBadge ? { modeBadge } : {})}
+        {...(chatExamples ? { chatExamples } : {})}
       />
     </SessionProvider>
   );
