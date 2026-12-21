@@ -1,8 +1,51 @@
 # Twiggy Genie
 
-Design review · India AI Open, Round 2. Only source materials and planning documents exist. No runnable service, deployment, model scores or verified client demo yet.
+India AI Open, Round 2 · C01. Runnable development fixture shell, shared browser contracts and Express process health only. Commerce, Auth, MCP, live Genie, deployment and evaluation results are pending.
 
 Start with [architecture](ARCHITECTURE.md), [brief](docs/problem_breif.md), [catalogue audit](docs/01-DATASET-ANALYSIS.md), [coverage](docs/REQUIREMENTS-TRACEABILITY.md) and [phase gates](docs/13-IMPLEMENTATION-PLAN.md). [Progress](docs/PROGRESS.md) tracks blockers. The preliminary research is background.
+
+## Start the shared foundation
+
+Use Node 24.24.0 and pnpm 12.30.1. With those versions on PATH, run from the repository root. No .env, database or provider account is required.
+
+```sh
+pnpm install --frozen-lockfile
+pnpm dev:web:mock
+```
+
+Open the Vite preview (local default http://127.0.0.1:5173) and press **Suggest a vegetarian dish**. The development-only shell plays M02. No real order is possible. In a second terminal run `pnpm dev:server` for GET http://127.0.0.1:3000/healthz. A production build deliberately shows a connection-unavailable state until 05B.
+
+### Portable Linux x64 bootstrap
+
+For a fresh Linux x64 glibc shell with npm, including a compatible Replit workspace, use this session-local setup before the commands above. Repeat the PATH export in each shell. This installs no project dependencies outside the lockfile.
+
+```sh
+tools="$(mktemp -d)"
+npm install --prefix "$tools" --no-audit --no-fund --ignore-scripts node-linux-x64@24.24.0 pnpm@12.30.1
+export PATH="$tools/node_modules/.bin:$PATH"
+node --version
+pnpm --version
+```
+
+Verify the platform and versions before R1. Replit itself has not been accessed. Vite uses REPLIT_DEV_DOMAIN when supplied by the development environment. Keep preview private. Avoid importing platform-generated manifests or lockfiles.
+
+### Verify locally
+
+```sh
+pnpm exec playwright install chromium --only-shell
+pnpm lint
+pnpm typecheck
+pnpm test
+pnpm test:contracts
+pnpm build
+pnpm test:web:mock
+```
+
+The last command starts its own servers on ports 5173, 4173 and 3101. Stop any conflicting servers first. Chromium needs Linux browser libraries. CI provisions these with Playwright. Production graph validation runs during Vite build.
+
+### Frontend handoff
+
+Read the [parallel gate](docs/parallel/PARALLEL-IMPLEMENTATION-PLAN.md) before the [Replit prompt](docs/parallel/REPLIT-STARTER-PROMPT.md). Import runtime schemas and inferred types from `@twiggy/contracts/browser` and `TwiggyTransport` from `@twiggy/contracts/port`. The `http` map holds browser REST paths relative to /api and validated, decoded inputs. The corresponding `operations` entries define positional argument tuples and outputs (one frame per stream result). Only development modules may import `@twiggy/contracts/fixtures`. Use createPlayback(scenarios.M06) for a fresh two-approval script, never to accept arbitrary orders. Scripts expect the exact actions in the [fixture catalogue](packages/contracts/src/fixtures/index.ts). Use exported now for the frozen fixture clock. M08gap deliberately injects a duplicate and gap.
 
 ## Test access once deployed
 

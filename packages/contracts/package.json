@@ -1,0 +1,15 @@
+{
+  "name": "@twiggy/contracts",
+  "version": "1.0.0",
+  "type": "module",
+  "private": true,
+  "exports": {
+    ".": "./src/index.ts",
+    "./browser": "./src/index.ts",
+    "./port": "./src/port.ts",
+    "./fixtures": "./src/fixtures/index.ts"
+  },
+  "dependencies": {
+    "zod": "4.6.7"
+  }
+}
