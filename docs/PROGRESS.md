@@ -118,3 +118,27 @@ Exact backend additions pg 8.23.1, @types/pg 8.23.1 (development), @modelcontext
 Reviewed all changed paths. Contracts tree `b8754f1a49500c788b09af13dab29243d4538d0b`, dataset tree `30ac439fa2c098e9393546180d1a0c696c84b669`, web tree `d5a26c8fac19ae6f8fe3e12a6582f312fc766992` and browser test tree `bf81969b387b2de47dd3313c9862e490382ebc43` match C02. No generated credentials or secret patterns found in changed files. No frontend-owned changes or future migrations. No publication, branch merge or hosted service changes.
 
 Remaining gate requirement is successful pnpm db:up with the actual local Compose environment. The standalone engine evidence does not establish Compose startup or managed Supabase parity, and the hosted C03 workflow remains pending. Keep the implementation uncommitted until mandatory verification passes. Stop before C04.
+
+## C03 · focused Compose gate closure preparation · 2026-12-21
+
+**C03 NO-GO. Phase 00 NO-GO until hosted Compose verification passes.** Owner published implementation checkpoint `ba8302f095b6f16edb8017938bb7980eaf3092d3` and authorized preparation of the focused verification change. Clean local feature/commerce-mcp and fetched upstream matched that SHA with F ancestry. Contract revision 1 and frozen tree `b8754f1a49500c788b09af13dab29243d4538d0b`. [Hosted checkpoint workflow](https://github.com/saurabhduhariya/twiggy-genie/actions/runs/50848194175) completed successfully, including the [foundation job](https://github.com/saurabhduhariya/twiggy-genie/actions/runs/50848194175/job/156937907580) and [database job](https://github.com/saurabhduhariya/twiggy-genie/actions/runs/50848194175/job/156937907891). The latter uses a service container. Actual Compose startup remains the sole missing gate evidence.
+
+[CI](../.github/workflows/ci.yml) adds the dedicated compose-verification job on a fresh Ubuntu 24.04 hosted runner, with pinned toolchain, frozen install and a per-run Compose project name. Both previous jobs are preserved verbatim. [Compose verifier](../ops/db/verify-compose.ts) checks the actual Docker CLI, daemon and Compose plugin, executes the unmodified pnpm db:up command, verifies generated credential files are ignored/untracked and mode 0600, masks values and rejects any credential-bearing command output before printing it. No credential files or raw command logs are uploaded. It checks the two exact project containers are running and healthy, verifies the disposable marker and pinned PostgreSQL 17.12 engine, runs pnpm db:migrate and both pnpm db:seed commands with full-row source parity, ledger checksum, counts, digest and row-version equality, then pnpm test:db, pnpm check:mcp and pnpm build. The compiled server must return HTTP 200 on /healthz and /readyz and terminate gracefully. An always-run cleanup step removes only the unique project containers, networks and volumes, checks no labeled resources remain and removes the generated credential files even if verification fails.
+
+**Actual local verification.** Rechecked Docker CLI 29.10.2 outside the sandbox, with no daemon socket and no Compose plugin. Retried pnpm db:up, exit 1 with `docker: unknown command: docker compose`. No local Compose resource was started. The dedicated job cannot run against the published checkpoint until the verification commit is authorized for publication. Its hosted service health, startup, log checks and cleanup remain unexecuted.
+
+|Command|Actual result|
+|---|---|
+|pnpm install --frozen-lockfile|Pass, Node 24.24.0 and pnpm 12.30.1|
+|pnpm lint|Pass, 40 files, zero warnings after verifier correction|
+|pnpm typecheck|Pass|
+|pnpm test|95 passed, 0 failed/skipped|
+|pnpm test:contracts|29 included in 95, passed|
+|pnpm test:db|30 passed, 0 failed/skipped, existing guarded temporary PostgreSQL 17.12 cluster restarted for regression and stopped afterward|
+|pnpm build|Pass|
+|DATABASE_URL= pnpm test:web:mock|4 passed, 0 failed/skipped|
+|node packages/catalogue/src/audit.ts|Pass, same digest and 120/3000/40 counts|
+|pnpm check:mcp|Pass|
+|git diff --check|Pass|
+
+129 distinct regression tests passed. Existing standalone PostgreSQL evidence remains valid and distinct from Compose acceptance. Workflow YAML parsed and existing job definitions compared equal. The generated local credential files are ignored and untracked. Contracts, original dataset, frontend paths, all tests, database implementation and lockfile match the published checkpoint. Only the verification workflow, verifier and this progress entry are in the local candidate commit. No push or merge authorized. Await authorization to publish the candidate and verify the hosted job before declaring either gate GO.
