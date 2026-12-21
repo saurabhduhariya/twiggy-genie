@@ -48,3 +48,73 @@ The C02 checklist requires preparing a seed transaction. seed(client) audits bef
 |git diff --check|Pass|
 
 99 distinct tests passed (38 C01 + 61 C02). [Catalogue tests](../packages/catalogue/test/catalogue.test.ts) verify official records, repeatability including reversed input, corrupt digest, CSV allergen and monetary drift, missing/duplicate/invalid fields, paise boundaries and seed command failure handling. Initial sandbox denied Node subprocess launch, so local unzip and browser checks ran with authorized permissions. Initial typecheck needed explicit TS-extension support and first test run expected the wrong duplicate row; corrected before final run. Later lint warnings resolved. No live suites or database scripts available/required during C02. Source dataset, contracts, apps/web and browser paths, all manifests and lockfile match F. Dataset tree `30ac439fa2c098e9393546180d1a0c696c84b669`, lock blob `936a1ae00787f1c87a97832bc398a00f82fa758f`. No secrets or provider calls. Review C03 separately before any database setup.
+
+## C03 · PostgreSQL foundation and Phase 00 review · 2026-12-21
+
+**C03 NO-GO. Phase 00 NO-GO.** Implementation and actual PostgreSQL checks passed. The required Compose startup command remains blocked by the local Docker environment, so no C03 completion commit was made. All changes are preserved in the backend working tree. Hosted C03 CI awaits authorized publication after the gate is resolved.
+
+### Preflight and runtime
+
+Owner approved C02 `41aee7cbc0bfb1ed407b4c29afe0555a99ab9635`. The clean backend branch and fetched upstream matched that commit, directly descending from F `a3295f060f97fc2f1c71d856f27ffce4edc3ca95`. Contract revision 1, tree `b8754f1a49500c788b09af13dab29243d4538d0b`. [C02 hosted CI](https://github.com/saurabhduhariya/twiggy-genie/actions/runs/50842818395) completed successfully. The independent frontend tracking reference advanced on fetch, with no merge or frontend changes.
+
+Linux x64, Node 24.24.0, pnpm 12.30.1, Docker CLI 29.10.2. Available disk 23 GiB, temporary filesystem 2.8 GiB at preflight. No local PostgreSQL binaries or psql initially present. Docker Compose is absent and the daemon socket /var/run/docker.sock does not exist, confirmed outside the sandbox. The required pnpm db:up exits 1 with `docker: unknown command: docker compose`. The official PostgreSQL 17.12 image registry manifest digest `sha256:1b1eb5b6a5814539681da4115da7c68dba070af277f94e0a771b05d3b2ff4b3a` was verified and pinned. Compose YAML parses, but image pull, container startup and health checks could not execute.
+
+To obtain actual database evidence, unpacked the temporary Linux binary archive @embedded-postgres/linux-x64@17.12.0-beta.19 under /tmp/twiggy-c03-pg, hydrated its packaged symlinks and confirmed the running engine PostgreSQL **17.12**. Initialized two password-authenticated clusters on 127.0.0.1 ports 55432 and 55433, bootstrapped the same local roles and schemas and exercised the public commands against them. No system package, Docker setting, OS permission, repository dependency or hosted infrastructure was changed for this temporary runtime. Both clusters stopped gracefully after verification, freeing their ports. Their data remains under /tmp for inspection. Generated local credential files are ignored with mode 0600. The runtime file contains only the restricted runtime URL.
+
+### Database implementation and privileges
+
+[Compose](../compose.yaml), [local runbook](../README.md#local-postgresql-foundation) and [migration 001](../db/migrations/001_catalogue.sql) implement the documented catalogue foundation. The only catalogue tables are twiggy.restaurants and twiggy.dishes. Required identifiers, relationships, indexes, non-null fields, bounds, enums, Jain/veg rule, array integrity, quantity-independent integer paise prices, deletion restrictions and original descriptions are preserved. twiggy.serving_restaurants excludes descriptions, twiggy.serving_dishes contains structured dish facts. The narrowly scoped twiggy.catalogue_readiness view supplies counts, migration checksum/count and full persisted data digest. Readiness returns only generic HTTP 200/503 statuses. Credential-free health remains HTTP 200.
+
+|Role|Permitted local responsibilities|Restrictions verified|
+|---|---|---|
+|twiggy_bootstrap|Database administration, role/schema bootstrap, disposable marker ownership|Used only for local bootstrap and authorized test setup|
+|twiggy_migrator|Private schema ownership, DDL, ledger and seed transaction|Non-superuser, no database or role creation, no elevated membership|
+|twiggy_runtime|SELECT on two serving views and integrity view|Base-table reads, raw descriptions, inserts, updates, deletes, truncation, DDL, temporary tables, ledger/marker access and SET ROLE denied|
+|PUBLIC, anon, authenticated where present|No private schema grant|Bootstrap revokes database/public schema access and relevant private grants; platform roles absent in the local standalone clusters|
+
+[Pool and transaction](../apps/server/src/db/pool.ts) validates role-aware URLs, caps connections at five, bounds queries and connection waits, rolls back on failure and releases clients. Runtime statements are bounded to one second, readiness has a two-second deadline. Runtime credentials are separated from bootstrap and migration credentials. [Migration engine](../apps/server/src/db/migrate.ts) reads contiguous ordered files, computes SHA-256, takes a transaction advisory lock and records each applied migration with identifier, filename, checksum and timestamp in twiggy_meta.migrations. Wrong checksum or divergent history reject the operation; failed SQL rolls back DDL and ledger together. Actual clean, repeated, simultaneous and rollback migration tests passed. Ledger contains one entry, `001_catalogue.sql`, SHA-256 `0c59c0523c45a523c81a86b24b9df022a41ad6738ec16c884964e997490fdc03`.
+
+[Disposable guard](../ops/db/targets.ts) requires explicit authorization, dedicated loopback target, separate role URLs on the same port, a 256-bit token and a matching bootstrap-owned database marker. Tests verify identity inside the transaction before dropping only the two private test schemas. Reject ambiguous, missing, remote and overlapping development targets. The development catalogue was never reset. Actual restricted-role denials and marker mismatch tests passed.
+
+### Seed and SDK evidence
+
+Initial migration applied 001 on the clean development database. Both seed runs returned exactly 120 restaurants, 3,000 dishes, 40 validated source intents and 430 spice-zero rows. Full stored-row comparison against the normalized archive passed for every field and ID. Matching row-version-inclusive SHA-256 hashes on both seeds and the final reruns prove zero catalogue row changes on identical reseeding:
+
+|Evidence|SHA-256|
+|---|---|
+|Full persisted catalogue digest|9d597493aa49a7a9ae7d04e5f1087de5bef41cd4602a8440d96dad933a606c59|
+|Restaurant rows plus xmin|70bff079c9d7ed40968b42d0f6c2f95961e63310dd8276f509f1b34f43e5263b|
+|Dish rows plus xmin|548317f3af227153d8c29fb552b56a63a45488c3d3a78be5bccb5efef5a7ee6c|
+|Normalized source representation|6d4928502cc1e0102a79a39062cc280e340b80c04438598f562dc77ece29a8fe|
+
+Every restaurant has 25 dishes. All 875 empty allergen arrays are preserved. No intent table was added, per owner decision. Simultaneous seeds succeeded. Conflicting and extra rows caused failure with the prior snapshot intact. A real failing child trigger rolled back parent inserts, readiness stayed unavailable and recovered after correction. Initial database tests exposed slow C02 conflict comparison, with a PostgreSQL nested-loop plan scanning 8,997,000 unmatched pairs in 2,925 ms. Removing the unnecessary LIMIT allowed a merge join of the same rows in 12.3 ms. The original C02 tests and original database test bounds passed after this correction.
+
+Exact backend additions pg 8.23.1, @types/pg 8.23.1 (development), @modelcontextprotocol/server 2.6.0, @modelcontextprotocol/client 2.6.0, @modelcontextprotocol/node 2.1.3 and @modelcontextprotocol/express 2.0.3; server also directly uses the existing Zod 4.6.7 pin. Lockfile adds 35 package records, removes none, modifies no existing package records, adds 36 snapshots and replaces one Vitest 5.1.2 peer snapshot due to @opentelemetry/api 1.9.1. Frontend and contracts importers unchanged. Lock blob `7042642a355b20cd0115cf90ff5ea8cf9608a93a`. Frozen install passed both in the workspace and in a fresh temporary manifest workspace with 182 packages installed. pnpm audit reported no known vulnerabilities.
+
+[SDK probe](../apps/server/src/checks/mcp.ts) compiles and executes with McpServer and Client constructors accepting implementation metadata, NodeStreamableHTTPServerTransport(options?: StreamableHTTPServerTransportOptions), StreamableHTTPClientTransport(url: URL, opts?: StreamableHTTPClientTransportOptions), and createMcpExpressApp(options?: CreateMcpExpressAppOptions). The probe connects the server to its transport locally without a listener, constructs the client transport, checks Zod and closes the objects. No production MCP route, tools, authentication or provider requests.
+
+### Verification and gate
+
+|Command|Actual final result|
+|---|---|
+|pnpm install --frozen-lockfile|Pass, fresh installation also passed|
+|pnpm db:up|Blocked, exit 1, Compose plugin absent and daemon socket missing|
+|pnpm db:migrate|Pass, initially applied 001, repeat applied zero|
+|pnpm db:seed (twice)|Pass, exact counts and identical full-row/row-version digests|
+|pnpm lint|Pass, 39 files, zero warnings|
+|pnpm typecheck|Pass, strict TS and SDK declarations|
+|pnpm test|Pass, 95 tests, 0 failed/skipped|
+|pnpm test:contracts|Pass, 29 included in 95|
+|pnpm test:db|Pass, 30 tests, 0 failed/skipped, actual PostgreSQL 17.12|
+|pnpm build|Pass, production mock exclusion preserved|
+|DATABASE_URL= pnpm test:web:mock|Pass, 4 Chromium tests, 0 failed/skipped|
+|node packages/catalogue/src/audit.ts|Pass, pinned digest and counts|
+|pnpm check:mcp|Pass, official SDK imports/constructors|
+|pnpm audit|Pass, no known vulnerabilities|
+|git diff --check|Pass, new file whitespace reviewed|
+
+129 distinct automated tests (99 prior, 30 C03). Database suite includes 16 real integration cases and 14 guard/config cases. The built server returned health and ready responses on a real loopback listener and exited cleanly on SIGTERM. CI adds an ephemeral pinned PostgreSQL service, generated per-run role credentials, explicit guarded setup, migration, two seeds, database tests, audit and probe. The same CI commands ran successfully from a clean guarded test schema on temporary PostgreSQL. Hosted C03 CI is unexecuted.
+
+Reviewed all changed paths. Contracts tree `b8754f1a49500c788b09af13dab29243d4538d0b`, dataset tree `30ac439fa2c098e9393546180d1a0c696c84b669`, web tree `d5a26c8fac19ae6f8fe3e12a6582f312fc766992` and browser test tree `bf81969b387b2de47dd3313c9862e490382ebc43` match C02. No generated credentials or secret patterns found in changed files. No frontend-owned changes or future migrations. No publication, branch merge or hosted service changes.
+
+Remaining gate requirement is successful pnpm db:up with the actual local Compose environment. The standalone engine evidence does not establish Compose startup or managed Supabase parity, and the hosted C03 workflow remains pending. Keep the implementation uncommitted until mandatory verification passes. Stop before C04.

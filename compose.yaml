@@ -1,0 +1,35 @@
+name: twiggy-genie
+services:
+  postgres:
+    image: postgres:17.12@sha256:1b1eb5b6a5814539681da4115da7c68dba070af277f94e0a771b05d3b2ff4b3a
+    environment:
+      POSTGRES_USER: twiggy_bootstrap
+      POSTGRES_PASSWORD: ${DEV_POSTGRES_PASSWORD:?run pnpm db:up}
+      POSTGRES_DB: twiggy_dev
+    ports:
+      - "127.0.0.1:55432:5432"
+    volumes:
+      - dev-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U twiggy_bootstrap -d twiggy_dev"]
+      interval: 2s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+  postgres-test:
+    image: postgres:17.12@sha256:1b1eb5b6a5814539681da4115da7c68dba070af277f94e0a771b05d3b2ff4b3a
+    environment:
+      POSTGRES_USER: twiggy_bootstrap
+      POSTGRES_PASSWORD: ${TEST_POSTGRES_PASSWORD:?run pnpm db:up}
+      POSTGRES_DB: twiggy_test
+    ports:
+      - "127.0.0.1:55433:5432"
+    tmpfs:
+      - /var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U twiggy_bootstrap -d twiggy_test"]
+      interval: 2s
+      timeout: 3s
+      retries: 20
+volumes:
+  dev-data:

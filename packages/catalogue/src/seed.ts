@@ -9,13 +9,15 @@ export interface SeedClient {
 type Table = "restaurants" | "dishes";
 
 async function assertNoDrift(client: SeedClient, table: Table, staged: string) {
+  // Without LIMIT, PostgreSQL 17 can merge the ordered catalogue with the staged rows.
+  // This avoids repeatedly scanning the entire JSON recordset for each existing ID.
   const { rows } = await client.query(
     `SELECT existing.id
        FROM ${table} AS existing
        LEFT JOIN jsonb_populate_recordset(NULL::${table}, $1::jsonb) AS staged
          ON existing.id = staged.id
       WHERE staged.id IS NULL OR existing IS DISTINCT FROM staged
-      ORDER BY existing.id LIMIT 1`,
+      ORDER BY existing.id`,
     [staged],
   );
   if (rows.length) throw new Error(`seed conflict in ${table}: ${rows[0]?.id}`);

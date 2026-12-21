@@ -1,6 +1,6 @@
 # Twiggy Genie
 
-India AI Open, Round 2 · C01. Runnable development fixture shell, shared browser contracts and Express process health only. Commerce, Auth, MCP, live Genie, deployment and evaluation results are pending.
+India AI Open, Round 2. Runnable development fixture shell, shared browser contracts, catalogue audit and PostgreSQL foundation. Commerce, Auth, MCP serving, live Genie, deployment and evaluation results are pending. See the [phase gate record](docs/PROGRESS.md) for verification status.
 
 Start with [architecture](ARCHITECTURE.md), [brief](docs/problem_breif.md), [catalogue audit](docs/01-DATASET-ANALYSIS.md), [coverage](docs/REQUIREMENTS-TRACEABILITY.md) and [phase gates](docs/13-IMPLEMENTATION-PLAN.md). [Progress](docs/PROGRESS.md) tracks blockers. The preliminary research is background.
 
@@ -42,6 +42,27 @@ pnpm test:web:mock
 ```
 
 The last command starts its own servers on ports 5173, 4173 and 3101. Stop any conflicting servers first. Chromium needs Linux browser libraries. CI provisions these with Playwright. Production graph validation runs during Vite build.
+
+## Local PostgreSQL foundation
+
+Install Docker with the Compose plugin and a running daemon using your normal local setup. Use the pinned Node and pnpm above and Info-ZIP `unzip`. From the repository root:
+
+```sh
+pnpm install --frozen-lockfile
+pnpm db:up
+pnpm db:migrate
+pnpm db:seed
+pnpm db:seed
+pnpm test:db
+pnpm check:mcp
+node packages/catalogue/src/audit.ts
+```
+
+Compose pins PostgreSQL 17.12 by image digest. Development listens on 127.0.0.1:55432 with a persistent named volume. The separate disposable test service listens on 127.0.0.1:55433 with temporary data. `db:up` generates local random credentials in ignored, mode-0600 `.env.db` and a runtime-only `.env.runtime`, waits for the service health checks and bootstraps the roles and private schemas. Keep these files private. `db:migrate` and `db:seed` load the migration configuration. `pnpm dev:server` loads only the runtime configuration. Existing shell liveness remains credential-free. `GET /readyz` returns HTTP 200 with `{"status":"ready"}` once the database, ledger and full catalogue digest match. Otherwise it returns HTTP 503 with `{"status":"unavailable"}`.
+
+The bootstrap role administers local databases, the migration role owns the catalogue and ledger and runs seed transactions, and the runtime role can select only the serving views and integrity view. The serving restaurant projection excludes descriptions. The 40 intents remain in the audited evaluation data.
+
+`pnpm test:db` requires the explicitly authorized test target with a matching database-side marker. It recreates the private test schemas and exercises PostgreSQL transactions, permissions and readiness. Ordinary development data is preserved. To stop only this project's Compose services, run `docker compose --env-file .env.db stop`. The development volume remains available for the next start. Test data is disposable and is recreated on startup.
 
 ### Frontend handoff
 

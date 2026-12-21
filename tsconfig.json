@@ -15,5 +15,5 @@
     "types": ["node"],
     "resolveJsonModule": true
   },
-  "include": ["apps", "packages", "tests", "*.ts"]
+  "include": ["apps", "packages", "tests", "ops", "*.ts"]
 }
