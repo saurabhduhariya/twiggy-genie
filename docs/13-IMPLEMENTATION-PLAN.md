@@ -1,6 +1,6 @@
 # Delivery sequence
 
-One engineer, focused hours including implementation and verification. Estimate 84–125 hours for baseline, excluding approvals, provider waits and optional features. Sequential gates. No implementation until explicit approval. Each phase adds the scripts it invokes. First generate and review the lock before testing frozen installation. All earlier offline gates remain in force.
+One engineer, focused hours including implementation and verification. Estimate 84–125 hours for baseline, excluding approvals, provider waits and optional features. These are the original single-engineer estimates. For two environments follow the [parallel plan](parallel/PARALLEL-IMPLEMENTATION-PLAN.md) and its revised estimates. G-PARALLEL releases Phase 05A before the database portion of 00. Phases 01–04 stay sequential. Phase 05B joins both tracks. Phase 06 preparation may run early, its acceptance still follows 05B. No implementation until explicit approval. Each phase adds the scripts it invokes. First generate and review the lock before testing frozen installation. All earlier offline gates remain in force.
 
 Phase | Priority | Hours
 ---|---|---:

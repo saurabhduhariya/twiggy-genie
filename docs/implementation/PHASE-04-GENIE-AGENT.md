@@ -15,7 +15,7 @@ Use [AGENT-DESIGN](../07-AGENT-DESIGN.md), [MCP-CONTRACT](../05-MCP-CONTRACT.md)
 
 **Expected paths** — apps/server/src/genie/{client,state,provider,approval,stream}, db/migrations/004, tests/agent.
 
-**Public interfaces** — Provider.interpret and compose, runTurn, POST /api/chat/turns and GET /api/chat/:conversationId.
+**Public interfaces** — Provider.interpret and compose, runTurn, POST /api/chat/turns and GET /api/chat/:conversationId and owner-only GET /api/chat/requests/:requestId per the [handoff](../parallel/FRONTEND-HANDOFF-CONTRACT.md).
 
 **Database and security** — Restrict delegated receipts to issuing conversation. Never hold a DB client across remote calls. No external auth in model context.
 

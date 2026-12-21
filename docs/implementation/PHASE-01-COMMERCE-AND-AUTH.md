@@ -11,7 +11,7 @@ Use [DATABASE-SCHEMA](../03-DATABASE-SCHEMA.md), [COMMERCE-API](../04-COMMERCE-A
 1. Migrate user, address, profile, base cart and receipt tables. Implement owner-lock helper and transactional account bootstrap.
 2. Verify Supabase identity, bind E and external grant lookup to digests and scope. Implement public mint, grant management, revocation, limits and profile/address routes.
 3. Implement independent ETA math, diet sets, allergen union, SQL filters, unfiltered menu eligibility and stable sorting. Serve empty owned cart.
-4. Exercise actual HTTP with two users, then verify Auth project separately before release. Freeze response schemas.
+4. Exercise actual HTTP with two users, then verify Auth project separately before release. Verify actual responses against the already frozen browser schemas. Coordinate changes via the [ownership procedure](../parallel/FILE-OWNERSHIP-MATRIX.md).
 
 **Expected paths** — apps/server/src/auth, profiles, commerce/search, commerce/policy, packages/contracts/http, db/migrations/002.
 

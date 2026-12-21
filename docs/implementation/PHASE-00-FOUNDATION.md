@@ -2,7 +2,11 @@
 
 **Objective** — Reproducible catalogue and toolchain. Engineering and M2.
 
-**Dependencies and prerequisites** — Explicit approval, Node and Docker available, v1 archive.
+**Dependencies and prerequisites** — Explicit approval. Node and pinned pnpm for the shared step. Docker and v1 archive for the remaining backend step.
+
+## Parallel split
+
+First complete [C01](../parallel/CODEX-IMPLEMENTATION-TRACK.md) on main and verify [G-PARALLEL](../parallel/PARALLEL-IMPLEMENTATION-PLAN.md). This covers step 1, health shell, web shell and initial CI from step 4, plus frozen executable browser contracts, scripts, fixtures and smoke tests. Do not wait for Docker, seeding or MCP to release 05A. After authorized divergence Codex completes steps 2–3, backend CI, readiness and SDK import checks on feature/commerce-mcp. Reuse the shells. The exit gate below closes full Phase 00 only.
 
 Use [REQUIREMENTS](../00-REQUIREMENTS.md), [DATASET-ANALYSIS](../01-DATASET-ANALYSIS.md), [DEPLOYMENT](../12-DEPLOYMENT.md) as specifications.
 

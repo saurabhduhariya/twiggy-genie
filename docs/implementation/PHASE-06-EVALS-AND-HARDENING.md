@@ -2,7 +2,7 @@
 
 **Objective** — Reproducible evidence and regression closure. M6, M5, engineering.
 
-**Dependencies and prerequisites** — Phase 05 GO. Live stage requires approved provider access and isolated target, local HTTP acceptable before hosted rerun.
+**Dependencies and prerequisites** — Phase 05B GO for acceptance. [C19–C20](../parallel/CODEX-IMPLEMENTATION-TRACK.md) may prepare the runner and run offline suites after Phase 04 without blocking on 05A. Live stage requires approved provider access and isolated target, local HTTP acceptable before hosted rerun.
 
 Use [EVALUATION-STRATEGY](../10-EVALUATION-STRATEGY.md), [TESTING-STRATEGY](../11-TESTING-STRATEGY.md) as specifications.
 
