@@ -3,7 +3,7 @@ import { operations } from "@twiggy/contracts";
 import { Alert, Button, Divider, Input } from "../components";
 import type { AppPath } from "../navigation/routes";
 import { AuthLayout } from "./AuthLayout";
-import { formatAuthError, normalizeError } from "./errors";
+import { formatAuthError, isAbortedError, normalizeError } from "./errors";
 import { useSession } from "./SessionContext";
 
 type PasswordResetScreenProps = {
@@ -40,6 +40,7 @@ export function PasswordResetScreen({ onNavigate, modeBadge }: PasswordResetScre
       await requestReset(parsed.data[0]);
       setSubmitted(true);
     } catch (err) {
+      if (isAbortedError(err)) return;
       setSubmitError(formatAuthError(normalizeError(err)));
     } finally {
       setBusy(false);

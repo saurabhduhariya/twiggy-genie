@@ -1,6 +1,6 @@
 import { useState } from "react";
 import type { Address } from "@twiggy/contracts";
-import { normalizeError } from "../auth/errors";
+import { isAbortedError, normalizeError } from "../auth/errors";
 import { useSession } from "../auth/SessionContext";
 import {
   Alert,
@@ -37,6 +37,7 @@ export function SetupScreen({ modeBadge }: SetupScreenProps) {
       const created = await addAddress(input);
       setSavedAddress(created);
     } catch (err) {
+      if (isAbortedError(err)) return;
       setAddressError(normalizeError(err).message);
     } finally {
       setAddressBusy(false);
@@ -67,6 +68,7 @@ export function SetupScreen({ modeBadge }: SetupScreenProps) {
     try {
       await saveProfile(validated.value);
     } catch (err) {
+      if (isAbortedError(err)) return;
       setProfileError(normalizeError(err).message);
     } finally {
       setProfileBusy(false);
@@ -78,7 +80,8 @@ export function SetupScreen({ modeBadge }: SetupScreenProps) {
     setSignOutBusy(true);
     try {
       await signOut();
-    } catch {
+    } catch (err) {
+      if (isAbortedError(err)) return;
       setSignOutBusy(false);
     }
   }

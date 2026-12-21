@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import type { Candidate, TwiggyTransport } from "@twiggy/contracts";
 import { address, profile, scenarios } from "@twiggy/contracts/fixtures";
 import { AppShell } from "../app/AppShell";
@@ -18,6 +18,7 @@ import {
   SectionHeading,
 } from "../components";
 import { createPlayback } from "./playback";
+import { createDeferredRaceTransport } from "./raceHarness";
 import {
   DEV_SCENARIO_OPTIONS,
   deterministicIdFactory,
@@ -25,7 +26,7 @@ import {
   type DevScenarioId,
 } from "./r2Scenarios";
 
-function readInitialScenario(): DevScenarioId {
+function readInitialScenario(): DevScenarioId | "race-isolation" {
   if (typeof window === "undefined") return "smoke-m02";
   const param = new URLSearchParams(window.location.search).get("devScenario");
   if (
@@ -33,7 +34,8 @@ function readInitialScenario(): DevScenarioId {
     param === "profile-edit" ||
     param === "stale-conflict" ||
     param === "reset" ||
-    param === "isolation"
+    param === "isolation" ||
+    param === "race-isolation"
   ) {
     return param;
   }
@@ -248,22 +250,59 @@ function SmokeM02View() {
   );
 }
 
+function RaceIsolationHarness() {
+  const [mounted, setMounted] = useState(true);
+  const harness = useMemo(
+    () =>
+      createDeferredRaceTransport({
+        onUnmountRequest: () => setMounted(false),
+        onRemountRequest: () => setMounted(true),
+      }),
+    [],
+  );
+
+  useEffect(() => {
+    window.__twiggyRace = harness.controller;
+    return () => {
+      if (window.__twiggyRace === harness.controller) {
+        delete window.__twiggyRace;
+      }
+    };
+  }, [harness]);
+
+  if (!mounted) {
+    return <main data-testid="race-unmounted">Provider unmounted</main>;
+  }
+
+  return (
+    <GenieApp
+      transport={harness.transport}
+      modeBadge="Development mock"
+      syncHistory={true}
+    />
+  );
+}
+
 // Development-only mock harness. Excluded from production bundle by Vite plugin.
 export function Demo() {
-  const [scenario, setScenario] = useState<DevScenarioId>(readInitialScenario);
+  const [scenario, setScenario] = useState<DevScenarioId | "race-isolation">(readInitialScenario);
   const [runNonce, setRunNonce] = useState(0);
 
   const activeTransport = useMemo(() => {
-    if (scenario === "smoke-m02") return null;
+    if (scenario === "smoke-m02" || scenario === "race-isolation") return null;
     void runNonce;
     return createPlayback(r2Scenarios[scenario]);
   }, [scenario, runNonce]);
 
   const activeCreateId = useMemo(() => {
-    if (scenario === "smoke-m02") return undefined;
+    if (scenario === "smoke-m02" || scenario === "race-isolation") return undefined;
     void runNonce;
     return deterministicIdFactory(scenario);
   }, [scenario, runNonce]);
+
+  if (scenario === "race-isolation") {
+    return <RaceIsolationHarness />;
+  }
 
   function selectScenario(next: DevScenarioId) {
     setScenario(next);

@@ -1,6 +1,6 @@
 import { useState } from "react";
 import type { Address, Profile } from "@twiggy/contracts";
-import { isVersionConflictError, normalizeError } from "../auth/errors";
+import { isAbortedError, isVersionConflictError, normalizeError } from "../auth/errors";
 import { useSession } from "../auth/SessionContext";
 import {
   Alert,
@@ -83,10 +83,16 @@ export function ProfileScreen() {
       setSaveSuccess(`Profile saved (version ${updated.version}).`);
       setFormKey((k) => k + 1);
     } catch (err) {
+      if (isAbortedError(err)) return;
       if (isVersionConflictError(err)) {
-        const latest = await reloadProfile();
-        setConflictState({ draft, latest });
-        setSaveError(null);
+        try {
+          const latest = await reloadProfile();
+          setConflictState({ draft, latest });
+          setSaveError(null);
+        } catch (reloadErr) {
+          if (isAbortedError(reloadErr)) return;
+          setSaveError(normalizeError(reloadErr).message);
+        }
       } else {
         setSaveError(normalizeError(err).message);
       }
@@ -107,6 +113,9 @@ export function ProfileScreen() {
         setFormKey((k) => k + 1);
         setSaveSuccess(`Reloaded authoritative profile (version ${latest.version}).`);
       }
+    } catch (err) {
+      if (isAbortedError(err)) return;
+      setSaveError(normalizeError(err).message);
     } finally {
       setReloadBusy(false);
     }
@@ -120,6 +129,7 @@ export function ProfileScreen() {
     try {
       await loadAddresses();
     } catch (err) {
+      if (isAbortedError(err)) return;
       setAddrError(normalizeError(err).message);
     } finally {
       setAddrBusy(false);
@@ -135,6 +145,7 @@ export function ProfileScreen() {
       setAddingAddress(false);
       setAddrNotice(`Added delivery address "${created.label}" (${created.city}).`);
     } catch (err) {
+      if (isAbortedError(err)) return;
       setAddrError(normalizeError(err).message);
     } finally {
       setAddrBusy(false);
@@ -164,6 +175,7 @@ export function ProfileScreen() {
       setEditingAddress(null);
       setAddrNotice(`Updated "${updated.label}" to version ${updated.version}.`);
     } catch (err) {
+      if (isAbortedError(err)) return;
       if (isVersionConflictError(err)) {
         setAddrError(
           "This address was modified elsewhere (version conflict). Reloading the latest addresses — review the current version before saving again.",
@@ -191,6 +203,7 @@ export function ProfileScreen() {
       await archiveAddress(target.id, target.version);
       setAddrNotice(`Archived delivery address "${target.label}".`);
     } catch (err) {
+      if (isAbortedError(err)) return;
       setAddrError(normalizeError(err).message);
     } finally {
       setAddrBusy(false);
@@ -202,7 +215,8 @@ export function ProfileScreen() {
     setSignOutBusy(true);
     try {
       await signOut();
-    } catch {
+    } catch (err) {
+      if (isAbortedError(err)) return;
       setSignOutBusy(false);
     }
   }

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import type { TwiggyTransport } from "@twiggy/contracts";
+import { isAbortedError } from "../auth/errors";
 import { LoginScreen } from "../auth/LoginScreen";
 import { PasswordResetScreen } from "../auth/PasswordResetScreen";
 import { SessionProvider, useSession } from "../auth/SessionContext";
@@ -61,7 +62,8 @@ function ProtectedWorkspace({
     setCartError(null);
     try {
       await loadCart();
-    } catch {
+    } catch (err) {
+      if (isAbortedError(err)) return;
       setCartError("Could not load cart snapshot.");
     } finally {
       setCartBusy(false);
@@ -74,7 +76,8 @@ function ProtectedWorkspace({
     try {
       await signOut();
       onNavigate("/login");
-    } catch {
+    } catch (err) {
+      if (isAbortedError(err)) return;
       setSignOutBusy(false);
     }
   }
@@ -233,7 +236,8 @@ function GenieRouter({
   syncHistory: boolean;
   modeBadge?: string;
 }) {
-  const { session, profile, profileStatus, profileError, reloadProfile, signOut } = useSession();
+  const { session, sessionGeneration, profile, profileStatus, profileError, reloadProfile, signOut } =
+    useSession();
   const [requestedPath, setRequestedPath] = useState<AppPath>(() => {
     if (initialPath) return initialPath;
     if (syncHistory && typeof window !== "undefined") {
@@ -320,13 +324,14 @@ function GenieRouter({
         />
       );
     case "/setup":
-      return <SetupScreen {...(modeBadge ? { modeBadge } : {})} />;
+      return <SetupScreen key={sessionGeneration} {...(modeBadge ? { modeBadge } : {})} />;
     case "/profile":
     case "/chat":
     case "/orders":
     case "/settings/mcp":
       return (
         <ProtectedWorkspace
+          key={sessionGeneration}
           path={resolved.path}
           onNavigate={navigate}
           {...(modeBadge ? { modeBadge } : {})}

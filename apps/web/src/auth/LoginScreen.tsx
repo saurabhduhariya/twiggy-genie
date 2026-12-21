@@ -3,7 +3,7 @@ import { Credentials } from "@twiggy/contracts";
 import { Alert, Button, Input } from "../components";
 import type { AppPath } from "../navigation/routes";
 import { AuthLayout } from "./AuthLayout";
-import { formatAuthError, normalizeError } from "./errors";
+import { formatAuthError, isAbortedError, normalizeError } from "./errors";
 import { useSession } from "./SessionContext";
 
 type LoginScreenProps = {
@@ -72,6 +72,7 @@ export function LoginScreen({ onNavigate, modeBadge }: LoginScreenProps) {
       }
     } catch (err) {
       setPassword("");
+      if (isAbortedError(err)) return;
       setSubmitError(formatAuthError(normalizeError(err)));
     } finally {
       setBusy(false);
