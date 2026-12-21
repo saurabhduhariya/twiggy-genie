@@ -13,7 +13,12 @@ import {
   ReceiptIcon,
   UserIcon,
 } from "../components";
-import { PRIMARY_NAV_ITEMS, type AppRouteId, type NavItem } from "../navigation/routes";
+import {
+  PRIMARY_NAV_ITEMS,
+  type AppPath,
+  type AppRouteId,
+  type NavItem,
+} from "../navigation/routes";
 
 function NavIcon({ id }: { id: AppRouteId }) {
   switch (id) {
@@ -30,9 +35,12 @@ function NavIcon({ id }: { id: AppRouteId }) {
 
 type AppShellProps = {
   activeRoute?: AppRouteId;
+  navItems?: readonly NavItem[];
+  onNavigate?: (path: AppPath) => void;
   locationLabel: string;
   locationDetail?: string;
   modeBadge?: string;
+  headerActions?: ReactNode;
   cartSummary?: { itemCount: number; totalLabel: string };
   cartPanel: ReactNode;
   children: ReactNode;
@@ -40,9 +48,12 @@ type AppShellProps = {
 
 export function AppShell({
   activeRoute = "chat",
+  navItems = PRIMARY_NAV_ITEMS,
+  onNavigate,
   locationLabel,
   locationDetail,
   modeBadge,
+  headerActions,
   cartSummary = { itemCount: 0, totalLabel: "₹0" },
   cartPanel,
   children,
@@ -60,10 +71,11 @@ export function AppShell({
       return (
         <a
           key={item.id}
-          href={`#${item.id}`}
+          href={item.path}
           aria-current={isActive ? "page" : undefined}
           onClick={(event) => {
             event.preventDefault();
+            onNavigate?.(item.path);
             setNavOpen(false);
           }}
           className={`${baseClasses} ${
@@ -122,10 +134,11 @@ export function AppShell({
           </div>
 
           <nav aria-label="Primary" className="hidden items-center gap-1 lg:flex">
-            {PRIMARY_NAV_ITEMS.map((item) => renderNavItem(item, false))}
+            {navItems.map((item) => renderNavItem(item, false))}
           </nav>
 
           <div className="flex shrink-0 items-center gap-2">
+            {headerActions}
             {modeBadge && <Badge tone="saffron">{modeBadge}</Badge>}
             <IconButton
               label="Open navigation menu"
@@ -201,7 +214,7 @@ export function AppShell({
         side="right"
       >
         <nav aria-label="Mobile primary" className="flex flex-col gap-1.5">
-          {PRIMARY_NAV_ITEMS.map((item) => renderNavItem(item, true))}
+          {navItems.map((item) => renderNavItem(item, true))}
         </nav>
         <p className="mt-5 rounded-[var(--radius-md)] border border-[var(--color-border)] bg-[var(--color-surface)] p-3 text-xs leading-relaxed text-[var(--color-ink-muted)]">
           Orders, Profile, and MCP Access screens are planned for upcoming phases and are

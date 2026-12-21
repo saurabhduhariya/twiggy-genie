@@ -1,7 +1,8 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import type { Candidate, TwiggyTransport } from "@twiggy/contracts";
 import { address, profile, scenarios } from "@twiggy/contracts/fixtures";
 import { AppShell } from "../app/AppShell";
+import { GenieApp } from "../app/GenieApp";
 import {
   Alert,
   BagIcon,
@@ -17,9 +18,29 @@ import {
   SectionHeading,
 } from "../components";
 import { createPlayback } from "./playback";
+import {
+  DEV_SCENARIO_OPTIONS,
+  deterministicIdFactory,
+  r2Scenarios,
+  type DevScenarioId,
+} from "./r2Scenarios";
 
-// R1 shell + preserved C01 M02 smoke consumer. No writes or approvals on mount.
-export function Demo() {
+function readInitialScenario(): DevScenarioId {
+  if (typeof window === "undefined") return "smoke-m02";
+  const param = new URLSearchParams(window.location.search).get("devScenario");
+  if (
+    param === "m01" ||
+    param === "profile-edit" ||
+    param === "stale-conflict" ||
+    param === "reset" ||
+    param === "isolation"
+  ) {
+    return param;
+  }
+  return "smoke-m02";
+}
+
+function SmokeM02View() {
   const [busy, setBusy] = useState(false);
   const [choice, setChoice] = useState<Candidate>();
   const [message, setMessage] = useState("");
@@ -224,5 +245,97 @@ export function Demo() {
         </p>
       </Dialog>
     </AppShell>
+  );
+}
+
+// Development-only mock harness. Excluded from production bundle by Vite plugin.
+export function Demo() {
+  const [scenario, setScenario] = useState<DevScenarioId>(readInitialScenario);
+  const [runNonce, setRunNonce] = useState(0);
+
+  const activeTransport = useMemo(() => {
+    if (scenario === "smoke-m02") return null;
+    void runNonce;
+    return createPlayback(r2Scenarios[scenario]);
+  }, [scenario, runNonce]);
+
+  const activeCreateId = useMemo(() => {
+    if (scenario === "smoke-m02") return undefined;
+    void runNonce;
+    return deterministicIdFactory(scenario);
+  }, [scenario, runNonce]);
+
+  function selectScenario(next: DevScenarioId) {
+    setScenario(next);
+    setRunNonce((n) => n + 1);
+    if (typeof window !== "undefined") {
+      const url = new URL(window.location.href);
+      if (next === "smoke-m02") {
+        url.searchParams.delete("devScenario");
+        url.pathname = "/";
+      } else {
+        url.searchParams.set("devScenario", next);
+        url.pathname = next === "reset" ? "/reset" : "/chat";
+      }
+      window.history.replaceState(null, "", url.toString());
+    }
+  }
+
+  return (
+    <div>
+      <section
+        aria-label="Development scenario selector"
+        className="border-b border-[var(--color-saffron-border)] bg-[var(--color-saffron-soft)] px-3 py-2 text-xs text-[var(--color-saffron-ink)]"
+      >
+        <div className="mx-auto flex max-w-[var(--shell-max-width)] flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <span className="font-bold tracking-wide uppercase">Dev-only scenario</span>
+            <label htmlFor="dev-scenario-select" className="sr-only">
+              Select scenario
+            </label>
+            <select
+              id="dev-scenario-select"
+              value={scenario}
+              onChange={(e) => selectScenario(e.target.value as DevScenarioId)}
+              className="min-h-8 rounded-[var(--radius-sm)] border border-[var(--color-saffron-border)] bg-[var(--color-surface-elevated)] px-2 py-1 text-xs font-semibold text-[var(--color-ink)]"
+            >
+              {DEV_SCENARIO_OPTIONS.map((opt) => (
+                <option key={opt.id} value={opt.id}>
+                  {opt.label}
+                </option>
+              ))}
+            </select>
+          </div>
+          {scenario !== "smoke-m02" && (
+            <button
+              type="button"
+              onClick={() => setRunNonce((n) => n + 1)}
+              className="cursor-pointer rounded-[var(--radius-sm)] border border-[var(--color-saffron-border)] bg-[var(--color-surface-elevated)] px-2.5 py-1 text-xs font-semibold text-[var(--color-ink)] hover:bg-[var(--color-surface)]"
+            >
+              Restart script
+            </button>
+          )}
+        </div>
+      </section>
+
+      {scenario === "smoke-m02" || !activeTransport ? (
+        <SmokeM02View />
+      ) : (
+        <GenieApp
+          key={`${scenario}-${runNonce}`}
+          transport={activeTransport}
+          {...(activeCreateId ? { createId: activeCreateId } : {})}
+          modeBadge="Development mock"
+          initialPath={
+            scenario === "reset"
+              ? "/reset"
+              : scenario === "profile-edit" || scenario === "stale-conflict"
+                ? "/profile"
+                : "/chat"
+          }
+          syncHistory={true}
+        />
+      )}
+    </div>
   );
 }

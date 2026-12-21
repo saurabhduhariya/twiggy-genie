@@ -1,4 +1,4 @@
-import { useId, type InputHTMLAttributes, type TextareaHTMLAttributes } from "react";
+import { useId, type InputHTMLAttributes, type Ref, type TextareaHTMLAttributes } from "react";
 
 type BaseFieldProps = {
   label: string;
@@ -9,6 +9,7 @@ type BaseFieldProps = {
 type InputProps = Omit<InputHTMLAttributes<HTMLInputElement>, "id"> &
   BaseFieldProps & {
     id?: string;
+    ref?: Ref<HTMLInputElement>;
   };
 
 export function Input({
@@ -16,6 +17,7 @@ export function Input({
   hint,
   error,
   id,
+  ref,
   className = "",
   disabled,
   ...props
@@ -32,6 +34,7 @@ export function Input({
         {label}
       </label>
       <input
+        ref={ref}
         id={fieldId}
         disabled={disabled}
         aria-invalid={error ? true : undefined}
