@@ -236,3 +236,60 @@ Protected contract tree `b8754f1a49500c788b09af13dab29243d4538d0b`, dataset `30a
 ## C05 · hosted gate closure · 2026-12-22
 
 **C05 GO for owner review.** Authenticated GitHub Actions API verified [workflow 51077567247](https://github.com/saurabhduhariya/twiggy-genie/actions/runs/51077567247) for the pushed implementation commit `384667677ebbded631275efe12030ac3474804ac` on feature/commerce-mcp completed successfully. All three jobs concluded success: [foundation](https://github.com/saurabhduhariya/twiggy-genie/actions/runs/51077567247/job/157713888149), [database](https://github.com/saurabhduhariya/twiggy-genie/actions/runs/51077567247/job/157713906972), and [Compose verification](https://github.com/saurabhduhariya/twiggy-genie/actions/runs/51077567247/job/157713890026). Combined with the 173 distinct local tests, the C05 review gate is satisfied. The positive live registered-user smoke remains pending test-account access as recorded above. The documentation-only closure commit records evidence for the exact implementation SHA. Phase 01 exit and C06 need separate owner approval.
+
+## C06 · commerce discovery and Phase 01 exit · 2026-12-22
+
+**C06 and Phase 01 local GO for owner review, subject to hosted CI on this candidate.** Authorized C06 and Phase 01 only. Fetched origin and confirmed clean feature/commerce-mcp at `57520b08b5b14502f1acc7cd619ea2bfea4fc2ed`. Authenticated Actions API verified [C05 hosted workflow 51077943184](https://github.com/saurabhduhariya/twiggy-genie/actions/runs/51077943184) for that exact checkpoint. Foundation 157715188867, database 157715188226 and compose-verification 157715189014 all concluded success. F ancestry and ownership confirmed. Local pinned Node 24.24.0, pnpm 12.30.1, Docker Compose 5.8.1, PostgreSQL 17.12 (170012). Both configured Docker services were running healthy. Before edits the restricted development pool passed readiness including the complete ledger/catalogue digest, and the separate test database authorization marker matched. No credentials displayed.
+
+### Implementation and decisions
+
+[Read-only commerce service](../apps/server/src/commerce/search.ts) mounts GET /api/restaurants, GET /api/restaurants/:id/menu and GET /api/cart through the existing [authenticated HTTP adapter](../apps/server/src/http/settings.ts). Derive the principal once using C04/C05 and recheck under the owner lock. Load only the caller's profile, selected active address and cart constraints; discovery without setup returns PROFILE_REQUIRED 404. Wrong city is WRONG_CITY 422; unknown valid restaurant ID is 404. Cart reads project the owned base cart and its version, stored limits and tightest budget including pre-profile empty carts. Cart mutation and checkout remain deferred.
+
+[Discovery query adapter](../apps/server/src/http/discovery-query.ts) decodes strict GET decimal, integer, boolean and repeated allergen literals into the frozen Filter schema, rejecting repeated scalars, unknown keys, invalid enums and bounds, exponents, sub-paise monetary inputs and invalid ranges. SQL is parameterized against serving_restaurants and serving_dishes only. City, exact case-insensitive cuisine, case-insensitive literal merchant/dish name substrings (strpos, no wildcard semantics), restaurant and dish rating minima, unit-price range and availability are applied to candidate rows. Structured policy evaluates each remaining dish with its own merchant; the bounded catalogue has at most 500 dish rows per selected city. No description is selected or interpreted.
+
+[Eligibility predicates](../apps/server/src/commerce/eligibility.ts) intersect profile, persisted request limits, new request diet and veg=true using the approved diet ordering. Union allergens, take tightest total/ETA/spice bounds, use integer paise and quantity × price. Reuse the C04 Haversine distance with the selected stored coordinates, travel = ceil(3 × km), ETA = dish prep + travel, independent of quantity. Emit ordered reasons for policy violations. Eligibility/ETA are evaluated before any per-restaurant limiting. Sort eligible first, dish rating descending, restaurant rating descending, ETA ascending, price ascending, restaurant ID and dish ID ASCII ascending. Group in best-row order, retain up to three matches and compute restaurant ETA as minimum over all matching rows. No discovery changes to profile, address, cart or limits.
+
+The documented explicit closed-browse exception is implemented as follows: an unfiltered menu returns all source rows with every applicable eligibility reason; filtered menu/search return eligible rows, with openOnly=false also permitting otherwise compatible rows blocked solely by RESTAURANT_CLOSED. Those rows remain ineligible and sort behind open matches. Other blocked rows are visible on the unfiltered menu. No restaurant branding or description affects policy. No new schema, migration or dependency. The frozen HTTP module uses an extensionless common import. The [contract bridge](../apps/server/src/http/contracts.ts) resolves that exact dependency through a temporary scoped native Node resolution hook, shares the original runtime schemas and derives types from them. Initial NodeNext build rejected the extensionless import; the server TypeScript config now uses the existing root ESNext/Bundler resolution with explicit source imports still rewritten to .js on emit. Verified native TypeScript import and compiled HTTP entrypoint. No frozen package bytes changed.
+
+### Verification
+
+|Command|Actual final result|
+|---|---|
+|pnpm install --frozen-lockfile|Pass, frozen lockfile current|
+|pnpm db:migrate|Pass, no unapplied migrations|
+|pnpm db:seed twice with snapshots|Pass, both unchanged from prior snapshot|
+|pnpm lint|Pass, 55 files, zero diagnostics|
+|pnpm typecheck|Pass|
+|pnpm test|99 passed, 0 failed/skipped|
+|pnpm test:contracts|29 passed, included in 99|
+|pnpm test:db|30 passed, 0 failed/skipped, actual PostgreSQL|
+|pnpm test:api|54 passed, 0 failed/skipped, actual Express and PostgreSQL|
+|pnpm build|Pass, production mock exclusion|
+|DATABASE_URL= pnpm test:web:mock|4 passed, 0 failed/skipped|
+|node packages/catalogue/src/audit.ts|Pass, exact archive and normalized digest/counts|
+|pnpm check:mcp|Pass, official SDK constructors|
+|pnpm audit|Pass, no known vulnerabilities|
+|git diff --check; git fsck --no-dangling|Pass|
+|Compiled server HTTP smoke on marker-verified test DB|Pass, public mint, R001 25-row menu, D0618 search, empty cart|
+
+187 distinct automated tests passed (99 unit/contract + 30 DB + 54 API + 4 browser), including all 173 prior tests and 14 new C06 API cases. [API evidence](../tests/api/settings.test.ts) seeds the actual audited archive using the migration role in the same guarded disposable schema as existing C04/C05 tests. Verifies every R001 field/ID and 25 dishes against audited source, exact D0618 Kadai Paneer (Regular) at R025 ₹272, prep 15 and ETA 27, all four diets including egg/Jain restrictions in searches and menus, union/overlap of allergens, stored/request cap intersection, zero budget, unit price and quantity 1/2/50, paise boundaries, rating bounds, spice zero, ETA boundary 27/26, zero-distance registered address ETA equal to prep, exact deterministic full-city best-three/group/min-ETA ranking against an independent source oracle at 720/39/30 minutes, ID tie break, filtering before limiting, closed browse, multiple blocked reason codes, unknown/wrong-city cases, malformed/duplicate/hostile query parameters and literal wildcard handling, no-match responses, profile/cart/address row-version snapshot unchanged, registered and eval isolation, scoped grant/revocation denials, all eight injected-description merchants and observed cuisine. The existing 40 C04/C05 API cases remain. Fixed a tuple typing error in the new tests and the native compile resolution issue before final verification; no test relaxations. Additional compiled HTTP smoke is separate from the distinct test count.
+
+Both seeds retained 120 restaurants, 3000 dishes, 40 audited intents and 430 spice-zero rows. Original archive SHA-256 `c05d33d4d9099778d618b759b38c6c995690047e83b50cb12ba56ad35ce5c68f`; normalized SHA-256 `6d4928502cc1e0102a79a39062cc280e340b80c04438598f562dc77ece29a8fe`. Pre/post persisted catalogue digest `9d597493aa49a7a9ae7d04e5f1087de5bef41cd4602a8440d96dad933a606c59`; row-version-inclusive snapshot SHA-256 `35d839ef3cd9b096d7fbf0d6530f3fce444601bb25331bec2f0e0493b1ef0fd6`; two migrations. No local Compose recreation needed; existing hosted Compose gate will start clean isolated services for this candidate.
+
+### Phase 01 checklist and live limitation
+
+|Documented exit requirement|Evidence|
+|---|---|
+|C03 / Phase 00 prerequisite|Prior hosted closure, repeated DB/catalogue checks above|
+|Test Supabase config or local verifier fixture|Verified local Auth fixture plus configured project|
+|Four diets with and without budget|C05 real HTTP/PG cases rerun; C06 all four diet searches/menus|
+|Two simultaneous identical profiles|C05 40 concurrent mints plus two sequential distinct graphs rerun|
+|Bad JWT and revoked token|C04 and C05 regression cases, C06 revoked credential denied|
+|R001 full menu, city mismatch|Exact 25 rows, wrong-city 422, registered/eval cases|
+|D0618, spice 0, price boundaries|Exact D0618, 27-minute ETA, zero-spice D0013, zero and inclusive paise/quantity boundaries|
+|Actual two-user HTTP and frozen response schemas|Registered/eval owner isolation plus contract-parsed search/menu/cart and established settings routes|
+|Required db:migrate, test, test:db, test:api and all prior offline commands|All passed in table above|
+
+Owner-configured Supabase URL and publishable key present in environment files. Repeated read-only live Auth settings HTTP 200 and actual SDK-backed forged JWT rejection HTTP 401. No authorized test-account credentials or valid test access token found in the configured environment, so positive registered-user sign-in remains pending test-account access. Phase 01 explicitly accepts the local verifier fixture and requires live Auth project verification separately before release. No managed database or Auth configuration changes, credential disclosure, paid calls or deployment. Phase 01 local GO, release live Auth pending.
+
+Frozen contracts tree `b8754f1a49500c788b09af13dab29243d4538d0b`, dataset tree `30ac439fa2c098e9393546180d1a0c696c84b669`, web tree `d5a26c8fac19ae6f8fe3e12a6582f312fc766992`, browser tree `bf81969b387b2de47dd3313c9862e490382ebc43`, lockfile and migrations match C05. The commit containing this entry is the C06 implementation candidate. Publish only on feature/commerce-mcp and verify hosted CI prior to the Phase 01 review gate. C07 requires separate approval.

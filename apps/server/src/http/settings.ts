@@ -9,6 +9,8 @@ import type { Principal } from "../auth/principal.ts";
 import { issueGrant, listGrants, revokeGrant } from "../auth/grants.ts";
 import { EvalProfile, mintEvaluationToken } from "../auth/eval.ts";
 import { evaluationRateLimit } from "./eval-rate.ts";
+import { getCart, getMenu, search } from "../commerce/search.ts";
+import { DiscoveryQuery } from "./discovery-query.ts";
 import {
   addAddress,
   archiveAddress,
@@ -17,7 +19,7 @@ import {
   replaceAddress,
   saveProfile,
 } from "../profiles/service.ts";
-import { AddressInput, AddressUpdate, Id, Profile, Version } from "./contracts.ts";
+import { AddressInput, AddressUpdate, Id, Profile, RestaurantId, Version } from "./contracts.ts";
 import { errorHandler, forbidden, HttpError, unauthorized, unavailable } from "./errors.ts";
 
 const empty = z.strictObject({});
@@ -179,6 +181,33 @@ export function settingsRouter(pool: Pool | undefined, config: SettingsConfig = 
   function noBody(req: Request) {
     if (req.body !== undefined) parseInput(empty, req.body);
   }
+  router.get(
+    "/restaurants",
+    route(async (req, p, db) => {
+      noBody(req);
+      return search(db, p, parseInput(DiscoveryQuery, req.query));
+    }),
+  );
+  router.get(
+    "/restaurants/:id/menu",
+    route(async (req, p, db) => {
+      noBody(req);
+      return getMenu(
+        db,
+        p,
+        parseInput(RestaurantId, req.params.id),
+        parseInput(DiscoveryQuery, req.query),
+      );
+    }),
+  );
+  router.get(
+    "/cart",
+    route(async (req, p, db) => {
+      noBody(req);
+      noQuery(req);
+      return getCart(db, p);
+    }),
+  );
   router.get(
     "/profile",
     route(async (req, p, db) => {

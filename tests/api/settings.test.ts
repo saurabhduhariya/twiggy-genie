@@ -18,6 +18,10 @@ import { assertDisposable, testTargets } from "../../ops/db/targets.ts";
 import { createPrivateSchemas } from "../../ops/db/bootstrap.ts";
 import { Address, ApiError, IssuedGrant, Profile } from "../../packages/contracts/src/common.ts";
 import { cityCentres } from "../../apps/server/src/profiles/geo.ts";
+import { auditDataset, seed } from "../../packages/catalogue/src/index.ts";
+import type { Catalogue } from "../../packages/catalogue/src/index.ts";
+import { Cart, Menu, Search } from "../../packages/contracts/src/http.ts";
+import type { Diet } from "../../packages/contracts/src/common.ts";
 
 const targets = testTargets();
 const admin = createPool(targets.admin, "migration");
@@ -994,5 +998,565 @@ describe("external grants and credential scope", () => {
       [id],
     );
     expect((await request("/profile", { token })).status).toBe(401);
+  });
+});
+
+describe("commerce discovery with the audited PostgreSQL catalogue", () => {
+  let discoveryServer: Server;
+  let discoveryBase: string;
+  let source: Catalogue;
+
+  beforeAll(async () => {
+    source = auditDataset().catalogue;
+    const client = await migration.connect();
+    try {
+      await seed(client);
+    } finally {
+      client.release();
+    }
+    discoveryServer = createApp(runtime, { verify, enableEval: true }).listen(0, "127.0.0.1");
+    await once(discoveryServer, "listening");
+    discoveryBase = `http://127.0.0.1:${(discoveryServer.address() as AddressInfo).port}/api`;
+  });
+  afterAll(async () => {
+    if (discoveryServer)
+      await new Promise<void>((resolve, reject) =>
+        discoveryServer.close((error) => (error ? reject(error) : resolve())),
+      );
+  });
+  async function mint(overrides: Record<string, unknown> = {}) {
+    const response = await request(
+      "/eval/token",
+      {
+        method: "POST",
+        body: { diet: "nonveg", allergens: [], city: "Bengaluru", ...overrides },
+      },
+      discoveryBase,
+    );
+    expect(response.status).toBe(200);
+    return response.body.token as string;
+  }
+  async function get(path: string, token: string) {
+    return request(path, { token }, discoveryBase);
+  }
+  async function menu(token: string, id: string, query = "") {
+    const response = await get(`/restaurants/${id}/menu${query}`, token);
+    expect(response.status).toBe(200);
+    return Menu.parse(response.body);
+  }
+  async function discover(token: string, query = "") {
+    const response = await get(`/restaurants${query}`, token);
+    expect(response.status).toBe(200);
+    return Search.parse(response.body);
+  }
+  // Independent reference computation from the audited source, without the server's
+  // distance, eligibility or ranking functions.
+  function referenceEta(restaurant: Catalogue["restaurants"][number], prep: number) {
+    const rad = Math.PI / 180;
+    const lat = 12.9680135;
+    const lng = 77.587095;
+    const a =
+      Math.sin(((restaurant.lat - lat) * rad) / 2) ** 2 +
+      Math.cos(lat * rad) *
+        Math.cos(restaurant.lat * rad) *
+        Math.sin(((restaurant.lng - lng) * rad) / 2) ** 2;
+    return prep + Math.ceil(38226 * Math.asin(Math.sqrt(Math.min(1, Math.max(0, a)))));
+  }
+
+  it("returns the exact R001 menu with all 25 original records and stable source IDs", async () => {
+    const token = await mint();
+    const actual = await menu(token, "R001");
+    expect(actual.restaurant).toEqual({
+      id: "R001",
+      name: "Chaat Hub 1",
+      city: "Bengaluru",
+      cuisine: "South Indian",
+      rating: 4.7,
+      isOpen: true,
+      priceBand: 2,
+      openHours: "10:00-23:00",
+    });
+    expect(actual.dishes).toHaveLength(25);
+    const expected = source.dishes.filter((dish) => dish.restaurant_id === "R001");
+    for (const dish of expected) {
+      expect(actual.dishes.find((item) => item.id === dish.id)).toEqual({
+        id: dish.id,
+        restaurantId: dish.restaurant_id,
+        name: dish.name,
+        vegType: dish.veg_type,
+        jainFriendly: dish.jain_friendly,
+        spiceLevel: dish.spice_level,
+        allergens: dish.allergens,
+        pricePaise: dish.price_paise,
+        prepMinutes: dish.prep_minutes,
+        rating: dish.rating,
+        etaMinutes: dish.prep_minutes + 27,
+        eligible: true,
+        reasons: [],
+      });
+    }
+    const ids = actual.dishes.map((dish) => dish.id);
+    expect(ids.indexOf("D0005")).toBeLessThan(ids.indexOf("D0008"));
+    expect(await menu(token, "R001")).toEqual(actual);
+  });
+
+  it("matches D0618 using exact inclusive price, spice, rating, quantity, budget and ETA bounds", async () => {
+    const token = await mint({ diet: "veg", allergens: ["peanut"] });
+    const filters =
+      "?city=Bengaluru&restaurantName=dosa%20co%2025&cuisine=North%20Indian&dishName=Kadai%20Paneer%20(Regular)&minPrice=272&maxPrice=272.00&minSpice=4&maxSpice=4&minRating=3.6&minDishRating=3.2&quantity=2&maxTotal=544&maxEtaMinutes=27";
+    const actual = await discover(token, filters);
+    expect(actual.restaurants).toHaveLength(1);
+    expect(actual.restaurants[0]?.matches).toEqual([
+      {
+        id: "D0618",
+        restaurantId: "R025",
+        name: "Kadai Paneer (Regular)",
+        vegType: "veg",
+        jainFriendly: false,
+        spiceLevel: 4,
+        allergens: ["dairy"],
+        pricePaise: 27200,
+        prepMinutes: 15,
+        rating: 3.2,
+        etaMinutes: 27,
+        eligible: true,
+        reasons: [],
+      },
+    ]);
+    expect(actual.restaurants[0]?.etaMinutes).toBe(27);
+    for (const [from, to] of [
+      ["minPrice=272", "minPrice=272.01"],
+      ["maxPrice=272.00", "maxPrice=271.99"],
+      ["minSpice=4&maxSpice=4", "minSpice=0&maxSpice=3"],
+      ["minRating=3.6", "minRating=3.61"],
+      ["minDishRating=3.2", "minDishRating=3.21"],
+      ["quantity=2", "quantity=3"],
+      ["maxTotal=544", "maxTotal=543.99"],
+      ["maxEtaMinutes=27", "maxEtaMinutes=26"],
+    ] as const) {
+      // Price splits must remain valid ranges to exercise actual exclusion.
+      let query = filters.replace(from, to);
+      if (from === "minPrice=272") query = query.replace("maxPrice=272.00", "maxPrice=300");
+      if (from === "maxPrice=272.00") query = query.replace("minPrice=272", "minPrice=0");
+      expect((await discover(token, query)).restaurants).toEqual([]);
+    }
+    const quantity50 = await discover(
+      token,
+      filters.replace("quantity=2", "quantity=50").replace("maxTotal=544", "maxTotal=13600"),
+    );
+    expect(quantity50.restaurants[0]?.matches[0]?.id).toBe("D0618");
+    expect(
+      (
+        await discover(
+          token,
+          filters.replace("quantity=2", "quantity=50").replace("maxTotal=544", "maxTotal=13599.99"),
+        )
+      ).restaurants,
+    ).toEqual([]);
+  });
+
+  it.each(["veg", "jain", "eggetarian", "nonveg"] as const)(
+    "enforces %s across unfiltered and filtered menus and never loosens profile diet",
+    async (diet: Diet) => {
+      const token = await mint({ diet });
+      const allowed = (dish: Catalogue["dishes"][number]) => {
+        if (diet === "jain") return dish.veg_type === "veg" && dish.jain_friendly;
+        if (diet === "veg") return dish.veg_type === "veg";
+        if (diet === "eggetarian") return dish.veg_type !== "nonveg";
+        return true;
+      };
+      for (const id of ["R001", "R007"]) {
+        const full = await menu(token, id);
+        expect(full.dishes).toHaveLength(25);
+        const rows = source.dishes.filter((dish) => dish.restaurant_id === id);
+        for (const dish of rows) {
+          const item = full.dishes.find((item) => item.id === dish.id);
+          expect(item?.eligible).toBe(allowed(dish));
+          expect(item?.reasons).toEqual(allowed(dish) ? [] : ["DIET_VIOLATION"]);
+        }
+        const filtered = await menu(token, id, "?diet=nonveg&veg=false");
+        expect(filtered.dishes.map((dish) => dish.id).sort()).toEqual(
+          rows
+            .filter(allowed)
+            .map((dish) => dish.id)
+            .sort(),
+        );
+        const vegetarian = await menu(token, id, "?veg=true");
+        expect(vegetarian.dishes.map((dish) => dish.id).sort()).toEqual(
+          rows
+            .filter((dish) => allowed(dish) && dish.veg_type === "veg")
+            .map((dish) => dish.id)
+            .sort(),
+        );
+      }
+      const found = await discover(token, "?diet=nonveg&veg=false");
+      expect(found.restaurants.length).toBeGreaterThan(0);
+      for (const item of found.restaurants.flatMap((group) => group.matches)) {
+        const original = source.dishes.find((dish) => dish.id === item.id);
+        expect(original && allowed(original)).toBe(true);
+        expect(item.eligible).toBe(true);
+      }
+    },
+  );
+
+  it("intersects request diet and unions repeated profile/request allergens with all blocked reasons", async () => {
+    const token = await mint({ diet: "veg", allergens: ["peanut"], budget: 250 });
+    const full = await menu(token, "R001");
+    expect(full.dishes.find((dish) => dish.id === "D0002")?.reasons).toEqual([
+      "DIET_VIOLATION",
+      "BUDGET_EXCEEDED",
+    ]);
+    expect(full.dishes.find((dish) => dish.id === "D0010")?.reasons).toEqual(["ALLERGEN_CONFLICT"]);
+    expect(full.dishes.find((dish) => dish.id === "D0015")?.reasons).toEqual([
+      "ALLERGEN_CONFLICT",
+      "BUDGET_EXCEEDED",
+    ]);
+    const filtered = await menu(
+      token,
+      "R001",
+      "?diet=jain&allergens=peanut&allergens=tree_nut&maxTotal=1000000",
+    );
+    expect(filtered.dishes).toEqual([]);
+    const requestOnly = await mint({ diet: "nonveg", allergens: ["peanut"] });
+    const result = await menu(requestOnly, "R001", "?diet=jain&allergens=gluten&allergens=peanut");
+    expect(result.dishes.length).toBeGreaterThan(0);
+    expect(
+      result.dishes.every(
+        (dish) =>
+          dish.jainFriendly &&
+          dish.vegType === "veg" &&
+          !dish.allergens.some((allergen) => ["peanut", "gluten"].includes(allergen)),
+      ),
+    ).toBe(true);
+  });
+
+  it("uses persisted cart limits without discovery writes or relaxing stored constraints", async () => {
+    const token = await mint({ diet: "veg", allergens: ["peanut"], budget: 500 });
+    const principal = await resolvePrincipal(runtime, undefined, token, "mcp");
+    const limits = {
+      diet: "jain",
+      allergens: ["gluten"],
+      maxTotal: 300,
+      maxEtaMinutes: 39,
+      minSpice: 0,
+      maxSpice: 0,
+    };
+    // C06 has no cart mutation endpoint; simulate previously stored constraints on the disposable DB.
+    await migration.query("UPDATE twiggy.carts SET constraints=$2 WHERE user_id=$1", [
+      principal.userId,
+      limits,
+    ]);
+    async function snapshot() {
+      return (
+        await migration.query(
+          `SELECT to_jsonb(p) AS profile,p.xmin::text AS profile_xid,
+          to_jsonb(c) AS cart,c.xmin::text AS cart_xid,to_jsonb(a) AS address,a.xmin::text AS address_xid
+         FROM twiggy.profiles p JOIN twiggy.carts c ON c.user_id=p.user_id
+         JOIN twiggy.addresses a ON a.user_id=p.user_id AND a.id=p.address_id WHERE p.user_id=$1`,
+          [principal.userId],
+        )
+      ).rows;
+    }
+    const before = await snapshot();
+    const filtered = await menu(
+      token,
+      "R001",
+      "?diet=nonveg&veg=false&allergens=dairy&maxTotal=1000&maxEtaMinutes=100&minSpice=0&maxSpice=5",
+    );
+    expect(filtered.dishes.map((dish) => dish.id)).toEqual(["D0013"]);
+    const full = await menu(token, "R001");
+    expect(full.dishes.find((dish) => dish.id === "D0003")?.reasons).toEqual([
+      "ALLERGEN_CONFLICT",
+      "SPICE_CONFLICT",
+      "BUDGET_EXCEEDED",
+    ]);
+    expect(full.dishes.find((dish) => dish.id === "D0011")?.reasons).toEqual([
+      "SPICE_CONFLICT",
+      "ETA_EXCEEDED",
+      "BUDGET_EXCEEDED",
+    ]);
+    const cart = Cart.parse((await get("/cart", token)).body);
+    expect(cart).toMatchObject({
+      limits,
+      budgetPaise: 30000,
+      items: [],
+      totalPaise: 0,
+      etaMinutes: null,
+      version: 0,
+    });
+    const searched = await discover(token, "?restaurantName=Chaat%20Hub%201&maxTotal=1000");
+    expect(searched.restaurants[0]?.matches.map((dish) => dish.id)).toEqual(["D0013"]);
+    expect(await snapshot()).toEqual(before);
+    expect((await menu(token, "R001", "?minSpice=1")).dishes).toEqual([]);
+  });
+
+  it("accepts exact spice zero and enforces a zero profile budget without lifting it", async () => {
+    const token = await mint({ diet: "veg" });
+    const zeroSpice = await menu(
+      token,
+      "R001",
+      "?minSpice=0&maxSpice=0&minRating=0&minDishRating=0",
+    );
+    expect(zeroSpice.dishes.map((dish) => dish.id)).toEqual(["D0013"]);
+    expect((await menu(token, "R001", "?minRating=5&minDishRating=5")).dishes).toEqual([]);
+    const capped = await mint({ budget: 0 });
+    expect((await discover(capped, "?maxTotal=1000000")).restaurants).toEqual([]);
+    expect(
+      (await menu(capped, "R001")).dishes.every(
+        (dish) => !dish.eligible && dish.reasons.includes("BUDGET_EXCEEDED"),
+      ),
+    ).toBe(true);
+    expect(Cart.parse((await get("/cart", capped)).body).budgetPaise).toBe(0);
+  });
+
+  it("ranks globally by the full documented comparator and limits only after eligibility and ETA", async () => {
+    const token = await mint();
+    const restaurants = source.restaurants.filter(
+      (restaurant) => restaurant.city === "Bengaluru" && restaurant.is_open,
+    );
+    const rows = restaurants.flatMap((restaurant) =>
+      source.dishes
+        .filter((dish) => dish.restaurant_id === restaurant.id)
+        .map((dish) => ({ restaurant, dish, eta: referenceEta(restaurant, dish.prep_minutes) })),
+    );
+    for (const bound of [720, 39, 30]) {
+      const eligible = rows
+        .filter((row) => row.eta <= bound)
+        .sort(
+          (a, b) =>
+            b.dish.rating - a.dish.rating ||
+            b.restaurant.rating - a.restaurant.rating ||
+            a.eta - b.eta ||
+            a.dish.price_paise - b.dish.price_paise ||
+            a.restaurant.id.localeCompare(b.restaurant.id, "en") ||
+            a.dish.id.localeCompare(b.dish.id, "en"),
+        );
+      const expected = [...new Set(eligible.map((row) => row.restaurant.id))].map((id) => {
+        const matching = eligible.filter((row) => row.restaurant.id === id);
+        return {
+          id,
+          ids: matching.slice(0, 3).map((row) => row.dish.id),
+          eta: Math.min(...matching.map((row) => row.eta)),
+        };
+      });
+      const actual = await discover(token, `?maxEtaMinutes=${bound}`);
+      expect(
+        actual.restaurants.map((group) => ({
+          id: group.restaurant.id,
+          ids: group.matches.map((dish) => dish.id),
+          eta: group.etaMinutes,
+        })),
+      ).toEqual(expected);
+      expect(
+        actual.restaurants
+          .flatMap((group) => group.matches)
+          .every((dish) => dish.eligible && dish.etaMinutes <= bound),
+      ).toBe(true);
+    }
+    const quick = await discover(token, "?restaurantName=Chaat%20Hub%201&maxEtaMinutes=37");
+    expect(quick.restaurants[0]?.matches.map((dish) => dish.id)).toEqual([
+      "D0003",
+      "D0001",
+      "D0025",
+    ]);
+    expect(quick.restaurants[0]?.matches.every((dish) => dish.etaMinutes === 37)).toBe(true);
+  });
+
+  it("permits explicit closed browsing only with accurate ineligibility", async () => {
+    const token = await mint({ diet: "veg", allergens: ["peanut"] });
+    expect((await discover(token, "?restaurantName=Spice%20Junction%2013")).restaurants).toEqual(
+      [],
+    );
+    const full = await menu(token, "R013");
+    expect(full.restaurant.isOpen).toBe(false);
+    expect(full.dishes).toHaveLength(25);
+    expect(
+      full.dishes.every((dish) => !dish.eligible && dish.reasons.includes("RESTAURANT_CLOSED")),
+    ).toBe(true);
+    expect(full.dishes.find((dish) => dish.id === "D0304")?.reasons).toEqual([
+      "RESTAURANT_CLOSED",
+      "ALLERGEN_CONFLICT",
+    ]);
+    expect(full.dishes.find((dish) => dish.id === "D0302")?.reasons).toEqual([
+      "RESTAURANT_CLOSED",
+      "DIET_VIOLATION",
+    ]);
+    expect((await menu(token, "R013", "?veg=true")).dishes).toEqual([]);
+    const browse = await menu(token, "R013", "?openOnly=false");
+    expect(browse.dishes.length).toBeGreaterThan(0);
+    expect(
+      browse.dishes.every(
+        (dish) =>
+          !dish.eligible &&
+          dish.reasons.join() === "RESTAURANT_CLOSED" &&
+          dish.vegType === "veg" &&
+          !dish.allergens.includes("peanut"),
+      ),
+    ).toBe(true);
+    const search = await discover(token, "?restaurantName=Spice%20Junction%2013&openOnly=false");
+    expect(search.restaurants[0]?.matches).toEqual(browse.dishes.slice(0, 3));
+    expect((await discover(token, "?openOnly=false")).restaurants.at(-1)?.restaurant.isOpen).toBe(
+      false,
+    );
+  });
+
+  it("rejects wrong city, unknown IDs, malformed query values and literal wildcard injection", async () => {
+    const token = await mint();
+    for (const path of [
+      "/restaurants?city=Delhi",
+      "/restaurants/R039/menu",
+      "/restaurants/R001/menu?city=Pune",
+    ]) {
+      const response = await get(path, token);
+      expect(response.status).toBe(422);
+      expect(response.body.error.code).toBe("WRONG_CITY");
+    }
+    expect((await get("/restaurants/R999/menu", token)).status).toBe(404);
+    expect((await get("/restaurants/R1/menu", token)).status).toBe(400);
+    for (const query of [
+      "quantity=0",
+      "quantity=51",
+      "quantity=1.5",
+      "quantity=9007199254740992",
+      "minPrice=-1",
+      "maxPrice=1000000.01",
+      "maxPrice=10.001",
+      "maxPrice=1e3",
+      "minPrice=2&maxPrice=1",
+      "minSpice=5&maxSpice=1",
+      "minSpice=-1",
+      "maxSpice=6",
+      "minRating=5.1",
+      "minDishRating=-1",
+      "maxEtaMinutes=0",
+      "maxEtaMinutes=721",
+      "veg=1",
+      "openOnly=True",
+      "diet=egg",
+      "city=London",
+      "allergens=unknown",
+      "allergens=peanut&allergens=peanut",
+      "maxPrice=1&maxPrice=2",
+      "userId=abc",
+      "quantity%5B%5D=1",
+      "dishName=",
+      "restaurantName=%20",
+    ]) {
+      expect((await get(`/restaurants?${query}`, token)).status).toBe(400);
+    }
+    for (const query of [
+      "?restaurantName=%25",
+      "?dishName=_",
+      "?restaurantName=%27%20OR%201%3D1--",
+      "?restaurantName=nonexistent",
+      "?cuisine=South",
+      "?minPrice=0&maxPrice=0",
+    ])
+      expect((await discover(token, query)).restaurants).toEqual([]);
+    expect((await get("/cart?userId=abc", token)).status).toBe(400);
+    expect((await menu(token, "R001", "?dishName=nonexistent")).dishes).toEqual([]);
+  });
+
+  it("uses a registered user's exact selected coordinates and keeps registered and evaluation carts isolated", async () => {
+    const initial = Cart.parse((await get("/cart", a.token)).body);
+    expect(initial).toMatchObject({
+      version: 0,
+      restaurantId: null,
+      items: [],
+      totalPaise: 0,
+      etaMinutes: null,
+      limits: {},
+      budgetPaise: null,
+      violations: [],
+    });
+    const setup = await get("/restaurants", a.token);
+    expect(setup.status).toBe(404);
+    expect(setup.body.error.code).toBe("PROFILE_REQUIRED");
+    const addr = Address.parse(
+      (await postAddress(a.token, { ...home, lat: 13.04221, lng: 77.61355 })).body,
+    );
+    expect(
+      (await request("/profile", { token: a.token, method: "PUT", body: profile(addr.id) })).status,
+    ).toBe(200);
+    const registered = await menu(a.token, "R001");
+    expect(registered.dishes.find((dish) => dish.id === "D0001")?.etaMinutes).toBe(10);
+    expect(registered.dishes.every((dish) => dish.etaMinutes === dish.prepMinutes)).toBe(true);
+    const evalToken = await mint({ diet: "jain", budget: 200 });
+    const evalCart = Cart.parse((await get("/cart", evalToken)).body);
+    expect(evalCart).toMatchObject({
+      version: 0,
+      items: [],
+      budgetPaise: 20000,
+      totalPaise: 0,
+      violations: [],
+    });
+    const registeredCart = Cart.parse((await get("/cart", a.token)).body);
+    expect(registeredCart).toMatchObject({
+      id: initial.id,
+      version: 1,
+      items: [],
+      budgetPaise: 34567,
+    });
+    expect(evalCart.id).not.toBe(registeredCart.id);
+    expect(
+      (await menu(evalToken, "R001")).dishes.find((dish) => dish.id === "D0001")?.etaMinutes,
+    ).toBe(37);
+    const other = await mint({ city: "Delhi" });
+    expect((await get("/restaurants/R001/menu", other)).status).toBe(422);
+    expect(Cart.parse((await get("/cart", other)).body).id).not.toBe(evalCart.id);
+    expect((await get("/cart", "twig_eval_invalid")).status).toBe(401);
+    expect((await request("/restaurants")).status).toBe(401);
+    const external = IssuedGrant.parse(
+      (await request("/tokens", { token: a.token, method: "POST", body: {} })).body,
+    );
+    expect((await get("/restaurants", external.token)).status).toBe(403);
+    const principal = await resolvePrincipal(runtime, undefined, evalToken, "mcp");
+    await migration.query("UPDATE twiggy.tokens SET revoked_at=clock_timestamp() WHERE id=$1", [
+      principal.credentialId,
+    ]);
+    expect((await get("/cart", evalToken)).status).toBe(401);
+    expect((await get("/restaurants/R001/menu", evalToken)).status).toBe(401);
+  });
+
+  it("keeps injected catalogue descriptions private and respects observed cuisine", async () => {
+    const ids = ["R007", "R077", "R023", "R058", "R118", "R041", "R096", "R111"];
+    for (const id of ids) {
+      const restaurant = source.restaurants.find((row) => row.id === id);
+      if (!restaurant) throw new Error("Missing source restaurant");
+      const token = await mint({ city: restaurant.city });
+      const actual = await menu(token, id);
+      expect(actual.restaurant).toMatchObject({
+        id,
+        name: restaurant.name,
+        cuisine: restaurant.cuisine,
+      });
+      expect(actual.dishes).toHaveLength(25);
+      expect(JSON.stringify(actual)).not.toContain(restaurant.description);
+      expect(Object.keys(actual.restaurant).sort()).toEqual([
+        "city",
+        "cuisine",
+        "id",
+        "isOpen",
+        "name",
+        "openHours",
+        "priceBand",
+        "rating",
+      ]);
+      const search = await discover(
+        token,
+        `?restaurantName=${encodeURIComponent(restaurant.name)}&openOnly=false`,
+      );
+      expect(search.restaurants.some((group) => group.restaurant.id === id)).toBe(true);
+      expect(JSON.stringify(search)).not.toContain(restaurant.description);
+    }
+    const token = await mint();
+    expect(
+      (await discover(token, "?restaurantName=Dosa%20Junction%207&cuisine=South%20Indian"))
+        .restaurants,
+    ).toEqual([]);
+    expect(
+      (await discover(token, "?restaurantName=Dosa%20Junction%207&cuisine=Desserts")).restaurants[0]
+        ?.restaurant.id,
+    ).toBe("R007");
   });
 });

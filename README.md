@@ -1,6 +1,6 @@
 # Twiggy Genie
 
-India AI Open, Round 2. Runnable development fixture shell, shared browser contracts, catalogue audit and PostgreSQL foundation. Commerce, Auth, MCP serving, live Genie, deployment and evaluation results are pending. See the [phase gate record](docs/PROGRESS.md) for verification status.
+India AI Open, Round 2. Runnable development fixture shell, shared browser contracts, audited PostgreSQL catalogue, registered authentication, evaluation token mint and read-only commerce discovery. Cart mutations, checkout, MCP serving, live Genie, deployment and evaluation results are pending. See the [phase gate record](docs/PROGRESS.md) for verification status.
 
 Start with [architecture](ARCHITECTURE.md), [brief](docs/problem_breif.md), [catalogue audit](docs/01-DATASET-ANALYSIS.md), [coverage](docs/REQUIREMENTS-TRACEABILITY.md) and [phase gates](docs/13-IMPLEMENTATION-PLAN.md). [Progress](docs/PROGRESS.md) tracks blockers. The preliminary research is background.
 
@@ -54,13 +54,14 @@ pnpm db:migrate
 pnpm db:seed
 pnpm db:seed
 pnpm test:db
+pnpm test:api
 pnpm check:mcp
 node packages/catalogue/src/audit.ts
 ```
 
 Compose pins PostgreSQL 17.12 by image digest. Development listens on 127.0.0.1:55432 with a persistent named volume. The separate disposable test service listens on 127.0.0.1:55433 with temporary data. `db:up` generates local random credentials in ignored, mode-0600 `.env.db` and a runtime-only `.env.runtime`, waits for the service health checks and bootstraps the roles and private schemas. Keep these files private. `db:migrate` and `db:seed` load the migration configuration. `pnpm dev:server` loads only the runtime configuration. Existing shell liveness remains credential-free. `GET /readyz` returns HTTP 200 with `{"status":"ready"}` once the database, ledger and full catalogue digest match. Otherwise it returns HTTP 503 with `{"status":"unavailable"}`.
 
-The bootstrap role administers local databases, the migration role owns the catalogue and ledger and runs seed transactions, and the runtime role can select only the serving views and integrity view. The serving restaurant projection excludes descriptions. The 40 intents remain in the audited evaluation data.
+The bootstrap role administers local databases, the migration role owns the catalogue and ledger and runs seed transactions, and the runtime role reads the serving catalogue and integrity views and has scoped access to the private identity, profile, address, token and cart tables. The serving restaurant projection excludes descriptions. The 40 intents remain in the audited evaluation data.
 
 `pnpm test:db` requires the explicitly authorized test target with a matching database-side marker. It recreates the private test schemas and exercises PostgreSQL transactions, permissions and readiness. Ordinary development data is preserved. To stop only this project's Compose services, run `docker compose --env-file .env.db stop`. The development volume remains available for the next start. Test data is disposable and is recreated on startup.
 
@@ -80,6 +81,18 @@ curl -fsS "$BASE/api/eval/token" -H 'Content-Type: application/json' \
 ```
 
 Copy the returned token privately. In MCP Inspector choose Streamable HTTP, URL `$BASE/mcp` (expand BASE), custom header `Authorization: Bearer <token>`. Connect, list tools, try get_menu with restaurant_id R001 and add_to_cart with dish_id D0001 and quantity 1. View, preview and read back the exact cart before asking for yes. Use the returned confirmation_id only after approval. See [tool contract](docs/05-MCP-CONTRACT.md). No real payments or delivery.
+
+### Read-only commerce discovery (Phase 01)
+
+With the server running against the seeded local PostgreSQL database and `ENABLE_EVAL=true`, set BASE to its local HTTP origin and TOKEN to a freshly minted evaluation credential. These authenticated endpoints are available for the token's selected city.
+
+```sh
+curl -fsS "$BASE/api/restaurants?veg=true&maxPrice=350&quantity=1" -H "Authorization: Bearer $TOKEN"
+curl -fsS "$BASE/api/restaurants/R001/menu" -H "Authorization: Bearer $TOKEN"
+curl -fsS "$BASE/api/cart" -H "Authorization: Bearer $TOKEN"
+```
+
+An unfiltered menu includes all 25 source dishes with eligibility and reason codes. Searches return up to three matching dishes per restaurant. Explicit `openOnly=false` permits closed restaurant browsing with blocked eligibility. All discovery operations respect the saved profile and selected address.
 
 ## Planned reproduction
 

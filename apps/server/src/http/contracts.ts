@@ -1,9 +1,27 @@
-// The frozen package exports a TypeScript barrel with extensionless imports.
-// Node's native ESM loader can load its standalone common module directly, without
-// rewriting the shared package or compiling a second schema implementation.
+import { registerHooks } from "node:module";
+
+// Resolve the frozen HTTP module's extensionless common import for native Node.
+// Scope the temporary hook to this exact workspace module and dependency.
+const contractEntry = import.meta.resolve("@twiggy/contracts");
+const httpUrl = new URL("http.ts", contractEntry).href;
+const commonUrl = new URL("common.ts", contractEntry).href;
 const common: typeof import("../../node_modules/@twiggy/contracts/src/common.ts") = await import(
-  new URL("common.ts", import.meta.resolve("@twiggy/contracts")).href
+  commonUrl
 );
+const hooks = registerHooks({
+  resolve(specifier, context, nextResolve) {
+    return nextResolve(
+      context.parentURL === httpUrl && specifier === "./common" ? commonUrl : specifier,
+      context,
+    );
+  },
+});
+let http: typeof import("../../node_modules/@twiggy/contracts/src/http.ts");
+try {
+  http = await import(httpUrl);
+} finally {
+  hooks.deregister();
+}
 
 export const {
   Address,
@@ -20,7 +38,15 @@ export const {
   Rupees,
   Version,
 } = common;
+export const { Cart, Dish, Filter, Limits, Menu, Restaurant, RestaurantId, Search } = http;
 export type Address = ReturnType<typeof Address.parse>;
 export type AddressInput = ReturnType<typeof AddressInput.parse>;
 export type AddressUpdate = ReturnType<typeof AddressUpdate.parse>;
 export type Profile = ReturnType<typeof Profile.parse>;
+export type Cart = ReturnType<typeof Cart.parse>;
+export type Dish = ReturnType<typeof Dish.parse>;
+export type Filter = ReturnType<typeof Filter.parse>;
+export type Limits = ReturnType<typeof Limits.parse>;
+export type Restaurant = ReturnType<typeof Restaurant.parse>;
+export type Diet = ReturnType<typeof Diet.parse>;
+export type Allergen = ReturnType<typeof Allergens.parse>[number];
