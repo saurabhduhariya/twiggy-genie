@@ -63,14 +63,14 @@ const clarifyFollowUpFrames: Frame[] = [
       elapsedMs: 14,
       ok: true,
       code: null,
-      summary: "Found 1 mild South Indian vegetarian dish",
+      summary: "Found 1 South Indian vegetarian dish",
     },
   },
   {
     type: "delta",
     turnId: id(301),
     seq: 4,
-    payload: { text: "Here is a mild South Indian option: Mysore Masala Dosa." },
+    payload: { text: "Here is a South Indian option: Mysore Masala Dosa." },
   },
   {
     type: "done",
@@ -150,7 +150,7 @@ export const r3Scenarios: Record<R3ScenarioId, readonly Step[]> = {
       [
         {
           requestId: id(201),
-          text: "Mild South Indian",
+          text: "South Indian",
           conversationId,
           expectedVersion: 1,
           replyTo: clarifyRef,
@@ -228,7 +228,7 @@ export const R3_SCENARIO_OPTIONS: readonly {
     label: "R3 · M02 Clarification",
     examples: [
       { label: "Something nice", text: "Something nice" },
-      { label: "Mild South Indian (follow-up)", text: "Mild South Indian" },
+      { label: "South Indian (follow-up)", text: "South Indian" },
     ],
   },
   {

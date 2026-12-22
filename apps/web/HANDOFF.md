@@ -72,3 +72,25 @@
   - Toggle `Slow stream (350ms)` in the dev bar to observe live streaming and tool-call progress.
 - **Verification**:
   - `pnpm install --frozen-lockfile`, `pnpm lint` (70 files, 0 warnings), `pnpm typecheck`, `pnpm test` (69/69: 58 prior + 2 preflight + 9 new R3), `pnpm test:contracts` (29/29), `pnpm build` (production bundle clean), `git diff --check`, and 27/27 Playwright browser tests (21 prior + 6 new R3) via `/repl/tools/bin/chromium`.
+
+## R4 · Cart and Checkout
+
+- **Section 2 checkout-safety preflight corrections** (`apps/web/src/chat/streamReducer.ts`, `apps/web/src/chat/chatController.ts`, `apps/web/src/dev/r3Scenarios.ts`, `apps/web/src/chat/preflight.test.ts`):
+  - Bound incoming `started.payload.version` to the submitted conversation version (`expectedVersion ?? 0`) and enforced exact finalized-turn progression (`done.payload.version === startedVersion + 1`), rejecting unfinished tools at `done`, failed turns marked `done`, and `error.requestId` mismatches.
+  - Fixed lost-before-`started` recovery on existing conversations: always calls `lookupTurn(requestId)` first and verifies `conv.turns` contains the submitted `requestId`, keeping `status: "unknown"` if unverified instead of treating a stale conversation snapshot as completion.
+  - Treated ambiguous transport failures (`offline`, `interrupted`, `invalid_response`, `unknown`, retryable API failures) as uncertain outcomes reconciled via read paths without ever automatically replaying `POST /chat/turns`.
+  - Added a synchronous `inFlight` single-flight guard held across stream finalization and post-conflict `cart()` reconciliation for both text and typed action submissions.
+  - Ensured intermediate `preview` frames, historical `promptSnapshot` entries, and invalidated previews can never enable checkout approval; tracked a monotonic `invalidationEpoch` so late stream completions cannot resurrect a preview invalidated mid-stream by profile, address, cart, or session changes.
+  - Corrected misleading mock clarification wording in `apps/web/src/dev/r3Scenarios.ts` (`"Mild South Indian"` → `"South Indian"`, matching `dosa.spiceLevel === 4`).
+- **Cart experience** (`apps/web/src/cart/CartPanel.tsx`, `apps/web/src/cart/formatters.ts`, `apps/web/src/chat/RecommendationCard.tsx`, `apps/web/src/app/GenieApp.tsx`):
+  - Lifted single-flight `ChatController` into `ProtectedWorkspace` (keyed by `sessionGeneration`) so chat transcript, desktop sticky cart panel, and mobile cart drawer share one authoritative state and lock.
+  - Implemented server-authoritative cart panel with item quantities/prices, cart version badge, INR totals, budget cap & remaining/over-budget readout, dietary/allergen summary, violations banner, and typed actions (`select`, `setQuantity`, `remove`, `swap`, `review`) with zero optimistic mutations.
+- **Checkout review & two-stage high-value confirmation** (`apps/web/src/checkout/CheckoutReviewCard.tsx`, `apps/web/src/checkout/OrderConfirmedCard.tsx`, `apps/web/src/chat/ChatWorkspace.tsx`):
+  - Renders `CheckoutReviewCard` exclusively from authoritative current `chat.prompt` (`FirstPrompt` in `Review` or `ExtraPrompt` in `Extra`) with restaurant, items, exact INR total, delivery address/ETA, dietary/allergen/budget summary, live expiry status, and explicit Approve / Decline / Edit cart controls.
+  - Enforces exact ₹2,000 threshold (`200000` paise → `requiresExtra: false`, single-stage approval) and above-₹2,000 two-stage confirmation (`requiresExtra: true`: Stage 1 opens Stage 2 without showing placement success; Stage 2 verifies distinct `ref` and identical `preview`, repeats exact payable amount, and requires a separate user gesture).
+  - Never exposes `confirmationId` as a user-submitted parameter; renders `OrderConfirmedCard` only after receiving an authoritative `order` frame in `Tracking` state.
+  - Handles expired previews, stale cart versions, and profile/address invalidation by disabling approval and offering `Request fresh review`.
+- **Dev-only R4 scenarios** (`apps/web/src/dev/r4Scenarios.ts`, `apps/web/src/dev/Demo.tsx`, excluded from production bundle, all validated with `validateScript(script, now)`):
+  - `r4-cart-select`, `r4-m03-budget`, `r4-m04-swap-remove`, `r4-m04-quantity`, `r4-m05-checkout`, `r4-m05-decline`, `r4-m05-expired`, `r4-m05-stale`, `r4-m06-high-value`, `r4-exact-2000`, `r4-checkout-interrupted`, `r4-profile-invalidation`.
+- **Verification**:
+  - `pnpm install --frozen-lockfile`, `pnpm lint` (78 files, 0 warnings), `pnpm typecheck`, `pnpm test` (82/82: 69 prior + 6 preflight + 7 R4 checkout), `pnpm test:contracts` (29/29), `pnpm build` (production bundle clean), `git diff --check`, and 32/32 Playwright browser tests (27 prior + 5 R4) via `/repl/tools/bin/chromium`. Visually verified at 1280×800 and 360×800 with zero browser console errors.

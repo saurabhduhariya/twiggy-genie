@@ -7,7 +7,10 @@ import {
   type FormEvent,
   type KeyboardEvent,
 } from "react";
+import type { Action, Cart, Prompt } from "@twiggy/contracts";
 import { useSession } from "../auth/SessionContext";
+import { CheckoutReviewCard } from "../checkout/CheckoutReviewCard";
+import { OrderConfirmedCard } from "../checkout/OrderConfirmedCard";
 import {
   Alert,
   Badge,
@@ -18,7 +21,7 @@ import {
   Textarea,
 } from "../components";
 import { formatBudgetInr, getAllergenLabel, getDietLabel } from "../profile/validation";
-import { createChatController } from "./chatController";
+import { createChatController, type ChatController } from "./chatController";
 import { RecommendationCard } from "./RecommendationCard";
 import type { ChatLifecycleStatus, ChatTurnRecord } from "./streamReducer";
 import { ToolTraceList } from "./ToolTraceList";
@@ -36,9 +39,11 @@ const DEFAULT_EXAMPLES: readonly ChatExamplePrompt[] = [
 ];
 
 type ChatWorkspaceProps = {
+  controller?: ChatController;
   initialConversationId?: string | null;
   onConversationIdChange?: (conversationId: string) => void;
   examples?: readonly ChatExamplePrompt[];
+  now?: () => number;
 };
 
 function statusBadgeFor(status: ChatLifecycleStatus): {
@@ -61,10 +66,32 @@ function statusBadgeFor(status: ChatLifecycleStatus): {
   }
 }
 
-function TurnBubble({ turn, isLatest }: { turn: ChatTurnRecord; isLatest: boolean }) {
+function TurnBubble({
+  turn,
+  isLatest,
+  activePrompt,
+  latestCart,
+  actionsDisabled,
+  onAction,
+}: {
+  turn: ChatTurnRecord;
+  isLatest: boolean;
+  activePrompt: Prompt | null;
+  latestCart: Cart | null;
+  actionsDisabled: boolean;
+  onAction: (action: Action, label: string) => void;
+}) {
   const showRecommendations =
-    isLatest && turn.promptSnapshot?.kind === "recommend" && turn.promptSnapshot.candidates.length > 0;
-  const showClarify = isLatest && turn.promptSnapshot?.kind === "clarify";
+    isLatest &&
+    activePrompt?.kind === "recommend" &&
+    turn.promptSnapshot?.kind === "recommend" &&
+    activePrompt.ref === turn.promptSnapshot.ref &&
+    activePrompt.candidates.length > 0;
+  const showClarify =
+    isLatest &&
+    activePrompt?.kind === "clarify" &&
+    turn.promptSnapshot?.kind === "clarify" &&
+    activePrompt.ref === turn.promptSnapshot.ref;
   const showEmptyBrowse =
     isLatest &&
     turn.status === "done" &&
@@ -72,15 +99,18 @@ function TurnBubble({ turn, isLatest }: { turn: ChatTurnRecord; isLatest: boolea
     turn.error === null &&
     turn.assistantText.length > 0;
 
+  const userDisplayText = turn.userText || turn.actionLabel || "";
+  const primaryCartItem = latestCart?.items[0] ?? null;
+
   return (
     <article className="flex flex-col gap-3">
-      {turn.userText && (
+      {userDisplayText && (
         <div className="flex justify-end">
           <div className="max-w-[85%] rounded-[var(--radius-lg)] border border-[var(--color-teal-border)] bg-[var(--color-teal-soft)] px-4 py-2.5 text-sm leading-relaxed text-[var(--color-ink)]">
             <p className="mb-0.5 text-[0.6875rem] font-semibold tracking-wide text-[var(--color-teal)] uppercase">
               You
             </p>
-            <p className="whitespace-pre-wrap break-words">{turn.userText}</p>
+            <p className="whitespace-pre-wrap break-words">{userDisplayText}</p>
           </div>
         </div>
       )}
@@ -108,10 +138,10 @@ function TurnBubble({ turn, isLatest }: { turn: ChatTurnRecord; isLatest: boolea
           </Alert>
         )}
 
-        {showClarify && turn.promptSnapshot?.kind === "clarify" && (
+        {showClarify && activePrompt?.kind === "clarify" && (
           <Alert tone="info" title="Clarification needed">
             <p className="whitespace-pre-wrap break-words font-medium text-[var(--color-ink)]">
-              {turn.promptSnapshot.text}
+              {activePrompt.text}
             </p>
             <p className="mt-1 text-xs text-[var(--color-ink-secondary)]">
               Reply in the message box below — your response will be bound to this question.
@@ -126,15 +156,44 @@ function TurnBubble({ turn, isLatest }: { turn: ChatTurnRecord; isLatest: boolea
           </div>
         )}
 
-        {showRecommendations && turn.promptSnapshot?.kind === "recommend" && (
+        {showRecommendations && activePrompt?.kind === "recommend" && (
           <section
             aria-label="Food recommendations"
             className="mt-1 grid grid-cols-1 gap-3 sm:grid-cols-2"
           >
-            {turn.promptSnapshot.candidates.map((candidate) => (
+            {activePrompt.candidates.map((candidate) => (
               <RecommendationCard
                 key={`${candidate.restaurant.id}-${candidate.dish.id}`}
                 candidate={candidate}
+                cartVersion={activePrompt.cartVersion}
+                disabled={actionsDisabled}
+                onSelect={(dishId, quantity, dishName) =>
+                  onAction(
+                    {
+                      kind: "select",
+                      dishId,
+                      cartVersion: latestCart?.version ?? activePrompt.cartVersion,
+                      quantity,
+                    },
+                    `Add ${quantity}× ${dishName} to cart`,
+                  )
+                }
+                swapFromDish={
+                  primaryCartItem && primaryCartItem.dish.restaurantId === candidate.restaurant.id
+                    ? { id: primaryCartItem.dish.id, name: primaryCartItem.dish.name }
+                    : null
+                }
+                onSwap={(fromDishId, toDishId, fromName, toName) =>
+                  onAction(
+                    {
+                      kind: "swap",
+                      fromDishId,
+                      toDishId,
+                      cartVersion: latestCart?.version ?? activePrompt.cartVersion,
+                    },
+                    `Swap ${fromName} for ${toName}`,
+                  )
+                }
               />
             ))}
           </section>
@@ -145,14 +204,17 @@ function TurnBubble({ turn, isLatest }: { turn: ChatTurnRecord; isLatest: boolea
 }
 
 export function ChatWorkspace({
+  controller: externalController,
   initialConversationId = null,
   onConversationIdChange,
   examples = DEFAULT_EXAMPLES,
+  now = Date.now,
 }: ChatWorkspaceProps) {
   const {
     session,
     sessionGeneration,
     profile,
+    cart: sessionCart,
     transport,
     createId,
     previewInvalidationCount,
@@ -164,6 +226,7 @@ export function ChatWorkspace({
 
   const controller = useMemo(
     () =>
+      externalController ??
       createChatController({
         transport,
         createId,
@@ -171,8 +234,10 @@ export function ChatWorkspace({
         onCartSnapshot: applyCartSnapshot,
         onConversationId: (convId) => onConvChangeRef.current?.(convId),
       }),
-    [transport, createId, sessionGeneration, applyCartSnapshot],
+    [externalController, transport, createId, sessionGeneration, applyCartSnapshot],
   );
+
+  const ownsController = !externalController;
 
   const chat = useSyncExternalStore(
     controller.subscribe,
@@ -189,10 +254,11 @@ export function ChatWorkspace({
   const userScrolledUpRef = useRef(false);
 
   useEffect(() => {
+    if (!ownsController) return;
     return () => {
       controller.dispose();
     };
-  }, [controller]);
+  }, [ownsController, controller]);
 
   useEffect(() => {
     if (
@@ -208,7 +274,9 @@ export function ChatWorkspace({
   useEffect(() => {
     if (previewInvalidationCount !== prevInvalidationRef.current) {
       prevInvalidationRef.current = previewInvalidationCount;
-      controller.invalidatePendingPrompt();
+      controller.invalidatePendingPrompt(
+        "Your profile or delivery address changed. Request a fresh review before approving.",
+      );
     }
   }, [previewInvalidationCount, controller]);
 
@@ -221,13 +289,19 @@ export function ChatWorkspace({
       setAnnouncement("Request outcome is unknown. Reconcile before sending another message.");
     } else if (chat.status === "failed" && chat.lastError) {
       setAnnouncement(`Request failed: ${chat.lastError.message}`);
+    } else if (chat.status === "idle" && chat.prompt?.kind === "extra") {
+      setAnnouncement("High-value order requires a separate second confirmation.");
+    } else if (chat.status === "idle" && chat.prompt?.kind === "first") {
+      setAnnouncement("Checkout review is ready for your approval.");
+    } else if (chat.status === "idle" && chat.latestOrder && chat.chatState === "Tracking") {
+      setAnnouncement("Order placed successfully.");
     } else if (chat.status === "idle" && chat.turns.length > 0) {
       const latest = chat.turns.at(-1);
       if (latest?.status === "done") {
         setAnnouncement("Genie finished responding.");
       }
     }
-  }, [chat.status, chat.lastError, chat.turns]);
+  }, [chat.status, chat.lastError, chat.turns, chat.prompt, chat.latestOrder, chat.chatState]);
 
   useEffect(() => {
     if (typeof window === "undefined") return;
@@ -254,6 +328,20 @@ export function ChatWorkspace({
   const isUncertain = chat.status === "unknown";
   const composerLocked = isBusy || isUncertain;
   const badge = statusBadgeFor(chat.status);
+  const effectiveCart = chat.latestCart ?? sessionCart;
+
+  // Authoritative checkout review prompt ONLY — never intermediate SSE preview frames or historical prompts.
+  const activeCheckoutPrompt =
+    !isBusy &&
+    !isUncertain &&
+    ((chat.chatState === "Review" && chat.prompt?.kind === "first") ||
+      (chat.chatState === "Extra" && chat.prompt?.kind === "extra"))
+      ? chat.prompt
+      : null;
+
+  // Authoritative placed order ONLY after receiving an authoritative order frame in Tracking state.
+  const confirmedOrder =
+    !isBusy && chat.chatState === "Tracking" && chat.latestOrder ? chat.latestOrder : null;
 
   async function submitText(textToSend: string) {
     if (composerLocked) return;
@@ -266,6 +354,15 @@ export function ChatWorkspace({
       if (result.preserveDraft) {
         setDraft(textToSend);
       }
+    }
+  }
+
+  async function submitAction(action: Action, label: string) {
+    if (composerLocked) return;
+    setComposerError(null);
+    const result = await controller.sendAction(action, { label });
+    if (!result.ok && result.error) {
+      setComposerError(result.error);
     }
   }
 
@@ -339,6 +436,32 @@ export function ChatWorkspace({
         </Alert>
       )}
 
+      {chat.promptInvalidatedReason && !activeCheckoutPrompt && (
+        <Alert
+          tone="warning"
+          title="Previous checkout review invalidated"
+          action={
+            effectiveCart && effectiveCart.items.length > 0 && chat.conversationId ? (
+              <Button
+                variant="primary"
+                size="sm"
+                disabled={composerLocked}
+                onClick={() =>
+                  void submitAction(
+                    { kind: "review", cartVersion: effectiveCart.version },
+                    "Request fresh checkout review",
+                  )
+                }
+              >
+                Request fresh review
+              </Button>
+            ) : undefined
+          }
+        >
+          {chat.promptInvalidatedReason}
+        </Alert>
+      )}
+
       {chat.status === "failed" && chat.turns.length === 0 && chat.lastError && (
         <Alert tone="error" title={`Request failed (${chat.lastError.code})`}>
           {chat.lastError.message}
@@ -379,6 +502,10 @@ export function ChatWorkspace({
               key={turn.localId}
               turn={turn}
               isLatest={idx === chat.turns.length - 1 && !chat.activeTurn}
+              activePrompt={chat.prompt}
+              latestCart={effectiveCart}
+              actionsDisabled={composerLocked}
+              onAction={(action, label) => void submitAction(action, label)}
             />
           ))}
 
@@ -389,7 +516,9 @@ export function ChatWorkspace({
                   <p className="mb-0.5 text-[0.6875rem] font-semibold tracking-wide text-[var(--color-teal)] uppercase">
                     You
                   </p>
-                  <p className="whitespace-pre-wrap break-words">{chat.activeTurn.userText}</p>
+                  <p className="whitespace-pre-wrap break-words">
+                    {chat.activeTurn.userText || chat.activeTurn.actionLabel || "Submitting action…"}
+                  </p>
                 </div>
               </div>
 
@@ -425,6 +554,20 @@ export function ChatWorkspace({
           <div ref={transcriptEndRef} />
         </section>
       )}
+
+      {activeCheckoutPrompt && (
+        <CheckoutReviewCard
+          prompt={activeCheckoutPrompt}
+          profile={profile}
+          latestCart={effectiveCart}
+          nowMs={now()}
+          busy={isBusy}
+          uncertain={isUncertain}
+          onAction={(action, label) => void submitAction(action, label)}
+        />
+      )}
+
+      {confirmedOrder && <OrderConfirmedCard order={confirmedOrder} />}
 
       <Card as="section" tone="elevated" aria-label="Message composer">
         <form onSubmit={handleFormSubmit} noValidate className="flex flex-col gap-3">

@@ -1,25 +1,25 @@
-import { useCallback, useEffect, useState } from "react";
-import type { TwiggyTransport } from "@twiggy/contracts";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import type { Action, Dish, TwiggyTransport } from "@twiggy/contracts";
 import { isAbortedError } from "../auth/errors";
 import { LoginScreen } from "../auth/LoginScreen";
 import { PasswordResetScreen } from "../auth/PasswordResetScreen";
 import { SessionProvider, useSession } from "../auth/SessionContext";
 import { SignupScreen } from "../auth/SignupScreen";
 import { VerificationPendingScreen } from "../auth/VerificationPendingScreen";
+import { CartPanel } from "../cart/CartPanel";
+import { formatPaiseInr } from "../cart/formatters";
+import { createChatController } from "../chat/chatController";
+import { ChatWorkspace, type ChatExamplePrompt } from "../chat/ChatWorkspace";
 import {
   Alert,
-  BagIcon,
-  Badge,
   BrandWordmark,
   Button,
   Card,
   Divider,
-  EmptyState,
   ErrorState,
   LoadingState,
   SectionHeading,
 } from "../components";
-import { ChatWorkspace, type ChatExamplePrompt } from "../chat/ChatWorkspace";
 import {
   extractChatConversationId,
   normalizePathname,
@@ -28,7 +28,6 @@ import {
 import { R2_NAV_ITEMS, type AppPath } from "../navigation/routes";
 import { ProfileScreen } from "../profile/ProfileScreen";
 import { SetupScreen } from "../profile/SetupScreen";
-import { formatBudgetInr } from "../profile/validation";
 import { AppShell } from "./AppShell";
 
 type GenieAppProps = {
@@ -38,6 +37,7 @@ type GenieAppProps = {
   initialPath?: AppPath;
   syncHistory?: boolean;
   chatExamples?: readonly ChatExamplePrompt[];
+  now?: () => number;
 };
 
 function ProtectedWorkspace({
@@ -45,16 +45,80 @@ function ProtectedWorkspace({
   onNavigate,
   modeBadge,
   chatExamples,
+  now = Date.now,
 }: {
   path: "/chat" | `/chat/${string}` | "/profile" | "/orders" | "/settings/mcp";
   onNavigate: (next: AppPath) => void;
   modeBadge?: string;
   chatExamples?: readonly ChatExamplePrompt[];
+  now?: () => number;
 }) {
-  const { profile, addresses, cart, loadCart, signOut } = useSession();
+  const {
+    profile,
+    addresses,
+    cart: sessionCart,
+    loadCart,
+    signOut,
+    sessionGeneration,
+    transport,
+    createId,
+    previewInvalidationCount,
+    applyCartSnapshot,
+  } = useSession();
+
   const [cartBusy, setCartBusy] = useState(false);
   const [cartError, setCartError] = useState<string | null>(null);
   const [signOutBusy, setSignOutBusy] = useState(false);
+
+  const pathRef = useRef(path);
+  pathRef.current = path;
+  const onNavigateRef = useRef(onNavigate);
+  onNavigateRef.current = onNavigate;
+
+  const chatController = useMemo(
+    () =>
+      createChatController({
+        transport,
+        createId,
+        sessionGeneration,
+        onCartSnapshot: applyCartSnapshot,
+        onConversationId: (nextConvId) => {
+          const target: AppPath = `/chat/${nextConvId}`;
+          if (pathRef.current === "/chat" || pathRef.current.startsWith("/chat/")) {
+            if (pathRef.current !== target) {
+              onNavigateRef.current(target);
+            }
+          }
+        },
+      }),
+    [transport, createId, sessionGeneration, applyCartSnapshot],
+  );
+
+  const chat = useSyncExternalStore(
+    chatController.subscribe,
+    chatController.getSnapshot,
+    chatController.getSnapshot,
+  );
+
+  const prevInvalidationRef = useRef(previewInvalidationCount);
+  useEffect(() => {
+    if (previewInvalidationCount !== prevInvalidationRef.current) {
+      prevInvalidationRef.current = previewInvalidationCount;
+      chatController.invalidatePendingPrompt(
+        "Your profile or delivery address changed. Request a fresh review before approving.",
+      );
+    }
+  }, [previewInvalidationCount, chatController]);
+
+  useEffect(() => {
+    chatController.syncExternalCart(sessionCart);
+  }, [sessionCart, chatController]);
+
+  useEffect(() => {
+    return () => {
+      chatController.dispose();
+    };
+  }, [chatController]);
 
   const activeAddress = addresses.find((a) => a.id === profile?.addressId) ?? null;
   const locationLabel = activeAddress?.city ?? "Saved address";
@@ -62,8 +126,21 @@ function ProtectedWorkspace({
   const conversationId = extractChatConversationId(path);
   const isChatPath = path === "/chat" || conversationId !== null;
 
-  const itemCount = cart?.items.reduce((sum, item) => sum + item.quantity, 0) ?? 0;
-  const totalLabel = cart ? `₹${(cart.totalPaise / 100).toLocaleString("en-IN")}` : "₹0";
+  const effectiveCart = chat.latestCart ?? sessionCart;
+  const itemCount = effectiveCart?.items.reduce((sum, item) => sum + item.quantity, 0) ?? 0;
+  const totalLabel = effectiveCart ? formatPaiseInr(effectiveCart.totalPaise) : "₹0";
+
+  const chatBusy =
+    chat.status === "streaming" || chat.status === "recovering" || chat.activeTurn !== null;
+  const chatUncertain = chat.status === "unknown";
+  const hasActiveReview =
+    (chat.chatState === "Review" && chat.prompt?.kind === "first") ||
+    (chat.chatState === "Extra" && chat.prompt?.kind === "extra");
+
+  const swapCandidates: Dish[] =
+    chat.prompt?.kind === "recommend"
+      ? chat.prompt.candidates.map((c) => c.dish)
+      : [];
 
   async function handleLoadCart() {
     if (cartBusy) return;
@@ -76,6 +153,17 @@ function ProtectedWorkspace({
       setCartError("Could not load cart snapshot.");
     } finally {
       setCartBusy(false);
+    }
+  }
+
+  async function handleCartAction(action: Action, label: string) {
+    setCartError(null);
+    if (!isChatPath) {
+      onNavigate(chat.conversationId ? `/chat/${chat.conversationId}` : "/chat");
+    }
+    const result = await chatController.sendAction(action, { label });
+    if (!result.ok && result.error) {
+      setCartError(result.error);
     }
   }
 
@@ -92,60 +180,19 @@ function ProtectedWorkspace({
   }
 
   const cartPanel = (
-    <Card as="section" tone="elevated" aria-label="Cart summary panel">
-      <SectionHeading
-        title="Your cart"
-        subtitle={profile ? `Cap ${formatBudgetInr(profile.budget)}` : "No profile cap"}
-        action={
-          <Badge tone="neutral">
-            {itemCount} {itemCount === 1 ? "item" : "items"}
-          </Badge>
-        }
-      />
-      <Divider />
-      {cartError && (
-        <div className="mb-3">
-          <Alert tone="error">{cartError}</Alert>
-        </div>
-      )}
-      {cart && cart.items.length > 0 ? (
-        <ul className="flex flex-col gap-2 text-sm">
-          {cart.items.map((line) => (
-            <li key={line.dish.id} className="flex items-center justify-between gap-2">
-              <span className="truncate font-medium text-[var(--color-ink)]">
-                {line.quantity}× {line.dish.name}
-              </span>
-              <span className="tabular-price shrink-0 text-[var(--color-ink-secondary)]">
-                ₹{line.linePaise / 100}
-              </span>
-            </li>
-          ))}
-        </ul>
-      ) : (
-        <EmptyState
-          icon={<BagIcon size={22} />}
-          title={cart ? "Your cart is empty" : "Cart not loaded yet"}
-          description="Interactive cart editing and checkout review arrive in R4."
-        />
-      )}
-      <div className="mt-3">
-        <Button
-          variant="secondary"
-          size="sm"
-          loading={cartBusy}
-          loadingLabel="Loading cart…"
-          onClick={handleLoadCart}
-          className="w-full"
-        >
-          Check cart snapshot
-        </Button>
-      </div>
-      <Divider />
-      <div className="flex items-center justify-between text-sm">
-        <span className="text-[var(--color-ink-muted)]">Estimated total</span>
-        <span className="tabular-price font-semibold text-[var(--color-ink)]">{totalLabel}</span>
-      </div>
-    </Card>
+    <CartPanel
+      cart={effectiveCart}
+      profile={profile}
+      hasActiveConversation={chat.conversationId !== null && chat.version !== null}
+      chatBusy={chatBusy}
+      chatUncertain={chatUncertain}
+      hasActiveReview={hasActiveReview}
+      cartRefreshing={cartBusy}
+      cartError={cartError}
+      swapCandidates={swapCandidates}
+      onRefreshCart={() => void handleLoadCart()}
+      onAction={(action, label) => void handleCartAction(action, label)}
+    />
   );
 
   const activeRoute =
@@ -183,13 +230,9 @@ function ProtectedWorkspace({
         <ProfileScreen />
       ) : isChatPath ? (
         <ChatWorkspace
+          controller={chatController}
           initialConversationId={conversationId}
-          onConversationIdChange={(nextConvId) => {
-            const target: AppPath = `/chat/${nextConvId}`;
-            if (path !== target) {
-              onNavigate(target);
-            }
-          }}
+          now={now}
           {...(chatExamples ? { examples: chatExamples } : {})}
         />
       ) : (
@@ -200,7 +243,7 @@ function ProtectedWorkspace({
           />
           <Divider />
           <Alert tone="info">
-            This screen is planned for R5 and is unavailable in R3.
+            This screen is planned for R5 and is unavailable in R4.
           </Alert>
         </Card>
       )}
@@ -213,11 +256,13 @@ function GenieRouter({
   syncHistory,
   modeBadge,
   chatExamples,
+  now,
 }: {
   initialPath?: AppPath;
   syncHistory: boolean;
   modeBadge?: string;
   chatExamples?: readonly ChatExamplePrompt[];
+  now?: () => number;
 }) {
   const { session, sessionGeneration, profile, profileStatus, profileError, reloadProfile, signOut } =
     useSession();
@@ -316,6 +361,7 @@ function GenieRouter({
           onNavigate={navigate}
           {...(modeBadge ? { modeBadge } : {})}
           {...(chatExamples ? { chatExamples } : {})}
+          {...(now ? { now } : {})}
         />
       );
   }
@@ -328,6 +374,7 @@ export function GenieApp({
   initialPath,
   syncHistory = true,
   chatExamples,
+  now,
 }: GenieAppProps) {
   return (
     <SessionProvider transport={transport} {...(createId ? { createId } : {})}>
@@ -336,6 +383,7 @@ export function GenieApp({
         {...(initialPath ? { initialPath } : {})}
         {...(modeBadge ? { modeBadge } : {})}
         {...(chatExamples ? { chatExamples } : {})}
+        {...(now ? { now } : {})}
       />
     </SessionProvider>
   );

@@ -4,6 +4,7 @@ import {
   type Action,
   type ApiError,
   type Cart,
+  type ExtraPrompt,
   type FirstPrompt,
   type Order,
   type Prompt,
@@ -29,6 +30,7 @@ export type ChatTurnRecord = {
   turnId: string | null;
   userText: string;
   action: Action | null;
+  actionLabel?: string;
   status: "pending" | "done" | "failed" | "unknown";
   assistantText: string;
   traces: ToolTraceItem[];
@@ -41,8 +43,11 @@ export type ActiveStreamTurn = {
   localId: string;
   requestId: string;
   userText: string;
+  action: Action | null;
+  actionLabel?: string;
   turnId: string | null;
   conversationId: string | null;
+  submittedExpectedVersion: number;
   startedVersion: number | null;
   startedReceived: boolean;
   doneReceived: boolean;
@@ -51,6 +56,7 @@ export type ActiveStreamTurn = {
   assistantText: string;
   traces: ToolTraceItem[];
   presentedPrompt: Prompt | null;
+  priorFirstPrompt: FirstPrompt | null;
   error: ApiError | null;
   orderId: string | null;
 };
@@ -68,6 +74,7 @@ export type ChatStoreState = {
   version: number | null;
   chatState: ChatState;
   prompt: Prompt | null;
+  promptInvalidatedReason: string | null;
   turns: ChatTurnRecord[];
   activeTurn: ActiveStreamTurn | null;
   status: ChatLifecycleStatus;
@@ -75,8 +82,8 @@ export type ChatStoreState = {
   lastError: { code: string; message: string; retryable: boolean } | null;
   latestCart: Cart | null;
   latestOrder: Order | null;
-  latestPreview: FirstPrompt | Extract<Prompt, { kind: "extra" }> | null;
   lastUncertainRequestId: string | null;
+  lastSubmittedBeforeStarted: boolean;
   restoring: boolean;
 };
 
@@ -86,12 +93,18 @@ export type StreamFailureReason =
   | "unexpected_started"
   | "request_mismatch"
   | "conversation_mismatch"
+  | "version_mismatch"
   | "turn_mismatch"
   | "sequence_gap"
   | "conflicting_duplicate"
   | "duplicate_tool_call"
   | "unmatched_tool_finished"
+  | "unfinished_tools_at_done"
+  | "invalid_prompt_frame"
+  | "invalid_extra_stage"
   | "contradictory_terminal_prompt"
+  | "error_request_mismatch"
+  | "failed_turn_marked_done"
   | "version_regression"
   | "frame_after_done";
 
@@ -106,6 +119,7 @@ export function createInitialChatState(): ChatStoreState {
     version: null,
     chatState: "Ready",
     prompt: null,
+    promptInvalidatedReason: null,
     turns: [],
     activeTurn: null,
     status: "idle",
@@ -113,8 +127,8 @@ export function createInitialChatState(): ChatStoreState {
     lastError: null,
     latestCart: null,
     latestOrder: null,
-    latestPreview: null,
     lastUncertainRequestId: null,
+    lastSubmittedBeforeStarted: false,
     restoring: false,
   };
 }
@@ -139,24 +153,64 @@ export function deepEqual(a: unknown, b: unknown): boolean {
   return false;
 }
 
+export function formatActionSummary(action: Action): string {
+  switch (action.kind) {
+    case "select":
+      return `Add ${action.quantity}× ${action.dishId} to cart`;
+    case "setQuantity":
+      return `Set quantity of ${action.dishId} to ${action.quantity}`;
+    case "remove":
+      return `Remove ${action.dishId} from cart`;
+    case "swap":
+      return `Swap ${action.fromDishId} for ${action.toDishId}`;
+    case "review":
+      return "Review order for checkout";
+    case "decline":
+      return "Declined checkout review";
+    case "first":
+      return "Approved checkout review";
+    case "extra":
+      return "Confirmed high-value order";
+    case "requestCancel":
+      return "Requested order cancellation";
+    case "confirmCancel":
+      return "Confirmed order cancellation";
+  }
+}
+
 export function beginActiveTurn(
   state: ChatStoreState,
   requestId: string,
   userText: string,
+  options?: {
+    action?: Action | null;
+    actionLabel?: string;
+    submittedExpectedVersion?: number;
+  },
 ): ChatStoreState {
+  const action = options?.action ?? null;
+  const submittedExpectedVersion = options?.submittedExpectedVersion ?? state.version ?? 0;
+  const priorFirstPrompt =
+    action?.kind === "first" && state.prompt?.kind === "first" ? state.prompt : null;
+
   return {
     ...state,
     status: "streaming",
     statusMessage: "Waiting for response…",
     lastError: null,
     lastUncertainRequestId: null,
+    lastSubmittedBeforeStarted: true,
+    promptInvalidatedReason: null,
     activeTurn: {
       localId: requestId,
       requestId,
       userText,
+      action,
+      ...(options?.actionLabel ? { actionLabel: options.actionLabel } : {}),
       turnId: null,
       conversationId: state.conversationId,
-      startedVersion: state.version,
+      submittedExpectedVersion,
+      startedVersion: null,
       startedReceived: false,
       doneReceived: false,
       lastSeq: 0,
@@ -164,6 +218,7 @@ export function beginActiveTurn(
       assistantText: "",
       traces: [],
       presentedPrompt: null,
+      priorFirstPrompt,
       error: null,
       orderId: null,
     },
@@ -175,6 +230,10 @@ function mergeMonotonicCart(current: Cart | null, incoming: Cart): Cart {
     return incoming;
   }
   return current;
+}
+
+export function isPreviewPrompt(prompt: Prompt | null): prompt is FirstPrompt | ExtraPrompt {
+  return prompt !== null && (prompt.kind === "first" || prompt.kind === "extra");
 }
 
 export function reduceStreamFrame(state: ChatStoreState, raw: unknown): ReduceFrameResult {
@@ -226,7 +285,7 @@ export function reduceStreamFrame(state: ChatStoreState, raw: unknown): ReduceFr
     };
   }
 
-  // First frame must be started
+  // First frame must be started and bound to submitted requestId, conversationId, and expectedVersion
   if (!active.startedReceived) {
     if (frame.type !== "started") {
       return {
@@ -249,6 +308,13 @@ export function reduceStreamFrame(state: ChatStoreState, raw: unknown): ReduceFr
         message: "Started frame conversationId does not match the active conversation.",
       };
     }
+    if (frame.payload.version !== active.submittedExpectedVersion) {
+      return {
+        kind: "protocol_error",
+        reason: "version_mismatch",
+        message: `Started frame version ${frame.payload.version} did not match submitted version ${active.submittedExpectedVersion}.`,
+      };
+    }
 
     const nextActive: ActiveStreamTurn = {
       ...active,
@@ -267,6 +333,7 @@ export function reduceStreamFrame(state: ChatStoreState, raw: unknown): ReduceFr
         conversationId: frame.payload.conversationId,
         // Disable obsolete prompt actions once the server starts processing the new turn.
         prompt: null,
+        lastSubmittedBeforeStarted: false,
         activeTurn: nextActive,
         statusMessage: "Genie is working on your request…",
       },
@@ -396,11 +463,19 @@ export function reduceStreamFrame(state: ChatStoreState, raw: unknown): ReduceFr
     }
 
     case "preview": {
+      // Intermediate preview frames are recorded ONLY for terminal consistency checks.
+      // They NEVER enable actionable checkout approval until finalized by an authoritative done frame.
+      if (active.presentedPrompt !== null || frame.payload.prompt.ref === frame.turnId) {
+        return {
+          kind: "protocol_error",
+          reason: "invalid_prompt_frame",
+          message: "Received duplicate or invalid preview prompt frame in the same turn.",
+        };
+      }
       return {
         kind: "applied",
         state: {
           ...state,
-          latestPreview: frame.payload.prompt,
           activeTurn: {
             ...active,
             lastSeq: frame.seq,
@@ -412,6 +487,13 @@ export function reduceStreamFrame(state: ChatStoreState, raw: unknown): ReduceFr
     }
 
     case "question": {
+      if (active.presentedPrompt !== null || frame.payload.prompt.ref === frame.turnId) {
+        return {
+          kind: "protocol_error",
+          reason: "invalid_prompt_frame",
+          message: "Received duplicate or invalid question prompt frame in the same turn.",
+        };
+      }
       return {
         kind: "applied",
         state: {
@@ -443,6 +525,13 @@ export function reduceStreamFrame(state: ChatStoreState, raw: unknown): ReduceFr
     }
 
     case "error": {
+      if (frame.payload.error.requestId !== active.requestId) {
+        return {
+          kind: "protocol_error",
+          reason: "error_request_mismatch",
+          message: "Error frame requestId does not match the active request.",
+        };
+      }
       return {
         kind: "applied",
         state: {
@@ -465,26 +554,55 @@ export function reduceStreamFrame(state: ChatStoreState, raw: unknown): ReduceFr
           message: "Done frame conversationId does not match started conversationId.",
         };
       }
-      if (
-        active.startedVersion !== null &&
-        frame.payload.version < active.startedVersion
-      ) {
+      if (active.startedVersion === null || frame.payload.version !== active.startedVersion + 1) {
         return {
           kind: "protocol_error",
-          reason: "version_regression",
-          message: "Done frame version regressed below started version.",
+          reason: "version_mismatch",
+          message: `Done frame version ${frame.payload.version} must equal started version + 1 (${(active.startedVersion ?? 0) + 1}).`,
         };
       }
-      if (
-        frame.payload.outcome === "done" &&
-        active.presentedPrompt !== null &&
-        !deepEqual(active.presentedPrompt, frame.payload.prompt)
-      ) {
+      if (active.traces.some((t) => t.status === "running")) {
         return {
           kind: "protocol_error",
-          reason: "contradictory_terminal_prompt",
-          message: "Presented prompt did not match the authoritative done prompt.",
+          reason: "unfinished_tools_at_done",
+          message: "Done frame arrived while one or more tool calls were still running.",
         };
+      }
+      if (frame.payload.outcome === "done" && active.error !== null) {
+        return {
+          kind: "protocol_error",
+          reason: "failed_turn_marked_done",
+          message: "Done frame reported outcome 'done' after an error frame.",
+        };
+      }
+      if (frame.payload.outcome === "done") {
+        const expectedPresented =
+          frame.payload.prompt?.kind === "recommend" ? null : frame.payload.prompt;
+        if (!deepEqual(active.presentedPrompt, expectedPresented)) {
+          return {
+            kind: "protocol_error",
+            reason: "contradictory_terminal_prompt",
+            message: "Presented prompt did not match the authoritative done prompt.",
+          };
+        }
+      }
+
+      // High-value stage 2 safety check: when transitioning from first -> extra,
+      // the second stage must correspond to the exact same preview and a distinct prompt ref.
+      if (frame.payload.prompt?.kind === "extra" && active.priorFirstPrompt !== null) {
+        const extra = frame.payload.prompt;
+        if (
+          extra.ref === active.priorFirstPrompt.ref ||
+          !deepEqual(extra.preview, active.priorFirstPrompt.preview) ||
+          !extra.preview.requiresExtra
+        ) {
+          return {
+            kind: "protocol_error",
+            reason: "invalid_extra_stage",
+            message:
+              "High-value second confirmation did not match the authoritative first-stage preview or reused its prompt reference.",
+          };
+        }
       }
 
       const committedTurn: ChatTurnRecord = {
@@ -492,7 +610,8 @@ export function reduceStreamFrame(state: ChatStoreState, raw: unknown): ReduceFr
         requestId: active.requestId,
         turnId: active.turnId,
         userText: active.userText,
-        action: null,
+        action: active.action,
+        ...(active.actionLabel ? { actionLabel: active.actionLabel } : {}),
         status: frame.payload.outcome,
         assistantText: active.assistantText,
         traces: active.traces,
@@ -516,8 +635,14 @@ export function reduceStreamFrame(state: ChatStoreState, raw: unknown): ReduceFr
           }
         : null;
 
+      // Sync latestCart if the authoritative done prompt carries a monotonic preview cart.
+      const promptCart = isPreviewPrompt(frame.payload.prompt)
+        ? mergeMonotonicCart(state.latestCart, frame.payload.prompt.preview.cart)
+        : state.latestCart;
+
       return {
         kind: "applied",
+        ...(promptCart && promptCart !== state.latestCart ? { cart: promptCart } : {}),
         ...(terminalError ? { terminalErrorCode: terminalError.code } : {}),
         state: {
           ...state,
@@ -525,6 +650,7 @@ export function reduceStreamFrame(state: ChatStoreState, raw: unknown): ReduceFr
           version: frame.payload.version,
           chatState: frame.payload.state,
           prompt: frame.payload.prompt,
+          latestCart: promptCart,
           turns: [...state.turns, committedTurn],
           activeTurn: null,
           status: nextStatus,
@@ -536,6 +662,7 @@ export function reduceStreamFrame(state: ChatStoreState, raw: unknown): ReduceFr
                 : "Request outcome is unknown. Reconcile before continuing.",
           lastError: terminalError,
           lastUncertainRequestId: nextStatus === "unknown" ? active.requestId : null,
+          lastSubmittedBeforeStarted: false,
         },
       };
     }
@@ -561,6 +688,7 @@ function mapTurnView(view: TurnView, isLatest: boolean, currentPrompt: Prompt | 
     turnId: view.turnId,
     userText: view.text,
     action: view.action,
+    ...(view.action ? { actionLabel: formatActionSummary(view.action) } : {}),
     status: view.status,
     assistantText: view.assistantText,
     traces: view.traces.map(mapTrace),
@@ -573,13 +701,14 @@ function mapTurnView(view: TurnView, isLatest: boolean, currentPrompt: Prompt | 
 export function applyRecoveredConversation(
   state: ChatStoreState,
   rawConversation: unknown,
-  options?: { markRecovered?: boolean },
+  options?: { markRecovered?: boolean; expectedRequestId?: string | null },
 ): ChatStoreState {
   const parsed = Conversation.safeParse(rawConversation);
   if (!parsed.success) {
     return {
       ...state,
       activeTurn: null,
+      prompt: null,
       status: "unknown",
       statusMessage: "Could not verify recovered conversation structure.",
       restoring: false,
@@ -603,17 +732,22 @@ export function applyRecoveredConversation(
   const hasPending = conv.turns.some((t) => t.status === "pending");
   const lastTurn = conv.turns.at(-1) ?? null;
   const hasUnknown = lastTurn?.status === "unknown";
+  const missingExpectedRequest =
+    Boolean(options?.expectedRequestId) &&
+    !conv.turns.some((t) => t.requestId === options?.expectedRequestId);
+
   const mappedTurns = conv.turns.map((turn, idx) =>
     mapTurnView(turn, idx === conv.turns.length - 1, conv.prompt),
   );
 
-  const nextStatus: ChatLifecycleStatus = hasPending || hasUnknown
-    ? "unknown"
-    : options?.markRecovered
-      ? "recovered"
-      : lastTurn?.status === "failed"
-        ? "failed"
-        : "idle";
+  const nextStatus: ChatLifecycleStatus =
+    hasPending || hasUnknown || missingExpectedRequest
+      ? "unknown"
+      : options?.markRecovered
+        ? "recovered"
+        : lastTurn?.status === "failed"
+          ? "failed"
+          : "idle";
 
   const lastError = lastTurn?.error
     ? {
@@ -623,24 +757,35 @@ export function applyRecoveredConversation(
       }
     : null;
 
+  const syncedCart =
+    !hasPending && !missingExpectedRequest && isPreviewPrompt(conv.prompt)
+      ? mergeMonotonicCart(state.latestCart, conv.prompt.preview.cart)
+      : state.latestCart;
+
   return {
     ...state,
     conversationId: conv.conversationId,
     version: conv.version,
     chatState: conv.state,
-    prompt: hasPending ? null : conv.prompt,
+    prompt: hasPending || missingExpectedRequest ? null : conv.prompt,
+    latestCart: syncedCart,
     turns: mappedTurns,
     activeTurn: null,
     status: nextStatus,
     statusMessage:
-      nextStatus === "unknown"
-        ? "The server has not finalized this turn yet. Reconcile before sending another message."
-        : nextStatus === "recovered"
-          ? "Recovered authoritative conversation state."
-          : null,
+      missingExpectedRequest
+        ? "The server snapshot does not include your last request yet. Reconcile before submitting another request."
+        : nextStatus === "unknown"
+          ? "The server has not finalized this turn yet. Reconcile before sending another message."
+          : nextStatus === "recovered"
+            ? "Recovered authoritative conversation state."
+            : null,
     lastError,
     lastUncertainRequestId:
-      nextStatus === "unknown" ? (lastTurn?.requestId ?? state.lastUncertainRequestId) : null,
+      nextStatus === "unknown"
+        ? (options?.expectedRequestId ?? lastTurn?.requestId ?? state.lastUncertainRequestId)
+        : null,
+    lastSubmittedBeforeStarted: missingExpectedRequest ? state.lastSubmittedBeforeStarted : false,
     restoring: false,
   };
 }

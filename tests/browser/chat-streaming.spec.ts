@@ -40,7 +40,7 @@ test("R3 M02 empty results and clarification reply binding via replyTo", async (
   await expect(page.getByText("Which cuisine sounds good?")).toBeVisible();
 
   const composer = page.getByLabel("Ask Twiggy Genie");
-  await composer.fill("Mild South Indian");
+  await composer.fill("South Indian");
   await composer.press("Enter");
   await expect(page.getByRole("heading", { name: "Mysore Masala Dosa" })).toBeVisible();
 });

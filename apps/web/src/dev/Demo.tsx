@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import type { Candidate, TwiggyTransport } from "@twiggy/contracts";
-import { address, profile, scenarios } from "@twiggy/contracts/fixtures";
+import { address, now as fixtureNow, profile, scenarios } from "@twiggy/contracts/fixtures";
 import { AppShell } from "../app/AppShell";
 import { GenieApp } from "../app/GenieApp";
 import {
@@ -31,11 +31,16 @@ import {
   r3Scenarios,
   type R3ScenarioId,
 } from "./r3Scenarios";
+import { R4_SCENARIO_OPTIONS, r4Scenarios, type R4ScenarioId } from "./r4Scenarios";
 
-type AllDevScenarioId = DevScenarioId | R3ScenarioId | "race-isolation";
+type AllDevScenarioId = DevScenarioId | R3ScenarioId | R4ScenarioId | "race-isolation";
 
 function isR3Scenario(id: string | null): id is R3ScenarioId {
   return id !== null && Object.hasOwn(r3Scenarios, id);
+}
+
+function isR4Scenario(id: string | null): id is R4ScenarioId {
+  return id !== null && Object.hasOwn(r4Scenarios, id);
 }
 
 function readInitialScenario(): AllDevScenarioId {
@@ -51,7 +56,7 @@ function readInitialScenario(): AllDevScenarioId {
   ) {
     return param;
   }
-  if (isR3Scenario(param)) {
+  if (isR3Scenario(param) || isR4Scenario(param)) {
     return param;
   }
   return "smoke-m02";
@@ -308,6 +313,7 @@ function RaceIsolationHarness() {
       transport={harness.transport}
       modeBadge="Development mock"
       syncHistory={true}
+      now={() => fixtureNow}
     />
   );
 }
@@ -321,14 +327,21 @@ export function Demo() {
   const activeTransport = useMemo(() => {
     if (scenario === "smoke-m02" || scenario === "race-isolation") return null;
     void runNonce;
-    const base = isR3Scenario(scenario)
-      ? createPlayback(r3Scenarios[scenario])
-      : createPlayback(r2Scenarios[scenario]);
+    const base = isR4Scenario(scenario)
+      ? createPlayback(r4Scenarios[scenario])
+      : isR3Scenario(scenario)
+        ? createPlayback(r3Scenarios[scenario])
+        : createPlayback(r2Scenarios[scenario]);
     return slowStream ? withStreamDelay(base, 350) : base;
   }, [scenario, runNonce, slowStream]);
 
   const activeCreateId = useMemo(() => {
-    if (scenario === "smoke-m02" || scenario === "race-isolation" || isR3Scenario(scenario)) {
+    if (
+      scenario === "smoke-m02" ||
+      scenario === "race-isolation" ||
+      isR3Scenario(scenario) ||
+      isR4Scenario(scenario)
+    ) {
       return undefined;
     }
     void runNonce;
@@ -339,9 +352,11 @@ export function Demo() {
     return <RaceIsolationHarness />;
   }
 
-  const r3Meta = isR3Scenario(scenario)
-    ? R3_SCENARIO_OPTIONS.find((opt) => opt.id === scenario)
-    : undefined;
+  const chatMeta = isR4Scenario(scenario)
+    ? R4_SCENARIO_OPTIONS.find((opt) => opt.id === scenario)
+    : isR3Scenario(scenario)
+      ? R3_SCENARIO_OPTIONS.find((opt) => opt.id === scenario)
+      : undefined;
 
   function selectScenario(next: AllDevScenarioId) {
     setScenario(next);
@@ -394,8 +409,13 @@ export function Demo() {
                   {opt.label}
                 </option>
               ))}
+              {R4_SCENARIO_OPTIONS.map((opt) => (
+                <option key={opt.id} value={opt.id}>
+                  {opt.label}
+                </option>
+              ))}
             </select>
-            {isR3Scenario(scenario) && (
+            {(isR3Scenario(scenario) || isR4Scenario(scenario)) && (
               <label className="inline-flex items-center gap-1.5 font-semibold">
                 <input
                   type="checkbox"
@@ -425,7 +445,8 @@ export function Demo() {
           key={`${scenario}-${runNonce}`}
           transport={activeTransport}
           {...(activeCreateId ? { createId: activeCreateId } : {})}
-          {...(r3Meta ? { chatExamples: r3Meta.examples } : {})}
+          {...(chatMeta ? { chatExamples: chatMeta.examples } : {})}
+          now={() => fixtureNow}
           modeBadge="Development mock"
           initialPath={
             scenario === "reset"
