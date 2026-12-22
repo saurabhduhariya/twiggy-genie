@@ -10,8 +10,9 @@
   "scripts": {
     "lint": "biome lint apps packages tests ops *.ts",
     "typecheck": "tsc --noEmit",
-    "test": "vitest run apps packages",
+    "test": "vitest run apps packages tests/policy",
     "test:contracts": "vitest run packages/contracts",
+    "test:policy": "vitest run tests/policy",
     "build": "tsc -p apps/server && pnpm --filter @twiggy/web exec vite build",
     "dev:server": "node --env-file-if-exists=.env.runtime apps/server/src/main.ts",
     "dev:web:mock": "pnpm --filter @twiggy/web exec vite --mode mock",

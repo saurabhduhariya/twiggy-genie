@@ -38,7 +38,18 @@ export const {
   Rupees,
   Version,
 } = common;
-export const { Cart, Dish, Filter, Limits, Menu, Restaurant, RestaurantId, Search } = http;
+export const {
+  Cart,
+  Dish,
+  DishId,
+  Filter,
+  Limits,
+  Menu,
+  Quantity,
+  Restaurant,
+  RestaurantId,
+  Search,
+} = http;
 export type Address = ReturnType<typeof Address.parse>;
 export type AddressInput = ReturnType<typeof AddressInput.parse>;
 export type AddressUpdate = ReturnType<typeof AddressUpdate.parse>;

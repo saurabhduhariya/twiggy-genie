@@ -1,60 +1,18 @@
 import type { Principal } from "../auth/principal.ts";
 import { requireScope, withOwner } from "../auth/principal.ts";
 import type { Pool, PoolClient } from "../db/pool.ts";
-import { Cart, Limits, Menu, Profile, Search } from "../http/contracts.ts";
+import { Cart, Menu, Search } from "../http/contracts.ts";
 import type { Dish, Filter, Restaurant } from "../http/contracts.ts";
 import { HttpError, notFound } from "../http/errors.ts";
 import { effectiveLimits, evaluateDish, toPaise } from "./eligibility.ts";
 import type { DishFacts, Location, RestaurantFacts } from "./eligibility.ts";
-
-type OwnerRow = {
-  cart_id: string;
-  cart_version: string;
-  restaurant_id: string | null;
-  constraints: unknown;
-  diet: string | null;
-  allergens: string[] | null;
-  budget_paise: number | null;
-  address_id: string | null;
-  profile_version: string | null;
-  city: Location["city"] | null;
-  lat: number | null;
-  lng: number | null;
-};
-
-async function ownerState(client: PoolClient, userId: string) {
-  const { rows } = await client.query<OwnerRow>(
-    `SELECT c.id AS cart_id,c.version AS cart_version,c.restaurant_id,c.constraints,
-       p.diet,p.allergens,p.budget_paise,p.address_id,p.version AS profile_version,
-       a.city,a.lat::float8,a.lng::float8
-     FROM twiggy.carts c LEFT JOIN twiggy.profiles p ON p.user_id=c.user_id
-     LEFT JOIN twiggy.addresses a ON a.user_id=p.user_id AND a.id=p.address_id
-       AND a.archived_at IS NULL WHERE c.user_id=$1`,
-    [userId],
-  );
-  const row = rows[0];
-  if (!row) throw new Error("Owner cart missing");
-  return {
-    row,
-    limits: Limits.parse(row.constraints),
-    profile:
-      row.diet === null
-        ? null
-        : Profile.parse({
-            diet: row.diet,
-            allergens: row.allergens,
-            budget: row.budget_paise === null ? null : row.budget_paise / 100,
-            addressId: row.address_id,
-            version: Number(row.profile_version),
-          }),
-  };
-}
+import { ownerState } from "./owner-state.ts";
+import { dishColumns, restaurantColumns } from "./catalogue.ts";
 
 async function discoveryContext(client: PoolClient, userId: string, filter: Filter) {
-  const { row, limits, profile } = await ownerState(client, userId);
-  if (!profile || row.city === null || row.lat === null || row.lng === null)
+  const { address, limits, profile } = await ownerState(client, userId);
+  if (!profile || !address)
     throw new HttpError(404, "PROFILE_REQUIRED", "Profile and delivery address required");
-  const address = { city: row.city, lat: row.lat, lng: row.lng };
   if (filter.city !== undefined && filter.city !== address.city) throw wrongCity();
   return {
     address,
@@ -85,9 +43,6 @@ export function getCart(pool: Pool, principal: Principal) {
   });
 }
 
-const restaurantColumns = `id,name,city,cuisine,rating::float8,lat::float8,lng::float8,
-  is_open AS "isOpen",price_band AS "priceBand",open_hours AS "openHours"`;
-
 async function matchingRestaurants(
   client: PoolClient,
   city: Location["city"],
@@ -117,9 +72,7 @@ async function matchingRestaurants(
 async function matchingDishes(client: PoolClient, ids: string[], filter: Filter) {
   return (
     await client.query<DishFacts>(
-      `SELECT id,restaurant_id AS "restaurantId",name,veg_type AS "vegType",
-       jain_friendly AS "jainFriendly",spice_level AS "spiceLevel",allergens,
-       price_paise AS "pricePaise",prep_minutes AS "prepMinutes",rating::float8
+      `SELECT ${dishColumns}
      FROM twiggy.serving_dishes
      WHERE restaurant_id=ANY($1::text[])
        AND ($2::text IS NULL OR strpos(lower(name),lower($2))>0)

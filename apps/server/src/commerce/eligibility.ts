@@ -7,6 +7,7 @@ import type {
   Profile,
   Restaurant,
 } from "../http/contracts.ts";
+import { Quantity } from "../http/contracts.ts";
 import { distanceKm } from "../profiles/geo.ts";
 
 export type Location = { city: Restaurant["city"]; lat: number; lng: number };
@@ -46,7 +47,11 @@ export function effectiveLimits(
   };
 }
 
-type EffectiveLimits = ReturnType<typeof effectiveLimits>;
+export type EffectiveLimits = ReturnType<typeof effectiveLimits>;
+
+export function validQuantity(value: unknown): value is number {
+  return Quantity.safeParse(value).success;
+}
 
 export function travelMinutes(address: Location, restaurant: RestaurantFacts) {
   return Math.ceil(3 * distanceKm(address.lat, address.lng, restaurant.lat, restaurant.lng));
@@ -65,6 +70,38 @@ export function dietAllows(diet: Diet, dish: Pick<DishFacts, "vegType" | "jainFr
   }
 }
 
+// Missing setup is represented by the cart evaluator without inventing a location
+// or default diet. Rules with sufficient facts still report their violations.
+export function assessDish(
+  dish: DishFacts,
+  restaurant: RestaurantFacts,
+  address: Location | null,
+  limits: EffectiveLimits | null,
+  quantity: unknown,
+) {
+  const reasons: string[] = [];
+  const etaMinutes = address ? dish.prepMinutes + travelMinutes(address, restaurant) : null;
+  if (address && restaurant.city !== address.city) reasons.push("WRONG_CITY");
+  if (!restaurant.isOpen) reasons.push("RESTAURANT_CLOSED");
+  if (limits && !dietAllows(limits.diet, dish)) reasons.push("DIET_VIOLATION");
+  if (limits && dish.allergens.some((allergen) => limits.allergens.has(allergen)))
+    reasons.push("ALLERGEN_CONFLICT");
+  if (limits && (dish.spiceLevel < limits.minSpice || dish.spiceLevel > limits.maxSpice))
+    reasons.push("SPICE_CONFLICT");
+  const quantityValid = validQuantity(quantity);
+  if (!quantityValid) reasons.push("INVALID_QUANTITY");
+  if (limits && etaMinutes !== null && etaMinutes > limits.maxEtaMinutes)
+    reasons.push("ETA_EXCEEDED");
+  if (
+    limits &&
+    limits.budgetPaise !== null &&
+    quantityValid &&
+    dish.pricePaise * quantity > limits.budgetPaise
+  )
+    reasons.push("BUDGET_EXCEEDED");
+  return { etaMinutes, reasons };
+}
+
 export function evaluateDish(
   dish: DishFacts,
   restaurant: RestaurantFacts,
@@ -72,19 +109,7 @@ export function evaluateDish(
   limits: EffectiveLimits,
   quantity: number,
 ): Dish {
-  const reasons: string[] = [];
-  const etaMinutes = dish.prepMinutes + travelMinutes(address, restaurant);
-  if (restaurant.city !== address.city) reasons.push("WRONG_CITY");
-  if (!restaurant.isOpen) reasons.push("RESTAURANT_CLOSED");
-  if (!dietAllows(limits.diet, dish)) reasons.push("DIET_VIOLATION");
-  if (dish.allergens.some((allergen) => limits.allergens.has(allergen)))
-    reasons.push("ALLERGEN_CONFLICT");
-  if (dish.spiceLevel < limits.minSpice || dish.spiceLevel > limits.maxSpice)
-    reasons.push("SPICE_CONFLICT");
-  if (!Number.isInteger(quantity) || quantity < 1 || quantity > 50)
-    reasons.push("INVALID_QUANTITY");
-  if (etaMinutes > limits.maxEtaMinutes) reasons.push("ETA_EXCEEDED");
-  if (limits.budgetPaise !== null && dish.pricePaise * quantity > limits.budgetPaise)
-    reasons.push("BUDGET_EXCEEDED");
+  const { etaMinutes, reasons } = assessDish(dish, restaurant, address, limits, quantity);
+  if (etaMinutes === null) throw new Error("Discovery address missing");
   return { ...dish, etaMinutes, eligible: reasons.length === 0, reasons };
 }

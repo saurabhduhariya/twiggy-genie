@@ -21,6 +21,7 @@ jobs:
       - run: pnpm typecheck
       - run: pnpm test
       - run: pnpm test:contracts
+      - run: pnpm test:policy
       - run: pnpm build
       - run: pnpm test:web:mock
   database:

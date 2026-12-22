@@ -18,6 +18,8 @@ import { assertDisposable, testTargets } from "../../ops/db/targets.ts";
 import { createPrivateSchemas } from "../../ops/db/bootstrap.ts";
 import { Address, ApiError, IssuedGrant, Profile } from "../../packages/contracts/src/common.ts";
 import { cityCentres } from "../../apps/server/src/profiles/geo.ts";
+import { evaluateCart, evaluateCartUnderOwnerLock } from "../../apps/server/src/commerce/policy.ts";
+import type { CandidateLine } from "../../apps/server/src/commerce/policy.ts";
 import { auditDataset, seed } from "../../packages/catalogue/src/index.ts";
 import type { Catalogue } from "../../packages/catalogue/src/index.ts";
 import { Cart, Menu, Search } from "../../packages/contracts/src/http.ts";
@@ -1558,5 +1560,152 @@ describe("commerce discovery with the audited PostgreSQL catalogue", () => {
       (await discover(token, "?restaurantName=Dosa%20Junction%207&cuisine=Desserts")).restaurants[0]
         ?.restaurant.id,
     ).toBe("R007");
+  });
+
+  it("evaluates the entire candidate from the authenticated owner's persisted facts without writes", async () => {
+    const token = await mint({ diet: "veg", allergens: ["peanut"], budget: 500 });
+    const principal = await resolvePrincipal(runtime, undefined, token, "mcp");
+    const limits = {
+      diet: "jain",
+      allergens: ["gluten"],
+      maxTotal: 300,
+      maxEtaMinutes: 39,
+      maxSpice: 0,
+    };
+    await migration.query("UPDATE twiggy.carts SET constraints=$2 WHERE user_id=$1", [
+      principal.userId,
+      limits,
+    ]);
+    const snapshot = async () =>
+      (
+        await migration.query(
+          `SELECT to_jsonb(c) AS cart,c.xmin::text AS cart_xid,to_jsonb(p) AS profile,
+        p.xmin::text AS profile_xid,to_jsonb(a) AS address,a.xmin::text AS address_xid
+       FROM twiggy.carts c JOIN twiggy.profiles p ON p.user_id=c.user_id
+       JOIN twiggy.addresses a ON a.user_id=p.user_id AND a.id=p.address_id WHERE c.user_id=$1`,
+          [principal.userId],
+        )
+      ).rows;
+    const before = await snapshot();
+    const candidate = ["D0003", "D0011", "D0013"].map((dishId) => ({ dishId, quantity: 1 }));
+    const result = await evaluateCart(runtime, principal, candidate, {
+      diet: "nonveg",
+      allergens: [],
+      maxTotal: 1000000,
+      maxEtaMinutes: 720,
+      maxSpice: 5,
+    });
+    expect(result.violations).toEqual([
+      "ALLERGEN_CONFLICT",
+      "SPICE_CONFLICT",
+      "ETA_EXCEEDED",
+      "BUDGET_EXCEEDED",
+    ]);
+    expect(result.budgetPaise).toBe(30000);
+    expect(result.etaMinutes).toBe(52);
+    expect(result.restaurantId).toBe("R001");
+    const full = await menu(token, "R001");
+    for (const item of result.lines) {
+      const observed = full.dishes.find((dish) => dish.id === item.dishId);
+      expect(item.violations).toEqual(observed?.reasons);
+      expect(item.dish?.pricePaise).toBe(observed?.pricePaise);
+      expect(item.etaMinutes).toBe(observed?.etaMinutes);
+    }
+    expect(
+      await withOwner(runtime, principal, (client) =>
+        evaluateCartUnderOwnerLock(client, principal, candidate),
+      ),
+    ).toEqual(result);
+    expect(
+      (await evaluateCart(runtime, principal, [{ dishId: "D0013", quantity: 1 }])).violations,
+    ).toEqual([]);
+    expect(
+      (await evaluateCart(runtime, principal, [...candidate, { dishId: "D9999", quantity: 1 }]))
+        .violations,
+    ).toContain("NOT_FOUND");
+    await expect(
+      evaluateCart(runtime, principal, [
+        { dishId: "D0013", quantity: 1, pricePaise: 1 } as CandidateLine,
+      ]),
+    ).rejects.toMatchObject({ status: 400, code: "INVALID_REQUEST" });
+    expect(await snapshot()).toEqual(before);
+
+    const otherToken = await mint({ city: "Mumbai" });
+    const other = await resolvePrincipal(runtime, undefined, otherToken, "mcp");
+    expect(
+      (await evaluateCart(runtime, other, [{ dishId: "D0013", quantity: 1 }])).violations,
+    ).toEqual(["WRONG_CITY"]);
+    await migration.query("UPDATE twiggy.tokens SET revoked_at=clock_timestamp() WHERE id=$1", [
+      principal.credentialId,
+    ]);
+    await expect(evaluateCart(runtime, principal, candidate)).rejects.toMatchObject({
+      status: 401,
+    });
+  });
+
+  it("rechecks registered setup and selected coordinates through the policy service", async () => {
+    const principal = await resolvePrincipal(runtime, verify, a.token, "rest");
+    expect(
+      (await evaluateCart(runtime, principal, [{ dishId: "D0002", quantity: 1 }])).violations,
+    ).toEqual(["PROFILE_REQUIRED"]);
+    const address = Address.parse(
+      (await postAddress(a.token, { ...home, lat: 13.04221, lng: 77.61355 })).body,
+    );
+    expect(
+      (await request("/profile", { token: a.token, method: "PUT", body: profile(address.id) }))
+        .status,
+    ).toBe(200);
+    const result = await evaluateCart(runtime, principal, [
+      { dishId: "D0001", quantity: 2 },
+      { dishId: "D0002", quantity: 1 },
+    ]);
+    expect(result.etaMinutes).toBe(18);
+    expect(result.violations).toEqual(["DIET_VIOLATION", "BUDGET_EXCEEDED"]);
+  });
+
+  it("loads all eight injected merchants through the serving views with correct policy and prices", async () => {
+    const ids = ["R007", "R077", "R023", "R058", "R118", "R041", "R096", "R111"];
+    const principals = new Map<string, Awaited<ReturnType<typeof resolvePrincipal>>>();
+    for (const id of ids) {
+      const restaurant = source.restaurants.find((row) => row.id === id);
+      if (!restaurant) throw new Error("Missing source restaurant");
+      let principal = principals.get(restaurant.city);
+      if (!principal) {
+        const token = await mint({
+          city: restaurant.city,
+          diet: "jain",
+          allergens: ["dairy", "peanut"],
+          budget: 100,
+        });
+        principal = await resolvePrincipal(runtime, undefined, token, "mcp");
+        principals.set(restaurant.city, principal);
+      }
+      const rows = source.dishes.filter((row) => row.restaurant_id === id);
+      const result = await evaluateCart(
+        runtime,
+        principal,
+        rows.map((row) => ({ dishId: row.id, quantity: 1 })),
+      );
+      expect(result.lines).toHaveLength(25);
+      expect(JSON.stringify(result)).not.toContain(restaurant.description);
+      expect(result).not.toHaveProperty("approved");
+      expect(result).not.toHaveProperty("totalPaise");
+      for (const item of result.lines) {
+        const facts = rows.find((row) => row.id === item.dishId);
+        if (!facts) throw new Error("Missing audited dish");
+        expect(item.dish?.pricePaise).toBe(facts.price_paise);
+        expect(item.violations.includes("DIET_VIOLATION")).toBe(
+          facts.veg_type !== "veg" || !facts.jain_friendly,
+        );
+        expect(item.violations.includes("ALLERGEN_CONFLICT")).toBe(
+          facts.allergens.some((allergen) => ["dairy", "peanut"].includes(allergen)),
+        );
+        expect(item.violations.includes("BUDGET_EXCEEDED")).toBe(facts.price_paise > 10000);
+        expect(item.violations.includes("RESTAURANT_CLOSED")).toBe(!restaurant.is_open);
+      }
+    }
+    await expect(
+      runtime.query("SELECT description FROM twiggy.restaurants WHERE id=$1", ["R007"]),
+    ).rejects.toMatchObject({ code: "42501" });
   });
 });
