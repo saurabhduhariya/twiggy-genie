@@ -165,7 +165,7 @@ export function OrdersScreen({ onNavigate }: OrdersScreenProps) {
               <div className="flex flex-wrap items-start justify-between gap-3">
                 <div className="min-w-0">
                   <div className="flex flex-wrap items-center gap-2">
-                    <h2 className="font-serif text-lg font-semibold text-ink">
+                    <h2 className="min-w-0 break-words font-serif text-lg font-semibold text-ink">
                       {order.restaurant.name}
                     </h2>
                     <span
@@ -181,7 +181,7 @@ export function OrdersScreen({ onNavigate }: OrdersScreenProps) {
                     </span>
                   </div>
                   <p className="mt-0.5 text-xs text-ink-soft">
-                    Ref <span className="font-mono">{order.id.slice(0, 8)}</span> ·{" "}
+                    Ref <span className="break-all font-mono">{order.id}</span> ·{" "}
                     {order.restaurant.cuisine} · Placed {formatTimestamp(order.placedAt)}
                   </p>
                 </div>
@@ -195,7 +195,7 @@ export function OrdersScreen({ onNavigate }: OrdersScreenProps) {
               <ul className="mt-3 space-y-1 border-t border-line pt-2 text-xs text-ink">
                 {order.items.map((item) => (
                   <li key={item.dishId} className="flex items-center justify-between gap-2">
-                    <span className="truncate">
+                    <span className="min-w-0 break-words">
                       {item.quantity} × {item.name}
                     </span>
                     <span className="shrink-0 font-medium">
@@ -206,7 +206,7 @@ export function OrdersScreen({ onNavigate }: OrdersScreenProps) {
               </ul>
 
               <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-line pt-3 text-xs text-ink-soft">
-                <span className="truncate">
+                <span className="min-w-0 break-words">
                   Delivering to <strong className="text-ink">{order.delivery.label}</strong> (
                   {order.delivery.city})
                 </span>

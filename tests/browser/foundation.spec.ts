@@ -18,9 +18,23 @@ for (const width of [360, 1280]) {
     );
   });
 }
-test("production cannot activate mocks even by URL", async ({ page }) => {
+test("production cannot activate mocks even by URL", async ({ page, request }) => {
   await page.goto("http://127.0.0.1:4173/?mock=true");
   await expect(page.getByRole("alert")).toContainText("Service unavailable");
   await expect(page.getByRole("button")).toHaveCount(0);
   await expect(page.getByText(/Development mock/)).toHaveCount(0);
+
+  const scriptSrc = await page.locator('script[type="module"]').getAttribute("src");
+  expect(scriptSrc).toMatch(/^\/assets\/.+\.js$/);
+  const bundle = await request.get(`http://127.0.0.1:4173${scriptSrc}`);
+  expect(bundle.ok()).toBe(true);
+  const productionCode = await bundle.text();
+  for (const developmentMarker of [
+    "INERT-FIXTURE-NOT-A-GRANT",
+    "LATE-SYNTHETIC-SECRET",
+    "r6-long-content",
+    "Development mock",
+  ]) {
+    expect(productionCode).not.toContain(developmentMarker);
+  }
 });

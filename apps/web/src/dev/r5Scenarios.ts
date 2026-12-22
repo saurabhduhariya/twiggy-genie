@@ -173,6 +173,7 @@ export const r5Scenarios: Record<R5ScenarioId, Step[]> = {
       ],
     }),
     reject("issueGrant", [], { kind: "offline" }),
+    step("grants", [], { tokens: [] }),
   ],
 };
 

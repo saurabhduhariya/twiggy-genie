@@ -116,7 +116,13 @@ export function OrderDetailScreen({
         >
           ← Back to orders
         </button>
-        <span className="font-mono text-xs text-ink-soft">Order {orderId.slice(0, 8)}</span>
+        <span
+          role="note"
+          aria-label={`Full order reference ${orderId}`}
+          className="max-w-full break-all text-right font-mono text-xs text-ink-soft"
+        >
+          Order {orderId}
+        </span>
       </div>
 
       {tracking.connection === "loading" && !order ? (
@@ -132,11 +138,11 @@ export function OrderDetailScreen({
         <>
           <section className="rounded-xl border border-line bg-surface p-4 shadow-sm">
             <div className="flex flex-wrap items-start justify-between gap-3">
-              <div>
+              <div className="min-w-0">
                 <p className="text-xs font-medium uppercase tracking-wider text-ink-soft">
                   {order.restaurant.cuisine}
                 </p>
-                <h1 className="mt-0.5 font-serif text-2xl font-bold text-ink">
+                <h1 className="mt-0.5 break-words font-serif text-2xl font-bold text-ink">
                   {order.restaurant.name}
                 </h1>
                 <p className="mt-1 text-xs text-ink-soft">
@@ -156,11 +162,11 @@ export function OrderDetailScreen({
               </h2>
               <ul className="mt-2 space-y-1.5 text-sm text-ink">
                 {order.items.map((item) => (
-                  <li key={item.dishId} className="flex items-center justify-between gap-2">
-                    <span>
+                  <li key={item.dishId} className="flex items-start justify-between gap-2">
+                    <span className="min-w-0 break-words">
                       {item.quantity} × {item.name}
                     </span>
-                    <span className="font-medium">
+                    <span className="shrink-0 font-medium">
                       {formatPaiseInr(item.unitPaise * item.quantity)}
                     </span>
                   </li>
@@ -170,7 +176,7 @@ export function OrderDetailScreen({
 
             <div className="mt-4 border-t border-line pt-3 text-xs text-ink-soft">
               <h2 className="font-semibold uppercase tracking-wider">Delivery address</h2>
-              <p className="mt-1 text-sm text-ink">
+              <p className="mt-1 break-words text-sm text-ink">
                 <strong>{order.delivery.label}</strong> — {order.delivery.city}
               </p>
             </div>

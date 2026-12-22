@@ -356,6 +356,8 @@ export const r4Scenarios: Record<R4ScenarioId, readonly Step[]> = {
         },
       ],
     }),
+    step("cart", [], { ...empty, budgetPaise: 50000, version: 2 }),
+    step("order", [placed.id], placed),
   ],
   "r4-profile-invalidation": [
     ...authPrefix,

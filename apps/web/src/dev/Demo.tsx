@@ -39,12 +39,19 @@ import {
 } from "./r3Scenarios";
 import { R4_SCENARIO_OPTIONS, r4Scenarios, type R4ScenarioId } from "./r4Scenarios";
 import { R5_SCENARIO_OPTIONS, r5Scenarios, type R5ScenarioId } from "./r5Scenarios";
+import {
+  R6_RESTORE_CONVERSATION_ID,
+  R6_SCENARIO_OPTIONS,
+  r6Scenarios,
+  type R6ScenarioId,
+} from "./r6Scenarios";
 
 type AllDevScenarioId =
   | DevScenarioId
   | R3ScenarioId
   | R4ScenarioId
   | R5ScenarioId
+  | R6ScenarioId
   | "race-isolation";
 
 function isR3Scenario(id: string | null): id is R3ScenarioId {
@@ -59,10 +66,17 @@ function isR5Scenario(id: string | null): id is R5ScenarioId {
   return id !== null && Object.hasOwn(r5Scenarios, id);
 }
 
+function isR6Scenario(id: string | null): id is R6ScenarioId {
+  return id !== null && Object.hasOwn(r6Scenarios, id);
+}
+
 function getScenarioPath(id: AllDevScenarioId) {
   switch (id) {
     case "r5-orders":
+    case "r6-long-content":
       return "/orders" as const;
+    case "r6-checkout-restore":
+      return `/chat/${R6_RESTORE_CONVERSATION_ID}` as const;
     case "r5-gap-recovery":
     case "r5-cancel":
     case "r5-cancel-decline":
@@ -97,7 +111,12 @@ function readInitialScenario(): AllDevScenarioId {
   ) {
     return param;
   }
-  if (isR3Scenario(param) || isR4Scenario(param) || isR5Scenario(param)) {
+  if (
+    isR3Scenario(param) ||
+    isR4Scenario(param) ||
+    isR5Scenario(param) ||
+    isR6Scenario(param)
+  ) {
     return param;
   }
   return "smoke-m02";
@@ -368,13 +387,15 @@ export function Demo() {
   const activeTransport = useMemo(() => {
     if (scenario === "smoke-m02" || scenario === "race-isolation") return null;
     void runNonce;
-    const base = isR5Scenario(scenario)
-      ? createPlayback(r5Scenarios[scenario])
-      : isR4Scenario(scenario)
-        ? createPlayback(r4Scenarios[scenario])
-        : isR3Scenario(scenario)
-          ? createPlayback(r3Scenarios[scenario])
-          : createPlayback(r2Scenarios[scenario]);
+    const base = isR6Scenario(scenario)
+      ? createPlayback(r6Scenarios[scenario])
+      : isR5Scenario(scenario)
+        ? createPlayback(r5Scenarios[scenario])
+        : isR4Scenario(scenario)
+          ? createPlayback(r4Scenarios[scenario])
+          : isR3Scenario(scenario)
+            ? createPlayback(r3Scenarios[scenario])
+            : createPlayback(r2Scenarios[scenario]);
     return slowStream ? withStreamDelay(base, 350) : base;
   }, [scenario, runNonce, slowStream]);
 
@@ -384,7 +405,8 @@ export function Demo() {
       scenario === "race-isolation" ||
       isR3Scenario(scenario) ||
       isR4Scenario(scenario) ||
-      isR5Scenario(scenario)
+      isR5Scenario(scenario) ||
+      isR6Scenario(scenario)
     ) {
       return undefined;
     }
@@ -456,8 +478,16 @@ export function Demo() {
                   {opt.label}
                 </option>
               ))}
+              {R6_SCENARIO_OPTIONS.map((opt) => (
+                <option key={opt.id} value={opt.id}>
+                  {opt.label}
+                </option>
+              ))}
             </select>
-            {(isR3Scenario(scenario) || isR4Scenario(scenario) || isR5Scenario(scenario)) && (
+            {(isR3Scenario(scenario) ||
+              isR4Scenario(scenario) ||
+              isR5Scenario(scenario) ||
+              isR6Scenario(scenario)) && (
               <label className="inline-flex items-center gap-1.5 font-semibold">
                 <input
                   type="checkbox"

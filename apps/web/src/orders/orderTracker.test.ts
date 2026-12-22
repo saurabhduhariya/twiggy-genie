@@ -122,6 +122,12 @@ describe("R5 order tracking controller", () => {
     expect(orderCalls).toBe(2);
     expect(cursors).toEqual([1, 1, 3]);
     expect(registry.getSnapshot(placed.id).order?.status).toBe("DELIVERED");
+    expect(registry.getSnapshot(placed.id).events).toEqual(
+      registry.getSnapshot(placed.id).order?.events,
+    );
+    expect(registry.getSnapshot(placed.id).lastSeq).toBe(
+      registry.getSnapshot(placed.id).order?.events.at(-1)?.seq,
+    );
 
     unsubscribe();
     registry.dispose();
@@ -246,6 +252,174 @@ describe("R5 order tracking controller", () => {
     expect(computeReconnectDelayMs(1)).toBe(2000);
     expect(computeReconnectDelayMs(99)).toBe(30_000);
 
+    unsubscribe();
+    registry.dispose();
+  });
+
+  it("reconciles a valid history prefix and rejects conflicts in historical timestamps", () => {
+    const registry = createOrderTrackerRegistry({
+      transport: makeTransport(),
+    });
+    const acceptedSnapshot = orderAt(3);
+    registry.applyAuthoritativeOrder(acceptedSnapshot);
+    expect(registry.getSnapshot(placed.id).events).toEqual(acceptedSnapshot.events);
+    expect(registry.getSnapshot(placed.id).lastSeq).toBe(3);
+
+    const conflictingSnapshot: Order = {
+      ...acceptedSnapshot,
+      events: acceptedSnapshot.events.map((event, index) =>
+        index === 0
+          ? {
+              ...event,
+              occurredAt: new Date(Date.parse(event.occurredAt) + 1).toISOString(),
+            }
+          : event,
+      ),
+    };
+    registry.applyAuthoritativeOrder(conflictingSnapshot);
+
+    const snapshot = registry.getSnapshot(placed.id);
+    expect(snapshot.order).toEqual(acceptedSnapshot);
+    expect(snapshot.events).toEqual(acceptedSnapshot.events);
+    expect(snapshot.lastSeq).toBe(3);
+    expect(snapshot.notice).toContain("conflicting historical");
+    registry.dispose();
+  });
+
+  it("does not reopen a terminal cancellation from a conflicting later snapshot", () => {
+    const cancelled: Order = {
+      ...placed,
+      status: "CANCELLED",
+      events: [
+        ...(timeline.slice(0, 2) as StatusEvent[]),
+        {
+          seq: 3,
+          status: "CANCELLED",
+          occurredAt: timeline[2]?.occurredAt ?? "2026-12-22T10:00:00.000Z",
+        },
+      ],
+    };
+    const registry = createOrderTrackerRegistry({
+      transport: makeTransport(),
+    });
+    registry.applyAuthoritativeOrder(cancelled);
+    registry.applyAuthoritativeOrder(orderAt(3));
+    registry.applyAuthoritativeOrder(orderAt(5));
+
+    const snapshot = registry.getSnapshot(placed.id);
+    expect(snapshot.order?.status).toBe("CANCELLED");
+    expect(snapshot.lastSeq).toBe(3);
+    expect(snapshot.events).toEqual(cancelled.events);
+    expect(snapshot.notice).toContain("conflicting historical");
+    registry.dispose();
+  });
+
+  it("does not cache an event that makes the authoritative order snapshot malformed", async () => {
+    const firstEvent = timeline[0];
+    if (!firstEvent) throw new Error("Missing the initial placed event");
+    const malformedHistoryEvent: StatusEvent = {
+      seq: 2,
+      status: "ACCEPTED",
+      occurredAt: new Date(Date.parse(firstEvent.occurredAt) - 1000).toISOString(),
+    };
+    const cursors: number[] = [];
+    let streamCalls = 0;
+    const transport = makeTransport({
+      async order() {
+        return placed;
+      },
+      async *events(_orderId, afterSeq) {
+        cursors.push(afterSeq);
+        streamCalls += 1;
+        if (streamCalls === 1) {
+          yield malformedHistoryEvent;
+          return;
+        }
+        yield* timeline.slice(1);
+      },
+    });
+    const registry = createOrderTrackerRegistry({ transport, baseReconnectMs: 0 });
+    const unsubscribe = registry.subscribe(placed.id, () => {}, placed);
+
+    await waitUntil(() => registry.getSnapshot(placed.id).connection === "terminal");
+    expect(cursors).toEqual([1, 1]);
+    expect(registry.getSnapshot(placed.id).events).toEqual(timeline);
+    expect(registry.getSnapshot(placed.id).order?.status).toBe("DELIVERED");
+    unsubscribe();
+    registry.dispose();
+  });
+
+  it("prevents overlapping poll requests and aborts the outstanding poll on unsubscribe", async () => {
+    vi.useFakeTimers();
+    let resolvePoll!: (order: Order) => void;
+    let orderCalls = 0;
+    let pollSignal: AbortSignal | undefined;
+    const pendingPoll = new Promise<Order>((resolve) => {
+      resolvePoll = resolve;
+    });
+    const transport = makeTransport({
+      order(_orderId, signal) {
+        orderCalls += 1;
+        if (orderCalls === 1) return Promise.resolve(placed);
+        pollSignal = signal;
+        return pendingPoll;
+      },
+      events() {
+        throw { kind: "interrupted" };
+      },
+    });
+    const registry = createOrderTrackerRegistry({
+      transport,
+      maxReconnectAttempts: 0,
+      pollIntervalMs: 5000,
+    });
+    const unsubscribe = registry.subscribe(placed.id, () => {}, placed);
+
+    await vi.waitFor(() => {
+      expect(registry.getSnapshot(placed.id).connection).toBe("disconnected");
+    });
+    expect(orderCalls).toBe(1);
+    await vi.advanceTimersByTimeAsync(5000);
+    await vi.waitFor(() => expect(orderCalls).toBe(2));
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(orderCalls).toBe(2);
+
+    unsubscribe();
+    expect(pollSignal?.aborted).toBe(true);
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(orderCalls).toBe(2);
+    resolvePoll(placed);
+    registry.dispose();
+  });
+
+  it("manually reconnects tracking after the retry limit is exhausted", async () => {
+    const cursors: number[] = [];
+    let streamCalls = 0;
+    const transport = makeTransport({
+      async order() {
+        return placed;
+      },
+      async *events(_orderId, afterSeq) {
+        cursors.push(afterSeq);
+        streamCalls += 1;
+        if (streamCalls === 1) {
+          throw { kind: "interrupted" };
+        }
+        yield* timeline.slice(1);
+      },
+    });
+    const registry = createOrderTrackerRegistry({
+      transport,
+      baseReconnectMs: 0,
+      maxReconnectAttempts: 0,
+    });
+    const unsubscribe = registry.subscribe(placed.id, () => {}, placed);
+
+    await waitUntil(() => registry.getSnapshot(placed.id).connection === "disconnected");
+    await registry.refreshNow(placed.id);
+    await waitUntil(() => registry.getSnapshot(placed.id).connection === "terminal");
+    expect(cursors).toEqual([1, 1]);
+    expect(registry.getSnapshot(placed.id).order?.status).toBe("DELIVERED");
     unsubscribe();
     registry.dispose();
   });

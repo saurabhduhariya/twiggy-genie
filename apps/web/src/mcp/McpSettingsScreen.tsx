@@ -31,26 +31,39 @@ export function McpSettingsScreen({ now = Date.now }: McpSettingsScreenProps) {
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [copiedKey, setCopiedKey] = useState<"endpoint" | "token" | null>(null);
+  const [issueNeedsReconciliation, setIssueNeedsReconciliation] = useState(false);
 
   const mountedRef = useRef(true);
   const generationRef = useRef(sessionGeneration);
   generationRef.current = sessionGeneration;
   const loadOpRef = useRef(0);
   const issueOpRef = useRef(0);
+  const revokeOpRef = useRef(0);
+  const issueInFlightRef = useRef<number | null>(null);
+  const revokeInFlightRef = useRef<number | null>(null);
+  const issueNeedsReconciliationRef = useRef(false);
+  const endpointInputRef = useRef<HTMLInputElement>(null);
+  const tokenInputRef = useRef<HTMLInputElement>(null);
 
   const mcpEndpoint = getConfiguredMcpEndpoint();
 
-  const loadGrants = useCallback(async () => {
+  const loadGrants = useCallback(async (): Promise<boolean> => {
     const opId = ++loadOpRef.current;
     const startGen = generationRef.current;
+    const reconciliationRequiredAtStart = issueNeedsReconciliationRef.current;
     setLoading(true);
     setErrorMessage(null);
     try {
       const res = await transport.grants();
       if (!mountedRef.current || loadOpRef.current !== opId || generationRef.current !== startGen) {
-        return;
+        return false;
       }
       setGrants(res.tokens);
+      if (reconciliationRequiredAtStart) {
+        issueNeedsReconciliationRef.current = false;
+        setIssueNeedsReconciliation(false);
+      }
+      return true;
     } catch (err) {
       if (
         !mountedRef.current ||
@@ -58,9 +71,10 @@ export function McpSettingsScreen({ now = Date.now }: McpSettingsScreenProps) {
         generationRef.current !== startGen ||
         isAbortedError(err)
       ) {
-        return;
+        return false;
       }
       setErrorMessage(normalizeError(err).message);
+      return false;
     } finally {
       if (mountedRef.current && loadOpRef.current === opId && generationRef.current === startGen) {
         setLoading(false);
@@ -69,28 +83,56 @@ export function McpSettingsScreen({ now = Date.now }: McpSettingsScreenProps) {
   }, [transport]);
 
   useEffect(() => {
+    generationRef.current = sessionGeneration;
     mountedRef.current = true;
     // Immediately clear any one-time token on mount or session generation switch.
     setIssuedSecret(null);
     setPendingRevoke(null);
     setStatusMessage(null);
     setErrorMessage(null);
+    setCopiedKey(null);
+    issueNeedsReconciliationRef.current = false;
+    setIssueNeedsReconciliation(false);
     void loadGrants();
 
     return () => {
       mountedRef.current = false;
       loadOpRef.current += 1;
       issueOpRef.current += 1;
+      revokeOpRef.current += 1;
+      issueInFlightRef.current = null;
+      revokeInFlightRef.current = null;
       // Clear secret state on unmount / route departure.
       setIssuedSecret(null);
     };
-  }, [loadGrants]);
+  }, [loadGrants, sessionGeneration]);
 
   async function handleCopy(kind: "endpoint" | "token", value: string) {
+    setCopiedKey(null);
+    const startGen = generationRef.current;
+    const target = kind === "endpoint" ? endpointInputRef.current : tokenInputRef.current;
+    const selectForManualCopy = () => {
+      target?.focus();
+      target?.select();
+      setStatusMessage(
+        "Clipboard access is unavailable. The value is selected; press Ctrl+C or Command+C to copy it manually.",
+      );
+    };
+
+    if (kind === "token" && issuedSecret && Date.parse(issuedSecret.expiresAt) <= now()) {
+      setIssuedSecret(null);
+      setStatusMessage("This grant has expired. Its one-time token is no longer available.");
+      return;
+    }
+
+    if (typeof navigator === "undefined" || !navigator.clipboard?.writeText) {
+      selectForManualCopy();
+      return;
+    }
+
     try {
-      if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
-        await navigator.clipboard.writeText(value);
-      }
+      await navigator.clipboard.writeText(value);
+      if (!mountedRef.current || generationRef.current !== startGen) return;
       setCopiedKey(kind);
       setStatusMessage(
         kind === "endpoint"
@@ -98,13 +140,20 @@ export function McpSettingsScreen({ now = Date.now }: McpSettingsScreenProps) {
           : "Copied one-time bearer token to clipboard.",
       );
     } catch {
-      setStatusMessage("Copy failed in this browser — select and copy manually.");
+      if (!mountedRef.current || generationRef.current !== startGen) return;
+      selectForManualCopy();
     }
   }
 
   async function handleIssueGrant() {
-    if (issuing) return;
+    if (
+      issueInFlightRef.current !== null ||
+      issuing ||
+      loading ||
+      issueNeedsReconciliationRef.current
+    ) return;
     const opId = ++issueOpRef.current;
+    issueInFlightRef.current = opId;
     const startGen = generationRef.current;
     setIssuing(true);
     setErrorMessage(null);
@@ -131,9 +180,14 @@ export function McpSettingsScreen({ now = Date.now }: McpSettingsScreenProps) {
         return;
       }
       setErrorMessage(
-        `${normalizeError(err).message} Grant creation was not retried automatically.`,
+        `${normalizeError(err).message} The result may be uncertain. Reload grants before creating another; no retry was sent.`,
       );
+      issueNeedsReconciliationRef.current = true;
+      setIssueNeedsReconciliation(true);
     } finally {
+      if (issueInFlightRef.current === opId) {
+        issueInFlightRef.current = null;
+      }
       if (mountedRef.current && issueOpRef.current === opId && generationRef.current === startGen) {
         setIssuing(false);
       }
@@ -141,7 +195,9 @@ export function McpSettingsScreen({ now = Date.now }: McpSettingsScreenProps) {
   }
 
   async function handleConfirmRevoke() {
-    if (!pendingRevoke) return;
+    if (!pendingRevoke || revokeInFlightRef.current !== null) return;
+    const opId = ++revokeOpRef.current;
+    revokeInFlightRef.current = opId;
     const target = pendingRevoke;
     const startGen = generationRef.current;
     setRevokingId(target.id);
@@ -151,9 +207,7 @@ export function McpSettingsScreen({ now = Date.now }: McpSettingsScreenProps) {
     try {
       await transport.revokeGrant(target.id);
       if (!mountedRef.current || generationRef.current !== startGen) return;
-      if (issuedSecret && issuedSecret.id === target.id) {
-        setIssuedSecret(null);
-      }
+      setIssuedSecret((current) => (current?.id === target.id ? null : current));
       setPendingRevoke(null);
       setStatusMessage(`Revoked MCP grant ${target.id.slice(0, 8)}.`);
       await loadGrants();
@@ -161,14 +215,33 @@ export function McpSettingsScreen({ now = Date.now }: McpSettingsScreenProps) {
       if (!mountedRef.current || generationRef.current !== startGen || isAbortedError(err)) {
         return;
       }
-      setErrorMessage(normalizeError(err).message);
+      setErrorMessage(`${normalizeError(err).message} Reload grants to verify the current status.`);
       setPendingRevoke(null);
     } finally {
+      if (revokeInFlightRef.current === opId) {
+        revokeInFlightRef.current = null;
+      }
       if (mountedRef.current && generationRef.current === startGen) {
         setRevokingId(null);
       }
     }
   }
+
+  useEffect(() => {
+    if (!issuedSecret) return;
+    const expiresAt = Date.parse(issuedSecret.expiresAt);
+    const remainingMs = expiresAt - now();
+    if (!Number.isFinite(expiresAt) || remainingMs <= 0) {
+      setIssuedSecret(null);
+      setStatusMessage("This grant has expired. Its one-time token is no longer available.");
+      return;
+    }
+    const timer = setTimeout(() => {
+      setIssuedSecret((current) => (current?.id === issuedSecret.id ? null : current));
+      setStatusMessage("This grant has expired. Its one-time token is no longer available.");
+    }, Math.min(remainingMs, 2_147_000_000));
+    return () => clearTimeout(timer);
+  }, [issuedSecret, now]);
 
   const nowMs = now();
 
@@ -203,9 +276,15 @@ export function McpSettingsScreen({ now = Date.now }: McpSettingsScreenProps) {
         </p>
 
         <div className="mt-3 flex flex-wrap items-center gap-2">
-          <code className="min-w-0 flex-1 overflow-x-auto rounded-lg border border-line bg-paper-alt px-3 py-2 font-mono text-xs text-ink">
-            {mcpEndpoint}
-          </code>
+          <input
+            ref={endpointInputRef}
+            type="text"
+            aria-label="MCP endpoint URL"
+            readOnly
+            value={mcpEndpoint}
+            onFocus={(event) => event.currentTarget.select()}
+            className="min-w-0 flex-1 rounded-lg border border-line bg-paper-alt px-3 py-2 font-mono text-xs text-ink"
+          />
           <button
             type="button"
             onClick={() => void handleCopy("endpoint", mcpEndpoint)}
@@ -248,7 +327,7 @@ export function McpSettingsScreen({ now = Date.now }: McpSettingsScreenProps) {
       ) : null}
 
       {/* One-time newly issued token banner */}
-      {issuedSecret ? (
+      {issuedSecret && Date.parse(issuedSecret.expiresAt) > nowMs ? (
         <section
           aria-label="New MCP access token"
           className="rounded-xl border-2 border-accent bg-accent-soft/60 p-4 shadow-sm"
@@ -276,12 +355,16 @@ export function McpSettingsScreen({ now = Date.now }: McpSettingsScreenProps) {
           </div>
 
           <div className="mt-3 flex flex-wrap items-center gap-2">
-            <code
+            <input
+              ref={tokenInputRef}
+              type="text"
               data-testid="mcp-onetime-token"
-              className="min-w-0 flex-1 overflow-x-auto rounded-lg border border-accent/30 bg-surface px-3 py-2 font-mono text-xs text-ink select-all"
-            >
-              {issuedSecret.token}
-            </code>
+              aria-label="One-time MCP bearer token"
+              readOnly
+              value={issuedSecret.token}
+              onFocus={(event) => event.currentTarget.select()}
+              className="min-w-0 flex-1 rounded-lg border border-accent/30 bg-surface px-3 py-2 font-mono text-xs text-ink"
+            />
             <button
               type="button"
               onClick={() => void handleCopy("token", issuedSecret.token)}
@@ -311,11 +394,17 @@ export function McpSettingsScreen({ now = Date.now }: McpSettingsScreenProps) {
           </div>
           <button
             type="button"
-            disabled={issuing}
+            disabled={issuing || loading || issueNeedsReconciliation}
             onClick={() => void handleIssueGrant()}
             className="rounded-lg bg-accent px-4 py-2 text-xs font-semibold text-white transition hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50"
           >
-            {issuing ? "Creating grant…" : "Create MCP grant"}
+            {issuing
+              ? "Creating grant…"
+              : issueNeedsReconciliation
+                ? "Reload grants before creating"
+                : loading
+                  ? "Loading grants…"
+                  : "Create MCP grant"}
           </button>
         </div>
 
@@ -356,7 +445,7 @@ export function McpSettingsScreen({ now = Date.now }: McpSettingsScreenProps) {
                   </div>
                   <button
                     type="button"
-                    disabled={revokingId === grant.id}
+                    disabled={revokingId !== null}
                     onClick={() => setPendingRevoke(grant)}
                     className="rounded-lg border border-danger/40 bg-danger-soft px-3 py-1.5 text-xs font-semibold text-danger transition hover:bg-danger hover:text-white disabled:opacity-50"
                   >

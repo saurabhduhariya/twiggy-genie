@@ -105,6 +105,7 @@ type OrderEntry = {
   disposed: boolean;
   runToken: number;
   abortController: AbortController | null;
+  snapshotAbortController: AbortController | null;
   pollTimer: ReturnType<typeof setInterval> | null;
   pollAbortController: AbortController | null;
   pollInFlight: boolean;
@@ -142,6 +143,8 @@ export function createOrderTrackerRegistry(options: OrderTrackerOptions): OrderT
       entry.abortController.abort();
       entry.abortController = null;
     }
+    entry.snapshotAbortController?.abort();
+    entry.snapshotAbortController = null;
     if (entry.pollTimer !== null) {
       clearInterval(entry.pollTimer);
       entry.pollTimer = null;
@@ -253,7 +256,9 @@ export function createOrderTrackerRegistry(options: OrderTrackerOptions): OrderT
             entry.disposed ||
             entry.runToken !== token ||
             controller.signal.aborted
-          ) return;
+          ) {
+            return;
+          }
           mergeOrderSnapshot(entry, fresh);
         })
         .catch(() => {
@@ -283,13 +288,24 @@ export function createOrderTrackerRegistry(options: OrderTrackerOptions): OrderT
   ): Promise<boolean> {
     if (registryDisposed || entry.disposed || entry.runToken !== token) return false;
     stopPolling(entry);
+    const controller = new AbortController();
+    entry.snapshotAbortController = controller;
     try {
-      const fresh = await transport.order(entry.orderId);
-      if (registryDisposed || entry.disposed || entry.runToken !== token) return false;
+      const fresh = await transport.order(entry.orderId, controller.signal);
+      if (
+        registryDisposed ||
+        entry.disposed ||
+        entry.runToken !== token ||
+        controller.signal.aborted
+      ) return false;
       const merged = mergeOrderSnapshot(entry, fresh, reason);
       return merged !== null;
     } catch {
       return false;
+    } finally {
+      if (entry.snapshotAbortController === controller) {
+        entry.snapshotAbortController = null;
+      }
     }
   }
 
@@ -303,9 +319,16 @@ export function createOrderTrackerRegistry(options: OrderTrackerOptions): OrderT
         connection: "loading",
         errorMessage: null,
       });
+      const snapshotController = new AbortController();
+      entry.snapshotAbortController = snapshotController;
       try {
-        const initial = await transport.order(entry.orderId);
-        if (registryDisposed || entry.disposed || entry.runToken !== token) return;
+        const initial = await transport.order(entry.orderId, snapshotController.signal);
+        if (
+          registryDisposed ||
+          entry.disposed ||
+          entry.runToken !== token ||
+          snapshotController.signal.aborted
+        ) return;
         const merged = mergeOrderSnapshot(entry, initial, null);
         if (!merged) {
           setSnapshot(entry, {
@@ -331,6 +354,10 @@ export function createOrderTrackerRegistry(options: OrderTrackerOptions): OrderT
         });
         entry.running = false;
         return;
+      } finally {
+        if (entry.snapshotAbortController === snapshotController) {
+          entry.snapshotAbortController = null;
+        }
       }
     } else if (isTerminalStatus(entry.snapshot.order.status)) {
       setSnapshot(entry, {
@@ -426,7 +453,6 @@ export function createOrderTrackerRegistry(options: OrderTrackerOptions): OrderT
             break;
           }
 
-          entry.acceptedBySeq.set(ev.seq, ev);
           const parsedUpdatedOrder = entry.snapshot.order
             ? Order.safeParse({
                 ...entry.snapshot.order,
@@ -548,6 +574,7 @@ export function createOrderTrackerRegistry(options: OrderTrackerOptions): OrderT
         disposed: false,
         runToken: 0,
         abortController: null,
+        snapshotAbortController: null,
         pollTimer: null,
         pollAbortController: null,
         pollInFlight: false,

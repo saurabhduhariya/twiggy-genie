@@ -801,13 +801,16 @@ export function applyRecoveredConversation(
     state.version !== null &&
     conv.version < state.version
   ) {
+    const uncertainRequestId =
+      options?.expectedRequestId ?? state.lastUncertainRequestId ?? null;
+    if (!uncertainRequestId) return state;
     return {
       ...state,
       activeTurn: null,
       prompt: null,
       status: "unknown",
       statusMessage: "The server returned an older conversation snapshot. Reconcile before continuing.",
-      lastUncertainRequestId: options?.expectedRequestId ?? state.lastUncertainRequestId,
+      lastUncertainRequestId: uncertainRequestId,
       lastUncertainTurnId: options?.expectedTurnId ?? state.lastUncertainTurnId,
       restoring: false,
     };

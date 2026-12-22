@@ -128,5 +128,68 @@
   - `pnpm install --frozen-lockfile` passed without lockfile changes; `pnpm lint`, `pnpm typecheck`, `pnpm test` (99/99), `pnpm test:contracts` (29/29), `pnpm build`, and `git diff --check` passed.
   - The complete Playwright suite passed (40/40). Replit's preinstalled `/repl/tools/bin/chromium` was used through a temporary, untracked Playwright config because the bundled browser is incompatible with this NixOS environment; no project config or dependency was changed.
 - **R5 gate and remaining scope**:
-  - R5 frontend gate: **GO**, pending owner review. Frozen contracts revision 1 tree hash remains `b8754f1a49500c788b09af13dab29243d4538d0b`; only frontend-owned files changed.
-  - Real backend/MCP behavior and integrated Phase 05 are not certified by fixture-based tests; Phase 05B/integration remains separate. No R6 work was started.
+  - The owner approved R5 for progression to R6. Frozen contracts revision 1 tree hash remains `b8754f1a49500c788b09af13dab29243d4538d0b`; only frontend-owned files changed.
+  - Real backend/MCP behavior and integrated Phase 05 are not certified by fixture-based tests; Phase 05B/integration remains separate.
+
+## R6 · Final Frontend Verification, Hardening and Handoff
+
+- **Recovery hardening** (`apps/web/src/chat/streamReducer.ts`, `chatController.ts`, `preflight.test.ts`):
+  - A recovered turn must match the original request, turn, and conversation identifiers. Recovery never accepts a later unrelated turn or a conversation from a different route.
+  - If authoritative cart or order reconciliation fails, the turn remains uncertain and controls stay locked until explicit reads verify the target. Recovery never repeats a potentially committed mutation.
+  - Added regression coverage for a mismatched turn, a later unrelated turn, a mismatched conversation, failed cart reconciliation, mismatched order IDs, and reused/consumed checkout prompt references.
+- **Order tracking hardening** (`apps/web/src/orders/orderTracker.ts`, `OrderTrackingTimeline.tsx`):
+  - Snapshot reconciliation synchronizes the event history and sequence cursor; rejects conflicting historical timestamps, truncated/regressed histories, malformed orders, and attempts to reopen or change terminal orders.
+  - Invalid events are not cached. Polling is single-flight; stop, unsubscribe, disposal, and session changes abort outstanding reads and timers. A stream gap reconciles from the authoritative snapshot and resumes from its cursor.
+  - Added explicit reconnect after retry exhaustion and browser coverage for a missing event followed by delivery from the recovered cursor.
+- **MCP access hardening** (`apps/web/src/mcp/McpSettingsScreen.tsx`):
+  - Shows copy success only after the browser clipboard write succeeds. Missing or rejected clipboard access selects the read-only token field and explains manual copy.
+  - Synchronous guards prevent duplicate issue/revoke calls. An ambiguous issuance remains blocked until grant metadata reload succeeds. One-time token state clears on expiry, dismissal, replacement, revocation, route exit, unmount, and session-generation changes; late responses after logout are discarded.
+- **Long-content scenario** (`apps/web/src/dev/r6Scenarios.ts`, `OrdersScreen.tsx`, `OrderDetailScreen.tsx`):
+  - Added contract-validated long restaurant, dish, address, and UUID content to verify wrapping and full order references at small and large viewport sizes.
+- **Complete M01–M09 acceptance matrix**:
+
+| Contract script | Automated evidence | Manual reproduction |
+| --- | --- | --- |
+| M01 | `auth-profile.spec.ts` covers protected routes, sign-in/sign-up/setup, validation, profile reload, and logout; `session-isolation.spec.ts` covers account transitions. | Select `m01`; exercise sign-in, sign-up, setup, reload, logout, then switch accounts. |
+| M02 | `chat-streaming.spec.ts` recommendation test. | Select `r3-m02`; submit “Suggest a vegetarian dish.” |
+| M02empty | `chat-streaming.spec.ts` empty-results case. | Select `r3-m02-empty`; submit “Dinner under ₹50.” |
+| M02clarify | `chat-streaming.spec.ts` clarification and follow-up case. | Select `r3-m02-clarify`; submit “Something nice,” then “South Indian.” |
+| M03 | `chat-streaming.spec.ts` allergen-conflict case and `cart-checkout.spec.ts` error-state assertions. | Select `r3-m03-allergen`; submit “Add Lemon Rice (Regular).” |
+| M03budget | `chat-streaming.spec.ts` and `cart-checkout.spec.ts` budget-conflict cases. | Select `r3-m03-budget`; submit “Add two Mysore Masala Dosas.” |
+| M04 | `cart-checkout.spec.ts` cart selection, swap, remove, and authoritative reconciliation. | Select `r4-m04-swap-remove`; select an item, swap it, then remove it. |
+| M04quantity | `cart-checkout.spec.ts` quantity and version updates. | Select `r4-m04-quantity`; increase and decrease an item quantity. |
+| M05 | `cart-checkout.spec.ts` normal review, confirmation, order receipt, and refresh-safety regression. | Select `r4-m05-checkout`; inspect the review and deliberately confirm once. |
+| M05decline | `cart-checkout.spec.ts` decline path. | Select `r4-m05-decline`; decline the checkout review. |
+| M05expired | `cart-checkout.spec.ts` expired-preview recovery. | Select `r4-m05-expired`; wait for expiry, then request a fresh review. |
+| M05stale | `cart-checkout.spec.ts` stale-cart conflict. | Select `r4-m05-stale`; change the cart during review and request a fresh review. |
+| M06 | `cart-checkout.spec.ts` high-value two-stage approval and exact-₹2,000 boundary. | Select `r4-m06-high-value`, then `r4-exact-2000`; verify two gestures above ₹2,000 and one at the boundary. |
+| M07 | `chat-streaming.spec.ts` provider-failure case. | Select `r3-m07-provider`; submit “Show dinner.” |
+| M07lost | `chat-streaming.spec.ts` lost-started recovery; `chat.test.tsx` asserts no replay after recovery. | Select `r3-m07-lost`; submit “Show dinner” and inspect recovered turn status. |
+| M07partial | `chat-streaming.spec.ts` partial-stream recovery; reducer tests cover malformed, duplicate, and out-of-order frames. | Select `r3-m07-partial`; submit “Show dinner” and wait for reconciliation. |
+| M08 | `orders-mcp.spec.ts` newest-first history, pagination, deduplication, and live tracking. | Select `r5-orders`; inspect history, load another page, then open tracking. |
+| M08gap | `orders-mcp.spec.ts` missing-event recovery plus `orderTracker.test.ts` cursor regression. | Select `r5-gap-recovery`; open tracking and verify delivery continues after snapshot reconciliation. |
+| M08cancel | `orders-mcp.spec.ts` explicit cancellation and decline flows. | Select `r5-cancel`; review the order-bound cancellation and confirm deliberately. |
+| M08late | `orders-mcp.spec.ts` late-cancellation rejection and authoritative refresh. | Select `r5-too-late`; request cancellation after dispatch and inspect the refreshed status. |
+| M09 | `orders-mcp.spec.ts` grant, one-time token, copy fallback, expiry, duplicate-action, revoke, and logout-race cases. | Select `r5-mcp`; issue a grant, test copy/dismiss/revoke, then repeat with `r5-mcp-expired-error`. |
+
+- **Scenario coverage and supplemental regressions**:
+  - All positive R2–R6 mock scripts are validated with the frozen contract schemas at module load. Intentionally malformed frames and invalid prompt references stay in negative unit tests.
+  - `r6-checkout-restore` directly checks page refresh: a still-valid server review may reappear, but refresh alone never places an order. `r5-gap-recovery` directly checks snapshot cursor repair in the browser.
+  - Other focused tests cover React StrictMode start/dispose/start, auth and account-switch races, profile/address invalidation, duplicate text/action submissions, lost and partial streams, cancellation races, malformed events, and tracker disposal.
+- **Responsive and accessibility evidence**:
+  - `r6-quality.spec.ts` checks long content and full order references at 360×800, 768×1024, 1280×800, and 1440×900. It also checks the equivalent 640×400 CSS viewport for 200% zoom at a 1280×800 baseline, and nine essential text/token color pairs against WCAG AA contrast.
+  - `shell.spec.ts` covers keyboard focus restoration, mobile drawer operation, and reduced motion. Browser tests also verify accessible alerts, live status updates, and keyboard-operable MCP controls.
+  - Screenshots use inert development fixtures only: [360×800](../../tests/browser/r6-360x800.jpg), [768×1024](../../tests/browser/r6-768x1024.jpg), [1280×800](../../tests/browser/r6-1280x800.jpg), [1440×900](../../tests/browser/r6-1440x900.jpg).
+- **Production safety**:
+  - Production `apps/web/src/main.tsx` remains fail-closed and does not import mock scenarios or fixtures. Production bundle scans found none of the R6 development markers.
+  - The browser app has no direct `fetch`, `localStorage`, or `sessionStorage` use. The UI makes documented `TwiggyTransport` calls; it does not call MCP tools directly or persist the one-time MCP token.
+  - Checkout approval remains a fresh explicit user gesture against the current server prompt. The client does not submit `confirmationId`, calculate authoritative prices, replay uncertain mutations, or claim an order before an authoritative order frame.
+- **R6 verification**:
+  - Runtime: portable Node.js 24.24.0 and pnpm 12.30.1. `pnpm install --frozen-lockfile`, lint, typecheck, unit tests, contract tests, and production build are recorded in the completion report.
+  - `pnpm test:web:mock` uses the repository's unchanged Playwright configuration. On Replit NixOS, its bundled Chromium fails to load `libglib-2.0.so.0`; the full suite was also run with `/repl/tools/bin/chromium` using a temporary config outside the repository. The completion report distinguishes the local environment failure from the passing full browser run and hosted workflow.
+  - The final completion report records exact local and remote SHAs, hosted CI result, test counts, ownership audit, and the G-UI decision. No contract, backend, dataset, dependency, root configuration, CI, or platform files changed.
+- **Portable handoff and phase boundary**:
+  - From a clean clone of `feature/genie-frontend`, use Node.js 24.24.0 and pnpm 12.30.1, run `pnpm install --frozen-lockfile`, then run `pnpm dev:web:mock` and select the scenarios above. No database or external credentials are needed for the mock UI.
+  - Run `pnpm lint`, `pnpm typecheck`, `pnpm test`, `pnpm test:contracts`, `pnpm build`, and `pnpm test:web:mock`. On Replit NixOS, use the documented preinstalled Chromium workaround for local browser execution; CI runs the repository's original command on Ubuntu.
+  - The UI continues to depend only on contract-defined transport operations. Phase 05B must separately implement and verify the documented server endpoints, session/authentication boundary, order event stream, grant lifecycle, and integration gates in `docs/parallel/INTEGRATION-AND-MERGE-PLAN.md`. Fixture-based success does not certify a backend or close Phase 05.
+  - R6 stops at G-UI. Do not begin Phase 05B, change contracts, connect live MCP, deploy, or merge from this handoff.

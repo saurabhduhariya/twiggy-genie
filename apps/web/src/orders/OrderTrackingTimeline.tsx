@@ -93,7 +93,7 @@ export function OrderTrackingTimeline({
               onClick={onRefresh}
               className="rounded-lg border border-line bg-surface px-2.5 py-1 text-xs font-medium text-ink transition hover:bg-paper-alt"
             >
-              Refresh status
+              {connection === "disconnected" ? "Reconnect updates" : "Refresh status"}
             </button>
           ) : null}
         </div>
