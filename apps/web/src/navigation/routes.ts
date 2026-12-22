@@ -1,6 +1,7 @@
 export type AppRouteId = "chat" | "orders" | "profile" | "mcp";
 
 export type ChatConversationPath = `/chat/${string}`;
+export type OrderDetailPath = `/orders/${string}`;
 
 export type AppPath =
   | "/login"
@@ -12,6 +13,7 @@ export type AppPath =
   | "/chat"
   | ChatConversationPath
   | "/orders"
+  | OrderDetailPath
   | "/settings/mcp";
 
 export type NavItem = {
@@ -32,6 +34,6 @@ export const PRIMARY_NAV_ITEMS: readonly NavItem[] = [
 export const R2_NAV_ITEMS: readonly NavItem[] = [
   { id: "chat", path: "/chat", label: "Genie", available: true },
   { id: "profile", path: "/profile", label: "Profile", available: true },
-  { id: "orders", path: "/orders", label: "Orders", available: false, plannedPhase: "R5" },
-  { id: "mcp", path: "/settings/mcp", label: "MCP Access", available: false, plannedPhase: "R5" },
+  { id: "orders", path: "/orders", label: "Orders", available: true },
+  { id: "mcp", path: "/settings/mcp", label: "MCP Access", available: true },
 ] as const;

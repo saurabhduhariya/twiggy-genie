@@ -1,7 +1,9 @@
 import {
+  Order,
   TurnInput,
   type Action,
   type Cart,
+  type Order as OrderType,
   type TwiggyTransport,
 } from "@twiggy/contracts";
 import { isAbortedError, normalizeError } from "../auth/errors";
@@ -22,6 +24,29 @@ const CART_RECONCILE_ERROR_CODES = new Set([
   "CONFIRMATION_EXPIRED",
 ]);
 
+const ORDER_RECONCILE_ERROR_CODES = new Set([
+  "TOO_LATE",
+  "ALREADY_CANCELLED",
+  "ORDER_NOT_CANCELLABLE",
+  "VERSION_CONFLICT",
+]);
+
+const CART_MUTATING_ACTIONS = new Set<Action["kind"]>([
+  "select",
+  "setQuantity",
+  "remove",
+  "swap",
+  "first",
+  "extra",
+]);
+
+const ORDER_MUTATING_ACTIONS = new Set<Action["kind"]>([
+  "first",
+  "extra",
+  "requestCancel",
+  "confirmCancel",
+]);
+
 // Pre-stream API errors that definitively mean the turn was NOT accepted by the server.
 const DEFINITE_PRE_STREAM_REJECTION_CODES = new Set([
   "VALIDATION_ERROR",
@@ -38,7 +63,9 @@ export type ChatControllerOptions = {
   createId: () => string;
   sessionGeneration: number;
   onCartSnapshot?: (cart: Cart, generation: number) => void;
+  onOrderSnapshot?: (order: OrderType, generation: number) => void;
   onConversationId?: (conversationId: string) => void;
+  now?: () => number;
   pollDelayMs?: number;
   maxLookupAttempts?: number;
   maxPendingPolls?: number;
@@ -88,7 +115,9 @@ export function createChatController(options: ChatControllerOptions): ChatContro
     createId,
     sessionGeneration,
     onCartSnapshot,
+    onOrderSnapshot,
     onConversationId,
+    now = Date.now,
     pollDelayMs = 150,
     maxLookupAttempts = 3,
     maxPendingPolls = 3,
@@ -140,11 +169,34 @@ export function createChatController(options: ChatControllerOptions): ChatContro
     };
   }
 
+  async function reconcileOrderById(opId: number, orderId: string, signal?: AbortSignal) {
+    if (!isCurrent(opId)) return;
+    try {
+      const rawOrder = await transport.order(orderId, signal);
+      if (!isCurrent(opId)) return;
+      const parsed = Order.safeParse(rawOrder);
+      // Never accept malformed or mismatched order snapshots!
+      if (!parsed.success || parsed.data.id !== orderId) return;
+      setState({
+        ...getState(),
+        latestOrder: parsed.data,
+      });
+      onOrderSnapshot?.(parsed.data, sessionGeneration);
+    } catch {
+      // Best-effort order reconciliation must not mask the authoritative conversation state.
+    }
+  }
+
   async function reconcileConversation(
     opId: number,
     knownConversationId: string | null,
     requestId: string | null,
-    reconcileOptions: { lostBeforeStarted: boolean; startEpoch: number },
+    reconcileOptions: {
+      lostBeforeStarted: boolean;
+      startEpoch: number;
+      actionKind?: Action["kind"] | null;
+      targetOrderId?: string | null;
+    },
   ): Promise<void> {
     if (!isCurrent(opId)) return;
 
@@ -165,6 +217,7 @@ export function createChatController(options: ChatControllerOptions): ChatContro
     try {
       let targetConversationId = knownConversationId ?? getState().conversationId;
       let expectedRequestIdForVerification: string | null = null;
+      let expectedTurnIdForVerification: string | null = null;
 
       // Whenever connection was lost before `started`, NEVER assume an existing conversation
       // snapshot alone proves the submitted request completed. Always resolve via lookupTurn first.
@@ -178,6 +231,7 @@ export function createChatController(options: ChatControllerOptions): ChatContro
             const receipt = await transport.lookupTurn(requestId, controller.signal);
             if (!isCurrent(opId)) return;
             targetConversationId = receipt.conversationId;
+            expectedTurnIdForVerification = receipt.turnId;
             lookupResolved = true;
             break;
           } catch (err) {
@@ -245,7 +299,10 @@ export function createChatController(options: ChatControllerOptions): ChatContro
         const hasPending = conv.turns.some((t) => t.status === "pending");
         const recovered = applyRecoveredConversation(getState(), conv, {
           markRecovered: !hasPending,
+          expectedConversationId: targetConversationId,
           expectedRequestId: expectedRequestIdForVerification,
+          expectedTurnId: expectedTurnIdForVerification,
+          nowMs: now(),
         });
         const guarded = applyInvalidationGuard(recovered, reconcileOptions.startEpoch);
         setState(guarded);
@@ -255,6 +312,37 @@ export function createChatController(options: ChatControllerOptions): ChatContro
         onConversationId?.(conv.conversationId);
 
         if (!hasPending) {
+          // After interrupted cart/order mutations, reconcile authoritative cart and order reads.
+          const actionKind = reconcileOptions.actionKind ?? getState().lastUncertainActionKind;
+          if (actionKind && CART_MUTATING_ACTIONS.has(actionKind)) {
+            try {
+              const refreshedCart = await transport.cart(controller.signal);
+              if (isCurrent(opId)) {
+                const cur = getState();
+                const mergedCart =
+                  !cur.latestCart ||
+                  refreshedCart.id !== cur.latestCart.id ||
+                  refreshedCart.version >= cur.latestCart.version
+                    ? refreshedCart
+                    : cur.latestCart;
+                setState({ ...cur, latestCart: mergedCart });
+                onCartSnapshot?.(mergedCart, sessionGeneration);
+              }
+            } catch {
+              // Best-effort cart refresh must not hide recovered conversation state.
+            }
+          }
+          const matchedTurn =
+            (expectedRequestIdForVerification
+              ? conv.turns.find((t) => t.requestId === expectedRequestIdForVerification)
+              : conv.turns.at(-1)) ?? null;
+          const resolvedOrderId = matchedTurn?.orderId ?? reconcileOptions.targetOrderId ?? null;
+          if (
+            resolvedOrderId &&
+            (matchedTurn?.orderId || (actionKind && ORDER_MUTATING_ACTIONS.has(actionKind)))
+          ) {
+            await reconcileOrderById(opId, resolvedOrderId, controller.signal);
+          }
           return;
         }
         if (poll + 1 < maxPendingPolls) {
@@ -329,7 +417,7 @@ export function createChatController(options: ChatControllerOptions): ChatContro
 
   async function submitValidatedTurn(
     validatedInput: TurnInput,
-    display: { userText: string; action: Action | null; actionLabel?: string },
+    display: { userText: string; action: Action | null; actionLabel?: string; targetOrderId?: string | null },
   ): Promise<SendTurnResult> {
     const opId = ++activeOpId;
     const startEpoch = invalidationEpoch;
@@ -338,6 +426,9 @@ export function createChatController(options: ChatControllerOptions): ChatContro
     inFlight = true;
 
     const submittedExpectedVersion = validatedInput.expectedVersion ?? 0;
+    const targetOrderId =
+      display.targetOrderId ??
+      (display.action?.kind === "requestCancel" ? display.action.orderId : null);
     setState(
       beginActiveTurn(getState(), validatedInput.requestId, display.userText, {
         action: display.action,
@@ -354,6 +445,7 @@ export function createChatController(options: ChatControllerOptions): ChatContro
       for await (const rawFrame of stream) {
         if (!isCurrent(opId)) return { ok: false, preserveDraft: false, error: "" };
 
+        const prevOrder = getState().latestOrder;
         const result = reduceStreamFrame(getState(), rawFrame);
         if (result.kind === "ignored_duplicate") {
           continue;
@@ -366,6 +458,8 @@ export function createChatController(options: ChatControllerOptions): ChatContro
           await reconcileConversation(opId, knownConvId, validatedInput.requestId, {
             lostBeforeStarted,
             startEpoch,
+            actionKind: display.action?.kind ?? null,
+            targetOrderId,
           });
           return { ok: true };
         }
@@ -378,6 +472,9 @@ export function createChatController(options: ChatControllerOptions): ChatContro
         setState(guardedState);
         if (result.cart) {
           onCartSnapshot?.(result.cart, sessionGeneration);
+        }
+        if (guardedState.latestOrder && guardedState.latestOrder !== prevOrder) {
+          onOrderSnapshot?.(guardedState.latestOrder, sessionGeneration);
         }
         if (guardedState.conversationId && !sawDone) {
           onConversationId?.(guardedState.conversationId);
@@ -398,12 +495,17 @@ export function createChatController(options: ChatControllerOptions): ChatContro
         await reconcileConversation(opId, knownConvId, validatedInput.requestId, {
           lostBeforeStarted,
           startEpoch,
+          actionKind: display.action?.kind ?? null,
+          targetOrderId,
         });
         return { ok: true };
       }
 
       if (terminalErrorCode && CART_RECONCILE_ERROR_CODES.has(terminalErrorCode)) {
         await reconcileCartAfterConflict(opId);
+      }
+      if (terminalErrorCode && ORDER_RECONCILE_ERROR_CODES.has(terminalErrorCode) && targetOrderId) {
+        await reconcileOrderById(opId, targetOrderId, controller.signal);
       }
 
       return { ok: true };
@@ -448,6 +550,8 @@ export function createChatController(options: ChatControllerOptions): ChatContro
       await reconcileConversation(opId, knownConvId, validatedInput.requestId, {
         lostBeforeStarted: !startedReceived,
         startEpoch,
+        actionKind: display.action?.kind ?? null,
+        targetOrderId,
       });
       return { ok: true };
     } finally {
@@ -547,7 +651,10 @@ export function createChatController(options: ChatControllerOptions): ChatContro
       const lockError = checkSubmissionLock();
       if (lockError) return lockError;
 
-      if (state.conversationId === null || state.version === null) {
+      // Per frozen TurnInput contract, `requestCancel` is explicitly allowed even when
+      // no conversation exists yet; all other typed actions require an active conversation.
+      const hasConversation = state.conversationId !== null && state.version !== null;
+      if (!hasConversation && action.kind !== "requestCancel") {
         return {
           ok: false,
           preserveDraft: false,
@@ -585,15 +692,25 @@ export function createChatController(options: ChatControllerOptions): ChatContro
           };
         }
       }
+      if (action.kind === "confirmCancel") {
+        if (state.chatState !== "CancelReview" || state.prompt?.kind !== "cancel") {
+          return {
+            ok: false,
+            preserveDraft: false,
+            error: "No active cancellation review is available to confirm.",
+          };
+        }
+      }
       if (
         action.kind === "decline" &&
         state.prompt?.kind !== "first" &&
-        state.prompt?.kind !== "extra"
+        state.prompt?.kind !== "extra" &&
+        state.prompt?.kind !== "cancel"
       ) {
         return {
           ok: false,
           preserveDraft: false,
-          error: "No active checkout review to decline.",
+          error: "No active review to decline.",
         };
       }
 
@@ -602,9 +719,13 @@ export function createChatController(options: ChatControllerOptions): ChatContro
         requestId,
         text: "",
         action,
-        conversationId: state.conversationId,
-        expectedVersion: state.version,
-        ...(state.prompt !== null ? { replyTo: state.prompt.ref } : {}),
+        ...(hasConversation
+          ? {
+              conversationId: state.conversationId,
+              expectedVersion: state.version,
+              ...(state.prompt !== null ? { replyTo: state.prompt.ref } : {}),
+            }
+          : {}),
       };
 
       const validated = TurnInput.safeParse(payload);
@@ -617,11 +738,18 @@ export function createChatController(options: ChatControllerOptions): ChatContro
         };
       }
 
+      const targetOrderId =
+        action.kind === "requestCancel"
+          ? action.orderId
+          : action.kind === "confirmCancel" && state.prompt?.kind === "cancel"
+            ? state.prompt.orderId
+            : null;
       const label = actionOptions?.label ?? formatActionSummary(action);
       return submitValidatedTurn(validated.data, {
         userText: "",
         action,
         actionLabel: label,
+        targetOrderId,
       });
     },
 
@@ -684,7 +812,11 @@ export function createChatController(options: ChatControllerOptions): ChatContro
       try {
         const conv = await transport.conversation(conversationId, controller.signal);
         if (!isCurrent(opId)) return;
-        const recovered = applyRecoveredConversation(getState(), conv, { markRecovered: false });
+        const recovered = applyRecoveredConversation(getState(), conv, {
+          markRecovered: false,
+          expectedConversationId: conversationId,
+          nowMs: now(),
+        });
         const guarded = applyInvalidationGuard(recovered, startEpoch);
         setState(guarded);
         if (guarded.latestCart) {
@@ -739,7 +871,9 @@ export function createChatController(options: ChatControllerOptions): ChatContro
 
       const invalidatesPreview =
         isPreviewPrompt(cur.prompt) && cur.prompt.preview.cart.version !== cart.version;
-      if (invalidatesPreview) {
+      // If an external cart update arrives while a stream is active, advance invalidationEpoch
+      // so a late stream completion cannot resurrect an outdated checkout preview.
+      if (invalidatesPreview || cur.activeTurn !== null) {
         invalidationEpoch += 1;
         lastInvalidationReason =
           "Your cart changed after this checkout review was generated. Request a fresh review.";

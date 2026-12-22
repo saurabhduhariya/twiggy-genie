@@ -9,7 +9,7 @@ import type {
   TurnInput,
   TwiggyTransport,
 } from "@twiggy/contracts";
-import { address, id, now, one, restaurant, six } from "@twiggy/contracts/fixtures";
+import { address, empty, id, now, one, placed, restaurant, six } from "@twiggy/contracts/fixtures";
 import { createChatController } from "./chatController";
 import { beginActiveTurn, createInitialChatState, reduceStreamFrame } from "./streamReducer";
 
@@ -210,6 +210,7 @@ describe("R4 Section 2 checkout-safety preflight", () => {
       transport,
       createId: () => id(201),
       sessionGeneration: 1,
+      now: () => now,
       pollDelayMs: 0,
       maxLookupAttempts: 2,
     });
@@ -454,5 +455,178 @@ describe("R4 Section 2 checkout-safety preflight", () => {
     if (doneRes.kind === "protocol_error") {
       expect(doneRes.reason).toBe("invalid_extra_stage");
     }
+  });
+
+  it("R5 preflight: interrupted checkout reconciles conversation, cart, and matching authoritative order", async () => {
+    let cartCalls = 0;
+    let orderCalls = 0;
+    const recoveredConv: Conversation = {
+      conversationId: convId,
+      version: 2,
+      state: "Tracking",
+      prompt: null,
+      turns: [
+        {
+          turnId: id(300),
+          requestId: id(200),
+          text: "Order 1 dosa",
+          action: null,
+          status: "done",
+          assistantText: "",
+          traces: [],
+          error: null,
+          orderId: null,
+        },
+        {
+          turnId: id(301),
+          requestId: id(201),
+          text: "",
+          action: { kind: "first" },
+          status: "done",
+          assistantText: "Order placed.",
+          traces: [],
+          error: null,
+          orderId: placed.id,
+        },
+      ],
+    };
+
+    const initialConv: Conversation = {
+      conversationId: convId,
+      version: 1,
+      state: "Review",
+      prompt: normalPreview,
+      turns: [recoveredConv.turns[0]!],
+    };
+
+    let convCount = 0;
+    const transport = makeStubTransport({
+      async conversation() {
+        convCount += 1;
+        return convCount === 1 ? initialConv : recoveredConv;
+      },
+      turn() {
+        return {
+          [Symbol.asyncIterator]() {
+            return { next: () => Promise.reject({ kind: "interrupted" }) };
+          },
+        };
+      },
+      async lookupTurn(reqId) {
+        return { conversationId: convId, turnId: reqId === id(201) ? id(301) : id(300) };
+      },
+      async cart() {
+        cartCalls += 1;
+        return { ...empty, version: 2 };
+      },
+      async order(oId) {
+        orderCalls += 1;
+        expect(oId).toBe(placed.id);
+        return placed;
+      },
+    });
+
+    const ctrl = createChatController({
+      transport,
+      createId: () => id(201),
+      sessionGeneration: 1,
+      now: () => now,
+      pollDelayMs: 0,
+    });
+
+    await ctrl.restoreConversation(convId);
+    await ctrl.sendAction({ kind: "first" });
+
+    expect(cartCalls).toBe(1);
+    expect(orderCalls).toBe(1);
+    expect(ctrl.getSnapshot().latestCart?.version).toBe(2);
+    expect(ctrl.getSnapshot().latestOrder?.id).toBe(placed.id);
+    expect(ctrl.getSnapshot().status).toBe("recovered");
+  });
+
+  it("R5 preflight: restored conversation strips expired checkout preview and ignores mismatched order IDs", async () => {
+    const expiredPreview: FirstPrompt = {
+      ...normalPreview,
+      preview: { ...normalPreview.preview, expiresAt: new Date(now - 5_000).toISOString() },
+    };
+    const transport = makeStubTransport({
+      async conversation(): Promise<Conversation> {
+        return {
+          conversationId: convId,
+          version: 1,
+          state: "Review",
+          prompt: expiredPreview,
+          turns: [],
+        };
+      },
+    });
+
+    const ctrl = createChatController({
+      transport,
+      createId: () => id(200),
+      sessionGeneration: 1,
+      now: () => now,
+    });
+
+    await ctrl.restoreConversation(convId);
+    expect(ctrl.getSnapshot().prompt).toBeNull();
+    expect(ctrl.getSnapshot().promptInvalidatedReason).toContain("expired");
+  });
+
+  it("R5 preflight: external cart change during active stream prevents late completion from resurrecting preview", async () => {
+    const releaseDone = makeDeferred<void>();
+    const transport = makeStubTransport({
+      turn() {
+        return {
+          async *[Symbol.asyncIterator]() {
+            yield {
+              type: "started",
+              turnId: id(300),
+              seq: 1,
+              payload: { conversationId: convId, requestId: id(200), version: 0 },
+            };
+            yield {
+              type: "preview",
+              turnId: id(300),
+              seq: 2,
+              payload: { prompt: normalPreview },
+            };
+            await releaseDone.promise;
+            yield {
+              type: "done",
+              turnId: id(300),
+              seq: 3,
+              payload: {
+                conversationId: convId,
+                version: 1,
+                state: "Review",
+                prompt: normalPreview,
+                outcome: "done",
+              },
+            };
+          },
+        };
+      },
+    });
+
+    const ctrl = createChatController({
+      transport,
+      createId: () => id(200),
+      sessionGeneration: 1,
+      now: () => now,
+    });
+
+    const turnPromise = ctrl.sendText("Order 1 dosa");
+    await Promise.resolve();
+    await Promise.resolve();
+
+    // Newer external cart arrives mid-stream
+    ctrl.syncExternalCart({ ...one, version: 2 });
+
+    releaseDone.resolve();
+    await turnPromise;
+
+    expect(ctrl.getSnapshot().prompt).toBeNull();
+    expect(ctrl.getSnapshot().promptInvalidatedReason).toContain("cart changed");
   });
 });

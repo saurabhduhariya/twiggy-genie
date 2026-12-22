@@ -1,0 +1,515 @@
+import {
+  Order,
+  StatusEvent,
+  type Order as OrderType,
+  type Status,
+  type StatusEvent as StatusEventType,
+  type TwiggyTransport,
+} from "@twiggy/contracts";
+import { isAbortedError, normalizeError } from "../transport/errors";
+
+export const ORDER_PROGRESSION: readonly Status[] = [
+  "PLACED",
+  "ACCEPTED",
+  "PREPARING",
+  "OUT_FOR_DELIVERY",
+  "DELIVERED",
+] as const;
+
+export const TERMINAL_STATUSES = new Set<Status>(["DELIVERED", "CANCELLED"]);
+
+export function isTerminalStatus(status: Status): boolean {
+  return TERMINAL_STATUSES.has(status);
+}
+
+export function isCancellableStatus(status: Status): boolean {
+  return status === "PLACED" || status === "ACCEPTED";
+}
+
+export function isValidStatusTransition(from: Status, to: Status): boolean {
+  if (from === "PLACED") return to === "ACCEPTED" || to === "CANCELLED";
+  if (from === "ACCEPTED") return to === "PREPARING" || to === "CANCELLED";
+  if (from === "PREPARING") return to === "OUT_FOR_DELIVERY";
+  if (from === "OUT_FOR_DELIVERY") return to === "DELIVERED";
+  return false;
+}
+
+export type TrackingConnectionState =
+  | "idle"
+  | "loading"
+  | "connected"
+  | "reconnecting"
+  | "disconnected"
+  | "terminal"
+  | "error";
+
+export type OrderTrackingSnapshot = {
+  orderId: string;
+  order: OrderType | null;
+  connection: TrackingConnectionState;
+  lastSeq: number;
+  events: readonly StatusEventType[];
+  errorMessage: string | null;
+  notice: string | null;
+  reconnectAttempt: number;
+};
+
+export type OrderTrackerOptions = {
+  transport: TwiggyTransport;
+  baseReconnectMs?: number;
+  maxReconnectMs?: number;
+  pollIntervalMs?: number;
+  maxReconnectAttempts?: number;
+};
+
+export type OrderTrackerRegistry = {
+  getSnapshot(orderId: string): OrderTrackingSnapshot;
+  subscribe(orderId: string, listener: () => void, initialOrder?: OrderType | null): () => void;
+  applyAuthoritativeOrder(order: OrderType): void;
+  refreshNow(orderId: string): Promise<void>;
+  dispose(): void;
+};
+
+function makeInitialSnapshot(orderId: string, initialOrder?: OrderType | null): OrderTrackingSnapshot {
+  const validInitial = initialOrder && initialOrder.id === orderId ? initialOrder : null;
+  const terminal = validInitial ? isTerminalStatus(validInitial.status) : false;
+  return {
+    orderId,
+    order: validInitial,
+    connection: validInitial ? (terminal ? "terminal" : "loading") : "idle",
+    lastSeq: validInitial?.seq ?? 0,
+    events: [],
+    errorMessage: null,
+    notice: null,
+    reconnectAttempt: 0,
+  };
+}
+
+export function computeReconnectDelayMs(
+  attempt: number,
+  baseMs = 1000,
+  maxMs = 30_000,
+): number {
+  const clampedAttempt = Math.max(0, attempt);
+  const delay = baseMs * 2 ** clampedAttempt;
+  return Math.min(maxMs, delay);
+}
+
+type OrderEntry = {
+  orderId: string;
+  snapshot: OrderTrackingSnapshot;
+  listeners: Set<() => void>;
+  acceptedBySeq: Map<number, StatusEventType>;
+  running: boolean;
+  disposed: boolean;
+  runToken: number;
+  abortController: AbortController | null;
+  pollTimer: ReturnType<typeof setInterval> | null;
+  reconnectTimer: ReturnType<typeof setTimeout> | null;
+};
+
+export function createOrderTrackerRegistry(options: OrderTrackerOptions): OrderTrackerRegistry {
+  const {
+    transport,
+    baseReconnectMs = 1000,
+    maxReconnectMs = 30_000,
+    pollIntervalMs = 5000,
+    maxReconnectAttempts = 12,
+  } = options;
+
+  const entries = new Map<string, OrderEntry>();
+  let registryDisposed = false;
+
+  function emit(entry: OrderEntry) {
+    for (const listener of entry.listeners) {
+      listener();
+    }
+  }
+
+  function setSnapshot(entry: OrderEntry, next: OrderTrackingSnapshot) {
+    entry.snapshot = next;
+    emit(entry);
+  }
+
+  function stopTimersAndStream(entry: OrderEntry) {
+    entry.runToken += 1;
+    entry.running = false;
+    if (entry.abortController) {
+      entry.abortController.abort();
+      entry.abortController = null;
+    }
+    if (entry.pollTimer !== null) {
+      clearInterval(entry.pollTimer);
+      entry.pollTimer = null;
+    }
+    if (entry.reconnectTimer !== null) {
+      clearTimeout(entry.reconnectTimer);
+      entry.reconnectTimer = null;
+    }
+  }
+
+  function mergeOrderSnapshot(entry: OrderEntry, raw: unknown, notice?: string | null): OrderType | null {
+    const parsed = Order.safeParse(raw);
+    if (!parsed.success || parsed.data.id !== entry.orderId) {
+      return null;
+    }
+    const nextOrder = parsed.data;
+    const prev = entry.snapshot;
+    // Monotonic sequence guard: never regress to an older order snapshot.
+    if (prev.order && nextOrder.seq < prev.order.seq) {
+      return prev.order;
+    }
+    const terminal = isTerminalStatus(nextOrder.status);
+    const nextSeq = Math.max(prev.lastSeq, nextOrder.seq);
+
+    if (terminal) {
+      stopTimersAndStream(entry);
+    }
+
+    setSnapshot(entry, {
+      ...prev,
+      order: nextOrder,
+      lastSeq: nextSeq,
+      connection: terminal ? "terminal" : prev.connection === "loading" ? "connected" : prev.connection,
+      errorMessage: null,
+      notice: notice !== undefined ? notice : prev.notice,
+    });
+    return nextOrder;
+  }
+
+  function ensurePolling(entry: OrderEntry, token: number) {
+    if (entry.pollTimer !== null || registryDisposed || entry.disposed) return;
+    entry.pollTimer = setInterval(() => {
+      if (registryDisposed || entry.disposed || entry.runToken !== token) return;
+      if (entry.snapshot.order && isTerminalStatus(entry.snapshot.order.status)) {
+        stopTimersAndStream(entry);
+        return;
+      }
+      void transport
+        .order(entry.orderId)
+        .then((fresh) => {
+          if (registryDisposed || entry.disposed || entry.runToken !== token) return;
+          mergeOrderSnapshot(entry, fresh);
+        })
+        .catch(() => {
+          // Keep polling until connected or terminal.
+        });
+    }, pollIntervalMs);
+  }
+
+  function stopPolling(entry: OrderEntry) {
+    if (entry.pollTimer !== null) {
+      clearInterval(entry.pollTimer);
+      entry.pollTimer = null;
+    }
+  }
+
+  async function reconcileSnapshot(entry: OrderEntry, token: number, reason: string): Promise<boolean> {
+    if (registryDisposed || entry.disposed || entry.runToken !== token) return false;
+    try {
+      const fresh = await transport.order(entry.orderId);
+      if (registryDisposed || entry.disposed || entry.runToken !== token) return false;
+      const merged = mergeOrderSnapshot(entry, fresh, reason);
+      return merged !== null;
+    } catch {
+      return false;
+    }
+  }
+
+  async function runTrackingLoop(entry: OrderEntry, token: number) {
+    if (registryDisposed || entry.disposed || entry.runToken !== token) return;
+
+    // Step 1: Ensure we have an initial authoritative snapshot.
+    if (!entry.snapshot.order) {
+      setSnapshot(entry, {
+        ...entry.snapshot,
+        connection: "loading",
+        errorMessage: null,
+      });
+      try {
+        const initial = await transport.order(entry.orderId);
+        if (registryDisposed || entry.disposed || entry.runToken !== token) return;
+        const merged = mergeOrderSnapshot(entry, initial, null);
+        if (!merged) {
+          setSnapshot(entry, {
+            ...entry.snapshot,
+            connection: "error",
+            errorMessage: "Received a mismatched or malformed order snapshot from the server.",
+          });
+          entry.running = false;
+          return;
+        }
+        if (isTerminalStatus(merged.status)) {
+          return;
+        }
+      } catch (err) {
+        if (registryDisposed || entry.disposed || entry.runToken !== token || isAbortedError(err)) {
+          return;
+        }
+        const norm = normalizeError(err);
+        setSnapshot(entry, {
+          ...entry.snapshot,
+          connection: "error",
+          errorMessage: norm.message,
+        });
+        entry.running = false;
+        return;
+      }
+    } else if (isTerminalStatus(entry.snapshot.order.status)) {
+      setSnapshot(entry, {
+        ...entry.snapshot,
+        connection: "terminal",
+      });
+      entry.running = false;
+      return;
+    }
+
+    // Step 2: Stream live events from last accepted sequence with bounded backoff + polling fallback.
+    let attempt = 0;
+    while (!registryDisposed && !entry.disposed && entry.runToken === token) {
+      const currentOrder = entry.snapshot.order;
+      if (currentOrder && isTerminalStatus(currentOrder.status)) {
+        stopTimersAndStream(entry);
+        return;
+      }
+
+      const controller = new AbortController();
+      entry.abortController = controller;
+      const afterSeq = entry.snapshot.lastSeq;
+
+      setSnapshot(entry, {
+        ...entry.snapshot,
+        connection: attempt === 0 ? "connected" : "reconnecting",
+        reconnectAttempt: attempt,
+      });
+
+      let needsReconcileReason: string | null = null;
+
+      try {
+        const stream = transport.events(entry.orderId, afterSeq, controller.signal);
+        for await (const rawEvent of stream) {
+          if (registryDisposed || entry.disposed || entry.runToken !== token) return;
+
+          // Connected and receiving valid traffic -> reset backoff and stop disconnected polling.
+          if (entry.snapshot.connection !== "connected") {
+            attempt = 0;
+            stopPolling(entry);
+            setSnapshot(entry, {
+              ...entry.snapshot,
+              connection: "connected",
+              reconnectAttempt: 0,
+              notice: null,
+            });
+          }
+
+          const parsed = StatusEvent.safeParse(rawEvent);
+          if (!parsed.success) {
+            needsReconcileReason = "Ignored a malformed status event and refreshed authoritative order state.";
+            controller.abort();
+            break;
+          }
+          const ev = parsed.data;
+          if (ev.orderId !== entry.orderId) {
+            needsReconcileReason = "Ignored a status event for another order and refreshed authoritative state.";
+            controller.abort();
+            break;
+          }
+
+          // Duplicate check: identical event is ignored; conflicting duplicate triggers reconciliation.
+          const existing = entry.acceptedBySeq.get(ev.seq);
+          if (existing) {
+            if (existing.status === ev.status && existing.at === ev.at) {
+              continue;
+            }
+            needsReconcileReason = "Detected conflicting duplicate status event; reconciled from server snapshot.";
+            controller.abort();
+            break;
+          }
+          if (ev.seq <= entry.snapshot.lastSeq) {
+            if (entry.snapshot.order?.seq === ev.seq && entry.snapshot.order.status === ev.status) {
+              entry.acceptedBySeq.set(ev.seq, ev);
+              continue;
+            }
+            needsReconcileReason = "Detected out-of-order status event; reconciled from server snapshot.";
+            controller.abort();
+            break;
+          }
+
+          // Sequence gap check: must be strictly lastSeq + 1.
+          if (ev.seq !== entry.snapshot.lastSeq + 1) {
+            needsReconcileReason = "Detected missing status event in stream; reconciled from server snapshot.";
+            controller.abort();
+            break;
+          }
+
+          // Transition check: must follow valid server order lifecycle.
+          const curStatus = entry.snapshot.order?.status;
+          if (curStatus && !isValidStatusTransition(curStatus, ev.status)) {
+            needsReconcileReason = "Rejected invalid order status transition; reconciled from server snapshot.";
+            controller.abort();
+            break;
+          }
+
+          entry.acceptedBySeq.set(ev.seq, ev);
+          const updatedOrder: OrderType | null = entry.snapshot.order
+            ? {
+                ...entry.snapshot.order,
+                status: ev.status,
+                seq: ev.seq,
+              }
+            : null;
+          const terminal = isTerminalStatus(ev.status);
+
+          setSnapshot(entry, {
+            ...entry.snapshot,
+            order: updatedOrder,
+            lastSeq: ev.seq,
+            events: [...entry.snapshot.events, ev],
+            connection: terminal ? "terminal" : "connected",
+            notice: null,
+            errorMessage: null,
+            reconnectAttempt: 0,
+          });
+
+          if (terminal) {
+            stopTimersAndStream(entry);
+            return;
+          }
+        }
+      } catch (err) {
+        if (registryDisposed || entry.disposed || entry.runToken !== token) return;
+        if (!needsReconcileReason && !isAbortedError(err)) {
+          // Stream dropped or errored — fall through to reconnect + polling.
+          needsReconcileReason = null;
+        }
+      } finally {
+        if (entry.abortController === controller) {
+          entry.abortController = null;
+        }
+      }
+
+      if (registryDisposed || entry.disposed || entry.runToken !== token) return;
+      if (entry.snapshot.order && isTerminalStatus(entry.snapshot.order.status)) {
+        stopTimersAndStream(entry);
+        return;
+      }
+
+      if (needsReconcileReason) {
+        await reconcileSnapshot(entry, token, needsReconcileReason);
+        if (registryDisposed || entry.disposed || entry.runToken !== token) return;
+        if (entry.snapshot.order && isTerminalStatus(entry.snapshot.order.status)) {
+          stopTimersAndStream(entry);
+          return;
+        }
+      }
+
+      attempt += 1;
+      if (attempt > maxReconnectAttempts) {
+        setSnapshot(entry, {
+          ...entry.snapshot,
+          connection: "disconnected",
+          notice: "Live stream disconnected. Polling authoritative order snapshots every 5 seconds.",
+          reconnectAttempt: attempt,
+        });
+        ensurePolling(entry, token);
+        entry.running = false;
+        return;
+      }
+
+      setSnapshot(entry, {
+        ...entry.snapshot,
+        connection: "reconnecting",
+        notice:
+          needsReconcileReason ??
+          "Live updates interrupted. Reconnecting and polling authoritative order status…",
+        reconnectAttempt: attempt,
+      });
+      ensurePolling(entry, token);
+
+      const delayMs = computeReconnectDelayMs(attempt - 1, baseReconnectMs, maxReconnectMs);
+      await new Promise<void>((resolve) => {
+        entry.reconnectTimer = setTimeout(() => {
+          entry.reconnectTimer = null;
+          resolve();
+        }, delayMs);
+      });
+    }
+  }
+
+  function getOrCreateEntry(orderId: string, initialOrder?: OrderType | null): OrderEntry {
+    let entry = entries.get(orderId);
+    if (!entry) {
+      entry = {
+        orderId,
+        snapshot: makeInitialSnapshot(orderId, initialOrder),
+        listeners: new Set(),
+        acceptedBySeq: new Map(),
+        running: false,
+        disposed: false,
+        runToken: 0,
+        abortController: null,
+        pollTimer: null,
+        reconnectTimer: null,
+      };
+      entries.set(orderId, entry);
+    } else if (initialOrder && initialOrder.id === orderId) {
+      mergeOrderSnapshot(entry, initialOrder);
+    }
+    return entry;
+  }
+
+  return {
+    getSnapshot(orderId: string) {
+      const existing = entries.get(orderId);
+      return existing ? existing.snapshot : makeInitialSnapshot(orderId);
+    },
+
+    subscribe(orderId: string, listener: () => void, initialOrder?: OrderType | null) {
+      if (registryDisposed) return () => {};
+      const entry = getOrCreateEntry(orderId, initialOrder);
+      entry.listeners.add(listener);
+
+      if (!entry.running && !(entry.snapshot.order && isTerminalStatus(entry.snapshot.order.status))) {
+        entry.running = true;
+        const token = ++entry.runToken;
+        void runTrackingLoop(entry, token);
+      }
+
+      return () => {
+        entry.listeners.delete(listener);
+        if (entry.listeners.size === 0) {
+          stopTimersAndStream(entry);
+        }
+      };
+    },
+
+    applyAuthoritativeOrder(order: OrderType) {
+      if (registryDisposed) return;
+      const entry = getOrCreateEntry(order.id, order);
+      mergeOrderSnapshot(entry, order);
+    },
+
+    async refreshNow(orderId: string) {
+      if (registryDisposed) return;
+      const entry = getOrCreateEntry(orderId);
+      const token = entry.runToken;
+      await reconcileSnapshot(entry, token, null as unknown as string);
+      if (!entry.running && entry.listeners.size > 0 && !(entry.snapshot.order && isTerminalStatus(entry.snapshot.order.status))) {
+        entry.running = true;
+        const nextToken = ++entry.runToken;
+        void runTrackingLoop(entry, nextToken);
+      }
+    },
+
+    dispose() {
+      if (registryDisposed) return;
+      registryDisposed = true;
+      for (const entry of entries.values()) {
+        entry.disposed = true;
+        stopTimersAndStream(entry);
+        entry.listeners.clear();
+      }
+      entries.clear();
+    },
+  };
+}

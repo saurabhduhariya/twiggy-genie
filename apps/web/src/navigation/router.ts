@@ -18,8 +18,19 @@ export function extractChatConversationId(path: AppPath): string | null {
   return parsed.success ? parsed.data : null;
 }
 
+export function extractOrderId(path: AppPath): string | null {
+  if (!path.startsWith("/orders/")) return null;
+  const candidate = path.slice("/orders/".length);
+  const parsed = Id.safeParse(candidate);
+  return parsed.success ? parsed.data : null;
+}
+
 export function isProtectedPath(path: AppPath): boolean {
-  return STATIC_PROTECTED_PATHS.has(path) || extractChatConversationId(path) !== null;
+  return (
+    STATIC_PROTECTED_PATHS.has(path) ||
+    extractChatConversationId(path) !== null ||
+    extractOrderId(path) !== null
+  );
 }
 
 export function normalizePathname(pathname: string): AppPath {
@@ -31,6 +42,14 @@ export function normalizePathname(pathname: string): AppPath {
       return `/chat/${parsed.data}`;
     }
     return "/chat";
+  }
+  if (cleaned.startsWith("/orders/")) {
+    const candidate = cleaned.slice("/orders/".length);
+    const parsed = Id.safeParse(candidate);
+    if (parsed.success) {
+      return `/orders/${parsed.data}`;
+    }
+    return "/orders";
   }
   switch (cleaned) {
     case "/login":

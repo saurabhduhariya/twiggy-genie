@@ -1,12 +1,13 @@
 import {
   Conversation,
   Frame,
+  Order,
   type Action,
   type ApiError,
   type Cart,
   type ExtraPrompt,
   type FirstPrompt,
-  type Order,
+  type Order as OrderType,
   type Prompt,
   type State as ChatState,
   type Tool,
@@ -81,9 +82,10 @@ export type ChatStoreState = {
   statusMessage: string | null;
   lastError: { code: string; message: string; retryable: boolean } | null;
   latestCart: Cart | null;
-  latestOrder: Order | null;
+  latestOrder: OrderType | null;
   lastUncertainRequestId: string | null;
   lastSubmittedBeforeStarted: boolean;
+  lastUncertainActionKind: Action["kind"] | null;
   restoring: boolean;
 };
 
@@ -129,6 +131,7 @@ export function createInitialChatState(): ChatStoreState {
     latestOrder: null,
     lastUncertainRequestId: null,
     lastSubmittedBeforeStarted: false,
+    lastUncertainActionKind: null,
     restoring: false,
   };
 }
@@ -200,6 +203,7 @@ export function beginActiveTurn(
     lastError: null,
     lastUncertainRequestId: null,
     lastSubmittedBeforeStarted: true,
+    lastUncertainActionKind: action?.kind ?? null,
     promptInvalidatedReason: null,
     activeTurn: {
       localId: requestId,
@@ -509,16 +513,24 @@ export function reduceStreamFrame(state: ChatStoreState, raw: unknown): ReduceFr
     }
 
     case "order": {
+      const parsedOrder = Order.safeParse(frame.payload.order);
+      if (!parsedOrder.success) {
+        return {
+          kind: "protocol_error",
+          reason: "invalid_frame",
+          message: "Received malformed order payload in stream.",
+        };
+      }
       return {
         kind: "applied",
         state: {
           ...state,
-          latestOrder: frame.payload.order,
+          latestOrder: parsedOrder.data,
           activeTurn: {
             ...active,
             lastSeq: frame.seq,
             acceptedBySeq: nextAccepted,
-            orderId: frame.payload.order.id,
+            orderId: parsedOrder.data.id,
           },
         },
       };
@@ -701,7 +713,13 @@ function mapTurnView(view: TurnView, isLatest: boolean, currentPrompt: Prompt | 
 export function applyRecoveredConversation(
   state: ChatStoreState,
   rawConversation: unknown,
-  options?: { markRecovered?: boolean; expectedRequestId?: string | null },
+  options?: {
+    markRecovered?: boolean;
+    expectedConversationId?: string | null;
+    expectedRequestId?: string | null;
+    expectedTurnId?: string | null;
+    nowMs?: number;
+  },
 ): ChatStoreState {
   const parsed = Conversation.safeParse(rawConversation);
   if (!parsed.success) {
@@ -715,6 +733,19 @@ export function applyRecoveredConversation(
     };
   }
   const conv = parsed.data;
+
+  // Verify recovered conversation identity when an expected conversationId is known.
+  if (options?.expectedConversationId && conv.conversationId !== options.expectedConversationId) {
+    return {
+      ...state,
+      activeTurn: null,
+      prompt: null,
+      status: "unknown",
+      statusMessage:
+        "Recovered conversation ID did not match the expected conversation. Reconcile before continuing.",
+      restoring: false,
+    };
+  }
 
   // Never allow an older conversation snapshot to replace a newer one.
   if (
@@ -734,11 +765,34 @@ export function applyRecoveredConversation(
   const hasUnknown = lastTurn?.status === "unknown";
   const missingExpectedRequest =
     Boolean(options?.expectedRequestId) &&
-    !conv.turns.some((t) => t.requestId === options?.expectedRequestId);
+    !conv.turns.some(
+      (t) =>
+        t.requestId === options?.expectedRequestId &&
+        (!options?.expectedTurnId || t.turnId === options.expectedTurnId),
+    );
 
   const mappedTurns = conv.turns.map((turn, idx) =>
     mapTurnView(turn, idx === conv.turns.length - 1, conv.prompt),
   );
+
+  // Restored conversations must NEVER re-enable an expired or cart-stale checkout preview prompt.
+  let effectivePrompt = hasPending || missingExpectedRequest ? null : conv.prompt;
+  let promptInvalidatedReason = state.promptInvalidatedReason;
+  if (isPreviewPrompt(effectivePrompt)) {
+    const nowMs = options?.nowMs;
+    const isExpired =
+      nowMs !== undefined && Date.parse(effectivePrompt.preview.expiresAt) <= nowMs;
+    const isCartStale =
+      state.latestCart !== null &&
+      state.latestCart.id === effectivePrompt.preview.cart.id &&
+      state.latestCart.version > effectivePrompt.preview.cart.version;
+    if (isExpired || isCartStale) {
+      effectivePrompt = null;
+      promptInvalidatedReason = isExpired
+        ? "This restored checkout review has expired. Request a fresh review before approving."
+        : "Your cart changed after this checkout review was generated. Request a fresh review.";
+    }
+  }
 
   const nextStatus: ChatLifecycleStatus =
     hasPending || hasUnknown || missingExpectedRequest
@@ -758,8 +812,8 @@ export function applyRecoveredConversation(
     : null;
 
   const syncedCart =
-    !hasPending && !missingExpectedRequest && isPreviewPrompt(conv.prompt)
-      ? mergeMonotonicCart(state.latestCart, conv.prompt.preview.cart)
+    !hasPending && !missingExpectedRequest && isPreviewPrompt(effectivePrompt)
+      ? mergeMonotonicCart(state.latestCart, effectivePrompt.preview.cart)
       : state.latestCart;
 
   return {
@@ -767,7 +821,8 @@ export function applyRecoveredConversation(
     conversationId: conv.conversationId,
     version: conv.version,
     chatState: conv.state,
-    prompt: hasPending || missingExpectedRequest ? null : conv.prompt,
+    prompt: effectivePrompt,
+    promptInvalidatedReason,
     latestCart: syncedCart,
     turns: mappedTurns,
     activeTurn: null,
