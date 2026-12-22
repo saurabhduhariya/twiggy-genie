@@ -856,9 +856,9 @@ export function applyRecoveredConversation(
 
   const lastError = targetTurn?.error
     ? {
-        code: lastTurn.error.error.code,
-        message: lastTurn.error.error.message,
-        retryable: lastTurn.error.error.retryable,
+        code: targetTurn.error.error.code,
+        message: targetTurn.error.error.message,
+        retryable: targetTurn.error.error.retryable,
       }
     : null;
 

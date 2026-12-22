@@ -106,7 +106,10 @@ type OrderEntry = {
   runToken: number;
   abortController: AbortController | null;
   pollTimer: ReturnType<typeof setInterval> | null;
+  pollAbortController: AbortController | null;
+  pollInFlight: boolean;
   reconnectTimer: ReturnType<typeof setTimeout> | null;
+  reconnectWake: (() => void) | null;
 };
 
 export function createOrderTrackerRegistry(options: OrderTrackerOptions): OrderTrackerRegistry {
@@ -143,10 +146,22 @@ export function createOrderTrackerRegistry(options: OrderTrackerOptions): OrderT
       clearInterval(entry.pollTimer);
       entry.pollTimer = null;
     }
+    entry.pollAbortController?.abort();
+    entry.pollAbortController = null;
+    entry.pollInFlight = false;
     if (entry.reconnectTimer !== null) {
       clearTimeout(entry.reconnectTimer);
       entry.reconnectTimer = null;
     }
+    entry.reconnectWake?.();
+    entry.reconnectWake = null;
+  }
+
+  function rejectSnapshot(entry: OrderEntry, message: string) {
+    setSnapshot(entry, {
+      ...entry.snapshot,
+      notice: message,
+    });
   }
 
   function mergeOrderSnapshot(entry: OrderEntry, raw: unknown, notice?: string | null): OrderType | null {
@@ -156,25 +171,48 @@ export function createOrderTrackerRegistry(options: OrderTrackerOptions): OrderT
     }
     const nextOrder = parsed.data;
     const prev = entry.snapshot;
-    // Monotonic sequence guard: never regress to an older order snapshot.
     const previousSeq = prev.order?.events.at(-1)?.seq ?? 0;
     const nextOrderSeq = nextOrder.events.at(-1)?.seq ?? 0;
+    const nextBySeq = new Map(nextOrder.events.map((event) => [event.seq, event]));
     if (prev.order && nextOrderSeq < previousSeq) {
-      return prev.order;
+      rejectSnapshot(entry, "Received an older order snapshot; keeping the last accepted status.");
+      return null;
     }
-    if (
-      prev.order &&
-      nextOrderSeq === previousSeq &&
-      prev.order.status !== nextOrder.status
-    ) {
-      setSnapshot(entry, {
-        ...prev,
-        notice: "Received a conflicting order snapshot at the same sequence; keeping the newer known state.",
+    if (prev.order) {
+      const conflictingPrefix = [...entry.acceptedBySeq.values()].some((event) => {
+        const incoming = nextBySeq.get(event.seq);
+        return (
+          !incoming ||
+          incoming.status !== event.status ||
+          incoming.occurredAt !== event.occurredAt
+        );
       });
+      if (conflictingPrefix) {
+        rejectSnapshot(
+          entry,
+          "Received a conflicting historical order event; keeping the last accepted timeline.",
+        );
+        return null;
+      }
+      const previousTerminal = isTerminalStatus(prev.order.status);
+      if (
+        previousTerminal &&
+        (nextOrder.status !== prev.order.status || nextOrderSeq !== previousSeq)
+      ) {
+        rejectSnapshot(
+          entry,
+          "A terminal order cannot reopen or change to another terminal status.",
+        );
+        return null;
+      }
+    }
+    if (prev.order && nextOrder.events.length < prev.order.events.length) {
+      rejectSnapshot(entry, "Received a truncated order event history; keeping the last accepted timeline.");
       return null;
     }
     const terminal = isTerminalStatus(nextOrder.status);
-    const nextSeq = Math.max(prev.lastSeq, nextOrderSeq);
+    const nextSeq = nextOrderSeq;
+    entry.acceptedBySeq.clear();
     for (const event of nextOrder.events) {
       entry.acceptedBySeq.set(event.seq, event);
     }
@@ -187,6 +225,7 @@ export function createOrderTrackerRegistry(options: OrderTrackerOptions): OrderT
       ...prev,
       order: nextOrder,
       lastSeq: nextSeq,
+      events: nextOrder.events,
       connection: terminal ? "terminal" : prev.connection === "loading" ? "connected" : prev.connection,
       errorMessage: null,
       notice: notice !== undefined ? notice : prev.notice,
@@ -198,18 +237,33 @@ export function createOrderTrackerRegistry(options: OrderTrackerOptions): OrderT
     if (entry.pollTimer !== null || registryDisposed || entry.disposed) return;
     entry.pollTimer = setInterval(() => {
       if (registryDisposed || entry.disposed || entry.runToken !== token) return;
+      if (entry.pollInFlight) return;
       if (entry.snapshot.order && isTerminalStatus(entry.snapshot.order.status)) {
         stopTimersAndStream(entry);
         return;
       }
+      const controller = new AbortController();
+      entry.pollAbortController = controller;
+      entry.pollInFlight = true;
       void transport
-        .order(entry.orderId)
+        .order(entry.orderId, controller.signal)
         .then((fresh) => {
-          if (registryDisposed || entry.disposed || entry.runToken !== token) return;
+          if (
+            registryDisposed ||
+            entry.disposed ||
+            entry.runToken !== token ||
+            controller.signal.aborted
+          ) return;
           mergeOrderSnapshot(entry, fresh);
         })
         .catch(() => {
           // Keep polling until connected or terminal.
+        })
+        .finally(() => {
+          if (entry.pollAbortController === controller) {
+            entry.pollAbortController = null;
+            entry.pollInFlight = false;
+          }
         });
     }, pollIntervalMs);
   }
@@ -219,6 +273,7 @@ export function createOrderTrackerRegistry(options: OrderTrackerOptions): OrderT
       clearInterval(entry.pollTimer);
       entry.pollTimer = null;
     }
+    entry.pollAbortController?.abort();
   }
 
   async function reconcileSnapshot(
@@ -227,6 +282,7 @@ export function createOrderTrackerRegistry(options: OrderTrackerOptions): OrderT
     reason: string | null,
   ): Promise<boolean> {
     if (registryDisposed || entry.disposed || entry.runToken !== token) return false;
+    stopPolling(entry);
     try {
       const fresh = await transport.order(entry.orderId);
       if (registryDisposed || entry.disposed || entry.runToken !== token) return false;
@@ -294,6 +350,7 @@ export function createOrderTrackerRegistry(options: OrderTrackerOptions): OrderT
         return;
       }
 
+      stopPolling(entry);
       const controller = new AbortController();
       entry.abortController = controller;
       const afterSeq = entry.snapshot.lastSeq;
@@ -387,6 +444,7 @@ export function createOrderTrackerRegistry(options: OrderTrackerOptions): OrderT
           }
           const terminal = isTerminalStatus(ev.status);
 
+          entry.acceptedBySeq.set(ev.seq, ev);
           setSnapshot(entry, {
             ...entry.snapshot,
             order: updatedOrder,
@@ -402,6 +460,13 @@ export function createOrderTrackerRegistry(options: OrderTrackerOptions): OrderT
             stopTimersAndStream(entry);
             return;
           }
+        }
+        if (
+          !needsReconcileReason &&
+          !(entry.snapshot.order && isTerminalStatus(entry.snapshot.order.status))
+        ) {
+          needsReconcileReason =
+            "The live event stream ended. Refreshed the authoritative order snapshot before reconnecting.";
         }
       } catch (err) {
         if (registryDisposed || entry.disposed || entry.runToken !== token) return;
@@ -456,8 +521,10 @@ export function createOrderTrackerRegistry(options: OrderTrackerOptions): OrderT
 
       const delayMs = computeReconnectDelayMs(attempt - 1, baseReconnectMs, maxReconnectMs);
       await new Promise<void>((resolve) => {
+        entry.reconnectWake = resolve;
         entry.reconnectTimer = setTimeout(() => {
           entry.reconnectTimer = null;
+          entry.reconnectWake = null;
           resolve();
         }, delayMs);
       });
@@ -482,7 +549,10 @@ export function createOrderTrackerRegistry(options: OrderTrackerOptions): OrderT
         runToken: 0,
         abortController: null,
         pollTimer: null,
+        pollAbortController: null,
+        pollInFlight: false,
         reconnectTimer: null,
+        reconnectWake: null,
       };
       entries.set(orderId, entry);
     } else if (initialOrder && initialOrder.id === orderId) {
@@ -524,9 +594,30 @@ export function createOrderTrackerRegistry(options: OrderTrackerOptions): OrderT
     async refreshNow(orderId: string) {
       if (registryDisposed) return;
       const entry = getOrCreateEntry(orderId);
+      if (
+        entry.snapshot.connection === "disconnected" &&
+        !entry.running &&
+        entry.listeners.size > 0 &&
+        !(entry.snapshot.order && isTerminalStatus(entry.snapshot.order.status))
+      ) {
+        stopPolling(entry);
+        entry.running = true;
+        const nextToken = ++entry.runToken;
+        setSnapshot(entry, {
+          ...entry.snapshot,
+          connection: "reconnecting",
+          notice: "Reconnecting live order updates…",
+        });
+        void runTrackingLoop(entry, nextToken);
+        return;
+      }
       const token = entry.runToken;
       await reconcileSnapshot(entry, token, null);
-      if (!entry.running && entry.listeners.size > 0 && !(entry.snapshot.order && isTerminalStatus(entry.snapshot.order.status))) {
+      if (
+        !entry.running &&
+        entry.listeners.size > 0 &&
+        !(entry.snapshot.order && isTerminalStatus(entry.snapshot.order.status))
+      ) {
         entry.running = true;
         const nextToken = ++entry.runToken;
         void runTrackingLoop(entry, nextToken);
