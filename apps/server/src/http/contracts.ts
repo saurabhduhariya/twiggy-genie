@@ -9,11 +9,15 @@ export const {
   Address,
   AddressInput,
   AddressUpdate,
+  Allergens,
   ApiError,
+  City,
+  Diet,
   Grant,
   IssuedGrant,
   Id,
   Profile,
+  Rupees,
   Version,
 } = common;
 export type Address = ReturnType<typeof Address.parse>;

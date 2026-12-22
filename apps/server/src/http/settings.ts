@@ -7,6 +7,8 @@ import type { VerifyAccessToken } from "../auth/supabase.ts";
 import { resolvePrincipal } from "../auth/principal.ts";
 import type { Principal } from "../auth/principal.ts";
 import { issueGrant, listGrants, revokeGrant } from "../auth/grants.ts";
+import { EvalProfile, mintEvaluationToken } from "../auth/eval.ts";
+import { evaluationRateLimit } from "./eval-rate.ts";
 import {
   addAddress,
   archiveAddress,
@@ -35,6 +37,8 @@ function parseInput<T>(schema: z.ZodType<T>, value: unknown): T {
 
 export interface SettingsConfig {
   verify?: VerifyAccessToken;
+  enableEval?: boolean;
+  trustProxyHops?: number;
   publicOrigin?: string;
   allowedOrigins?: readonly string[];
 }
@@ -63,6 +67,7 @@ export function settingsRouter(pool: Pool | undefined, config: SettingsConfig = 
     ...(publicOrigin ? [publicOrigin] : []),
   ]);
   const rates = new Map<string, number>();
+  const limitMint = evaluationRateLimit();
   let rateWindow = 0;
   router.use((req, res, next) => {
     res.locals.requestId = randomUUID();
@@ -119,7 +124,23 @@ export function settingsRouter(pool: Pool | undefined, config: SettingsConfig = 
     }
     next();
   });
-  router.use(express.json({ limit: "16kb", strict: true }));
+  const json = express.json({ limit: "16kb", strict: true });
+  router.post(
+    "/eval/token",
+    (req, _res, next) => {
+      if (!config.enableEval) throw new HttpError(404, "NOT_FOUND", "Resource not found");
+      limitMint(req.ip ?? req.socket.remoteAddress ?? "unknown");
+      next();
+    },
+    json,
+    async (req, res) => {
+      parseInput(empty, req.query);
+      const profile = parseInput(EvalProfile, req.body);
+      if (!pool) throw unavailable();
+      res.status(200).json(await mintEvaluationToken(pool, profile));
+    },
+  );
+  router.use(json);
   router.use(async (req, res, next) => {
     if (!pool) throw unavailable();
     const headers = req.headersDistinct.authorization;

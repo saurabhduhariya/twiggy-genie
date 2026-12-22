@@ -3,7 +3,7 @@ import { once } from "node:events";
 import type { Server } from "node:http";
 import { request as httpRequest } from "node:http";
 import type { AddressInfo } from "node:net";
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { createApp } from "../../apps/server/src/main.ts";
 import { createPool, transaction } from "../../apps/server/src/db/pool.ts";
 import { migrate } from "../../apps/server/src/db/migrate.ts";
@@ -87,11 +87,11 @@ type Options = {
   body?: unknown;
   headers?: Record<string, string>;
 };
-async function request(path: string, options: Options = {}) {
+async function request(path: string, options: Options = {}, origin = base) {
   const headers = new Headers(options.headers);
   if (options.token) headers.set("Authorization", `Bearer ${options.token}`);
   if (options.body !== undefined) headers.set("Content-Type", "application/json");
-  const response = await fetch(base + path, {
+  const response = await fetch(origin + path, {
     method: options.method ?? "GET",
     headers,
     ...(options.body === undefined ? {} : { body: JSON.stringify(options.body) }),
@@ -267,6 +267,304 @@ describe("registered authentication and owner bootstrap", () => {
       expect(next.status).toBe(429);
       expect(next.headers.get("retry-after")).toBe("60");
       expect(providerCalls).toBe(calls);
+    } finally {
+      clock.mockRestore();
+    }
+  }, 15000);
+});
+
+describe("public evaluation token mint", () => {
+  let evaluationServer: Server;
+  let evaluationBase: string;
+  const input = { diet: "veg", city: "Bengaluru", allergens: ["peanut", "soy"], budget: 345.67 };
+  beforeEach(async () => {
+    // No Auth provider is configured on the judging server.
+    evaluationServer = createApp(runtime, { enableEval: true }).listen(0, "127.0.0.1");
+    await once(evaluationServer, "listening");
+    evaluationBase = `http://127.0.0.1:${(evaluationServer.address() as AddressInfo).port}/api`;
+  });
+  afterEach(async () => {
+    await new Promise<void>((resolve, reject) =>
+      evaluationServer.close((error) => (error ? reject(error) : resolve())),
+    );
+  });
+  const mint = (body: unknown = input, headers?: Record<string, string>) =>
+    request(
+      "/eval/token",
+      { method: "POST", body, ...(headers ? { headers } : {}) },
+      evaluationBase,
+    );
+  async function tokenFor(body: unknown = input) {
+    const response = await mint(body);
+    expect(response.status).toBe(200);
+    expect(Object.keys(response.body)).toEqual(["token"]);
+    expect(response.body.token).toMatch(/^twig_eval_[A-Za-z0-9_-]{43}$/);
+    return response.body.token as string;
+  }
+  async function counts() {
+    return (
+      await migration.query(`SELECT
+      (SELECT count(*) FROM twiggy.users) AS users,
+      (SELECT count(*) FROM twiggy.addresses) AS addresses,
+      (SELECT count(*) FROM twiggy.profiles) AS profiles,
+      (SELECT count(*) FROM twiggy.carts) AS carts,
+      (SELECT count(*) FROM twiggy.tokens) AS tokens`)
+    ).rows[0];
+  }
+
+  it.each([
+    ["veg", "Bengaluru", 345.67],
+    ["nonveg", "Mumbai", 0],
+    ["jain", "Delhi", 1_000_000],
+    ["eggetarian", "Hyderabad", undefined],
+    ["veg", "Chennai", undefined],
+    ["jain", "Pune", undefined],
+    ["nonveg", "Pune", undefined],
+    ["eggetarian", "Chennai", 0.01],
+  ] as const)("persists %s in %s with budget %s", async (diet, city, budget) => {
+    const token = await tokenFor({ ...input, diet, city, budget });
+    const principal = await resolvePrincipal(runtime, undefined, token, "mcp");
+    expect(principal).toMatchObject({ channel: "eval", scopes: ["profile:read", "commerce"] });
+    const saved = Profile.parse((await request("/profile", { token }, evaluationBase)).body);
+    expect(saved).toMatchObject({
+      diet,
+      allergens: input.allergens,
+      budget: budget ?? null,
+      version: 0,
+    });
+    const [lat, lng] = cityCentres[city];
+    const { body } = await request("/addresses", { token }, evaluationBase);
+    expect(body.addresses).toHaveLength(1);
+    expect(Address.parse(body.addresses[0])).toMatchObject({
+      id: saved.addressId,
+      city,
+      lat,
+      lng,
+      simulated: true,
+      version: 0,
+    });
+    const { rows } = await migration.query(
+      `SELECT u.kind AS owner_kind,u.auth_sub,u.expires_at AS owner_expiry,
+        t.digest,t.kind,t.issued_at,t.expires_at,t.revoked_at,t.conversation_id,
+        c.restaurant_id,c.constraints,c.version,p.budget_paise,p.allergens
+       FROM twiggy.users u JOIN twiggy.tokens t ON t.user_id=u.id
+       JOIN twiggy.carts c ON c.user_id=u.id JOIN twiggy.profiles p ON p.user_id=u.id
+       WHERE u.id=$1`,
+      [principal.userId],
+    );
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({
+      owner_kind: "eval",
+      auth_sub: null,
+      kind: "eval",
+      digest: digestToken(token),
+      revoked_at: null,
+      conversation_id: null,
+      restaurant_id: null,
+      constraints: {},
+      version: "0",
+      budget_paise: budget === undefined ? null : Math.round(budget * 100),
+      allergens: input.allergens,
+    });
+    expect(rows[0].expires_at).toEqual(rows[0].owner_expiry);
+    expect(rows[0].expires_at.getTime() - rows[0].issued_at.getTime()).toBe(86_400_000);
+    expect(JSON.stringify(rows)).not.toContain(token);
+  });
+
+  it("creates distinct owner graphs for repeats and 40 simultaneous requests behind one IP", async () => {
+    const first = await tokenFor();
+    const second = await tokenFor();
+    const tokens = [
+      first,
+      second,
+      ...(await Promise.all(Array.from({ length: 40 }, () => tokenFor()))),
+    ];
+    expect(new Set(tokens).size).toBe(42);
+    const principals = await Promise.all(
+      tokens.map((token) => resolvePrincipal(runtime, undefined, token, "mcp")),
+    );
+    expect(new Set(principals.map((principal) => principal.userId)).size).toBe(42);
+    const { rows } = await migration.query(
+      `SELECT count(*)::int AS owners,count(DISTINCT p.address_id)::int AS addresses,
+        count(DISTINCT c.id)::int AS carts,count(DISTINCT t.id)::int AS tokens
+       FROM twiggy.users u JOIN twiggy.profiles p ON p.user_id=u.id
+       JOIN twiggy.addresses a ON a.user_id=u.id AND a.id=p.address_id
+       JOIN twiggy.carts c ON c.user_id=u.id
+       JOIN twiggy.tokens t ON t.user_id=u.id WHERE u.id=ANY($1::uuid[])`,
+      [principals.map((principal) => principal.userId)],
+    );
+    expect(rows[0]).toEqual({ owners: 42, addresses: 42, carts: 42, tokens: 42 });
+  }, 15000);
+
+  it("rejects invalid and privileged inputs without persisting anything", async () => {
+    const before = await counts();
+    for (const body of [
+      {},
+      [],
+      null,
+      { ...input, city: "London" },
+      { ...input, diet: "egg" },
+      { ...input, allergens: ["unknown"] },
+      { ...input, allergens: ["soy", "soy"] },
+      { ...input, allergens: null },
+      { ...input, allergens: undefined },
+      ...[-1, 0.001, 1_000_001, "500", null].map((budget) => ({ ...input, budget })),
+      { ...input, userId: randomUUID() },
+      { ...input, runner: true },
+      { ...input, scopes: ["chat"] },
+      { ...input, kind: "registered" },
+      { ...input, lat: 12.9 },
+    ])
+      expect((await mint(body)).status).toBe(400);
+    const raw = await fetch(`${evaluationBase}/eval/token`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: "{",
+    });
+    expect(raw.status).toBe(400);
+    expect((await mint({ ...input, junk: "x".repeat(17000) })).status).toBe(413);
+    expect(
+      (await request("/eval/token?extra=1", { method: "POST", body: input }, evaluationBase))
+        .status,
+    ).toBe(400);
+    expect((await request("/eval/token", { method: "POST" }, evaluationBase)).status).toBe(415);
+    expect((await mint(input, { Origin: "https://foreign.example" })).status).toBe(403);
+    expect(await counts()).toEqual(before);
+  });
+
+  it("keeps the mint disabled by default", async () => {
+    const before = await counts();
+    expect((await request("/eval/token", { method: "POST", body: input })).status).toBe(404);
+    expect(await counts()).toEqual(before);
+  });
+
+  it("isolates registered and evaluation settings and denies privileged operations", async () => {
+    const registeredAddress = Address.parse((await postAddress(a.token)).body);
+    const registered = await request("/profile", {
+      token: a.token,
+      method: "PUT",
+      body: profile(registeredAddress.id),
+    });
+    expect(registered.status).toBe(200);
+    const token = await tokenFor();
+    const other = await tokenFor({ ...input, city: "Pune", diet: "jain" });
+    const mine = Profile.parse((await request("/profile", { token })).body);
+    const theirs = Profile.parse((await request("/profile", { token: other })).body);
+    expect(mine.addressId).not.toBe(theirs.addressId);
+    expect(mine.addressId).not.toBe(registeredAddress.id);
+    expect(
+      (await request("/addresses", { token })).body.addresses.map(
+        (address: { id: string }) => address.id,
+      ),
+    ).toEqual([mine.addressId]);
+    expect((await request("/profile", { token: a.token })).body).toEqual(registered.body);
+    for (const addressId of [mine.addressId, theirs.addressId, registeredAddress.id]) {
+      expect(
+        (
+          await request("/profile", {
+            token,
+            method: "PUT",
+            body: { ...mine, addressId, budget: null },
+          })
+        ).status,
+      ).toBe(403);
+      expect(
+        (
+          await request(`/addresses/${addressId}`, {
+            token,
+            method: "PUT",
+            body: { ...home, version: 0 },
+          })
+        ).status,
+      ).toBe(403);
+      expect(
+        (await request(`/addresses/${addressId}?version=0`, { token, method: "DELETE" })).status,
+      ).toBe(403);
+    }
+    expect((await postAddress(token)).status).toBe(403);
+    expect((await request("/tokens", { token })).status).toBe(403);
+    expect((await request("/tokens", { token, method: "POST", body: {} })).status).toBe(403);
+    const principal = await resolvePrincipal(runtime, undefined, token, "mcp");
+    expect(
+      (await request(`/tokens/${principal.credentialId}`, { token, method: "DELETE" })).status,
+    ).toBe(403);
+    expect(
+      (await request(`/tokens/${principal.credentialId}`, { token: a.token, method: "DELETE" }))
+        .status,
+    ).toBe(404);
+    expect((await request("/profile", { token })).body).toEqual(mine);
+    expect((await request("/profile", { token: other })).body).toEqual(theirs);
+    expect((await request("/profile", { token: a.token })).body).toEqual(registered.body);
+  });
+
+  it.each(["token expiry", "owner expiry", "revocation"])(
+    "rejects %s for minted tokens",
+    async (reason) => {
+      const token = await tokenFor();
+      const principal = await resolvePrincipal(runtime, undefined, token, "mcp");
+      if (reason === "token expiry") {
+        await migration.query(
+          "UPDATE twiggy.tokens SET issued_at=clock_timestamp()-interval '25 hours',expires_at=clock_timestamp()-interval '1 hour' WHERE id=$1",
+          [principal.credentialId],
+        );
+      } else if (reason === "owner expiry") {
+        await migration.query(
+          "UPDATE twiggy.users SET expires_at=clock_timestamp()-interval '1 hour' WHERE id=$1",
+          [principal.userId],
+        );
+      } else {
+        await migration.query("UPDATE twiggy.tokens SET revoked_at=clock_timestamp() WHERE id=$1", [
+          principal.credentialId,
+        ]);
+      }
+      expect((await request("/profile", { token })).status).toBe(401);
+      await expect(resolvePrincipal(runtime, undefined, token, "mcp")).rejects.toMatchObject({
+        status: 401,
+      });
+      await expect(
+        withOwner(runtime, principal, async () => {
+          throw new Error("Inactive owner executed");
+        }),
+      ).rejects.toMatchObject({ status: 401 });
+    },
+  );
+
+  it.each(["profiles", "tokens"] as const)(
+    "rolls back all writes on a real %s insert failure",
+    async (table) => {
+      const before = await counts();
+      await migration.query(`CREATE FUNCTION twiggy.fail_eval_insert() RETURNS trigger LANGUAGE plpgsql AS $$
+      BEGIN RAISE EXCEPTION 'Injected insert failure'; END; $$;
+      CREATE TRIGGER fail_eval_insert BEFORE INSERT ON twiggy.${table}
+      FOR EACH ROW EXECUTE FUNCTION twiggy.fail_eval_insert()`);
+      try {
+        expect((await mint()).status).toBe(503);
+        expect(await counts()).toEqual(before);
+      } finally {
+        await migration.query(
+          `DROP TRIGGER fail_eval_insert ON twiggy.${table}; DROP FUNCTION twiggy.fail_eval_insert()`,
+        );
+      }
+      await tokenFor();
+    },
+  );
+
+  it("enforces a 60-request burst and 120/minute refill per IP, ignoring untrusted forwarding headers", async () => {
+    const now = Date.now();
+    const clock = vi.spyOn(Date, "now").mockReturnValue(now);
+    try {
+      for (let i = 0; i < 60; i++) expect((await mint({})).status).toBe(400);
+      const denied = await mint(input, { "X-Forwarded-For": "203.0.113.50" });
+      expect(denied.status).toBe(429);
+      expect(denied.headers.get("retry-after")).toBe("60");
+      clock.mockReturnValue(now + 499);
+      expect((await mint()).status).toBe(429);
+      clock.mockReturnValue(now + 500);
+      await tokenFor();
+      expect((await mint()).status).toBe(429);
+      clock.mockReturnValue(now + 30_500);
+      for (let i = 0; i < 60; i++) expect((await mint({})).status).toBe(400);
+      expect((await mint()).status).toBe(429);
     } finally {
       clock.mockRestore();
     }
@@ -631,11 +929,11 @@ describe("external grants and credential scope", () => {
     });
   });
 
-  it("allows existing evaluation credentials only scoped reads; no evaluation mint is exposed", async () => {
+  it("allows existing evaluation credentials only scoped reads with mint disabled", async () => {
     const id = randomUUID();
     const addressId = randomUUID();
     const token = tokenPrefixes.eval + randomBytes(32).toString("base64url");
-    // C05 mint is intentionally absent. This isolated SQL fixture verifies the C04 resolver.
+    // This isolated SQL fixture verifies the C04 resolver for pre-existing grants.
     await transaction(migration, async (client) => {
       await client.query(
         "INSERT INTO twiggy.users(id,kind,expires_at) VALUES($1,'eval',clock_timestamp()+interval '1 day')",

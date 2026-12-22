@@ -9,6 +9,11 @@ import { supabaseVerifier } from "./auth/supabase.ts";
 export function createApp(pool?: Pool, settings: SettingsConfig = {}) {
   const app = express();
   app.disable("x-powered-by");
+  if (settings.trustProxyHops !== undefined) {
+    if (!Number.isSafeInteger(settings.trustProxyHops) || settings.trustProxyHops < 0)
+      throw new Error("Invalid TRUST_PROXY_HOPS");
+    app.set("trust proxy", settings.trustProxyHops);
+  }
   app.get("/healthz", (_req, res) => res.json({ status: "ok" }));
   app.get("/readyz", async (_req, res) => {
     const ready = await isReady(pool);
@@ -32,6 +37,13 @@ if (import.meta.main) {
     }
   }
   const settings: SettingsConfig = {};
+  if (process.env.ENABLE_EVAL !== undefined && !["true", "false"].includes(process.env.ENABLE_EVAL))
+    throw new Error("Invalid ENABLE_EVAL");
+  settings.enableEval = process.env.ENABLE_EVAL === "true";
+  if (process.env.TRUST_PROXY_HOPS !== undefined) {
+    if (!/^\d+$/.test(process.env.TRUST_PROXY_HOPS)) throw new Error("Invalid TRUST_PROXY_HOPS");
+    settings.trustProxyHops = Number(process.env.TRUST_PROXY_HOPS);
+  }
   if (process.env.SUPABASE_URL || process.env.SUPABASE_PUBLISHABLE_KEY) {
     try {
       settings.verify = supabaseVerifier(

@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import type { Pool } from "../db/pool.ts";
+import type { Pool, PoolClient } from "../db/pool.ts";
 import { Grant, IssuedGrant } from "../http/contracts.ts";
 import { notFound } from "../http/errors.ts";
 import { digestToken, requireScope, tokenPrefixes, withOwner } from "./principal.ts";
@@ -22,18 +22,24 @@ export function listGrants(pool: Pool, principal: Principal) {
 
 export function issueGrant(pool: Pool, principal: Principal) {
   requireScope(principal, "grants:manage");
-  return withOwner(pool, principal, async (client) => {
-    const token = tokenPrefixes.external + randomBytes(32).toString("base64url");
-    const { rows } = await client.query<GrantRow>(
-      `INSERT INTO twiggy.tokens(user_id,digest,kind,issued_at,expires_at)
-       SELECT $1,$2,'external', now, now+interval '168 hours' FROM (SELECT clock_timestamp() AS now) t
-       RETURNING id,expires_at`,
-      [principal.userId, digestToken(token)],
-    );
-    const row = rows[0];
-    if (!row) throw new Error("Grant insert failed");
-    return IssuedGrant.parse({ ...projectGrant(row), token });
-  });
+  return withOwner(pool, principal, (client) => insertGrant(client, principal.userId, "external"));
+}
+
+// Eval issuance shares the transaction timestamp with its newly created owner.
+export async function insertGrant(client: PoolClient, userId: string, kind: "external" | "eval") {
+  const token = tokenPrefixes[kind] + randomBytes(32).toString("base64url");
+  const { rows } = await client.query<GrantRow>(
+    `INSERT INTO twiggy.tokens(user_id,digest,kind,issued_at,expires_at)
+     SELECT $1,$2,$3,issued,issued + CASE WHEN $3='eval' THEN interval '24 hours'
+       ELSE interval '168 hours' END
+     FROM (SELECT CASE WHEN $3='eval' THEN transaction_timestamp()
+       ELSE clock_timestamp() END AS issued) t
+     RETURNING id,expires_at`,
+    [userId, digestToken(token), kind],
+  );
+  const row = rows[0];
+  if (!row) throw new Error("Grant insert failed");
+  return IssuedGrant.parse({ ...projectGrant(row), token });
 }
 
 export function revokeGrant(pool: Pool, principal: Principal, id: string) {

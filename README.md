@@ -70,6 +70,8 @@ Read the [parallel gate](docs/parallel/PARALLEL-IMPLEMENTATION-PLAN.md) before t
 
 ## Test access once deployed
 
+Set `ENABLE_EVAL=true` in the server environment for judging or local evaluation. The default is disabled. Configure `TRUST_PROXY_HOPS` to match the trusted reverse proxy path when one is used (default zero). The public mint accepts the profile below without authentication and also accepts omitted budget. Evaluation credentials expire after 24 hours.
+
 Set BASE to the public HTTPS API origin. Each invocation creates a new isolated simulated customer.
 
 ```sh

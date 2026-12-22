@@ -190,3 +190,45 @@ Node 24.24.0 and pnpm 12.30.1 on Linux. Reopened the previously isolated Postgre
 155 distinct tests passed, including all 129 prior tests and 26 new. The [API suite](../tests/api/settings.test.ts) covers concurrent bootstrap, invalid/forged/expired/foreign JWT and anonymous identity, wrong provider subject/role, host/origin and duplicate Authorization denials, JSON rejection and rate limits, all four diets, nullable/exact budget, source coordinate boundary, cross-owner FK/route isolation, address receipt replay and conflicts, profile/address optimistic locking, cart version bumps and active archival rules, digest-only external grant issuance and expiry/revocation, rechecking revoked grants after an owner lock wait and eval scope denials. The [SDK tests](../apps/server/test/supabase.test.ts) cover actual SDK requests at the Auth network seam with no live service access. Initial tests exposed Fetch's Host normalization and raw request's mandatory Host header; corrected using actual HTTP headers. Native Node could not strip TypeScript parameter properties, so converted the error class to explicit fields. SDK unit tests moved outside server emit sources to remove duplicate discovery. Final run passed the original and new assertions.
 
 Frozen contracts tree `b8754f1a49500c788b09af13dab29243d4538d0b`, dataset tree `30ac439fa2c098e9393546180d1a0c696c84b669`, web tree `d5a26c8fac19ae6f8fe3e12a6582f312fc766992`, browser tree `bf81969b387b2de47dd3313c9862e490382ebc43` match the Phase 00 checkpoint. No generated credentials included. Live Supabase project/issuer configuration and managed database parity await authorized release evidence. C04 hosted CI pending authorized publication. C05 public evaluation mint, C06 catalogue/search/cart read, later MCP endpoint and delegation remain deferred. Stop at C04 review.
+
+## C05 · evaluation token API · 2026-12-22
+
+**C04 hosted GO. C05 local GO for review, hosted CI pending at publication of this candidate.** Owner approved C05 only, contingent on C04 hosted verification. Fetched origin and confirmed clean feature/commerce-mcp at published C04 commit `e00e63dda55a5c23abbff5155b70305cdba1894f`, descending from F. Authenticated GitHub Actions API verified [C04 workflow 51071866239](https://github.com/saurabhduhariya/twiggy-genie/actions/runs/51071866239) completed successfully with all three jobs passing: foundation 157694246903, compose-verification 157694247452 and database 157694247877. Verified the approved ownership matrix and frozen trees before editing. C06 and the Phase 01 exit remain pending.
+
+### Implementation
+
+[Evaluation mint](../apps/server/src/auth/eval.ts) adds public POST /api/eval/token, enabled explicitly by ENABLE_EVAL=true for local evaluation/judging and disabled by default. It accepts exactly diet, allergens, city and optional budget, using the frozen common enums, uniqueness and rupee bounds. Explicit null, numeric strings, extra keys and out-of-range/sub-paise budgets reject with 400. Omitted budget stores SQL NULL. All six approved city centres are reused for the simulated address. One PostgreSQL transaction creates a new eval owner with no Supabase subject, simulated selected address, profile, empty cart and one eval credential. No deduplication; a failure rolls back the entire graph. The C04 grant issuer now shares cryptographic token generation and digest persistence between external and eval grants. Eval owner and token share the database transaction timestamp and exact 24-hour expiry. Return only the token once. The C04 resolver supplies profile:read and commerce scopes and rechecks owner/token expiration and revocation under the owner lock. Protected settings and token management deny eval principals; the public mint requires no JWT or runner secret. Actual MCP serving is deferred to C14.
+
+The [HTTP adapter](../apps/server/src/http/settings.ts) reuses C04 host/origin, content type, 16 KiB JSON limit, no-store, typed errors and request ID middleware. The [mint limiter](../apps/server/src/http/eval-rate.ts) uses a bounded single-process per-IP token bucket (120/minute refill, burst 60), checked before JSON parsing, with 429 and Retry-After. Untrusted forwarding headers are ignored by default; TRUST_PROXY_HOPS is explicitly configured when deployed behind trusted proxies. Existing C04 credential limiting remains in effect. A shared limiter for multi-replica deployment and future MCP transport enforcement remain later work. No migration, dependency, manifest, lockfile, frozen contract, dataset or Replit-owned file edits.
+
+### Verification
+
+Linux x64, Node 24.24.0 and pnpm 12.30.1. Local Docker Compose 5.8.1 / engine 29.10.2 and existing PostgreSQL services are available. Used the configured local development catalogue and separately guarded disposable test database. Previous hosted Compose gate passed in C04; C05 uses the existing CI jobs, including Compose verification on the candidate.
+
+|Command|Actual result|
+|---|---|
+|pnpm install --frozen-lockfile|Pass, lockfile up to date|
+|pnpm db:migrate|Pass, no unapplied migrations|
+|pnpm db:seed (repeated)|Pass, 120 restaurants, 3000 dishes, 40 audited intents, 430 spice zero|
+|pnpm lint|Pass, 52 files, zero diagnostics|
+|pnpm typecheck|Pass|
+|pnpm test|99 passed, 0 failed/skipped|
+|pnpm test:contracts|29 passed, included in 99|
+|pnpm test:db|30 passed, 0 failed/skipped, actual PostgreSQL|
+|pnpm test:api|40 passed, 0 failed/skipped, actual HTTP and PostgreSQL|
+|pnpm build|Pass, production mock exclusion|
+|DATABASE_URL= pnpm test:web:mock|4 passed, 0 failed/skipped|
+|node packages/catalogue/src/audit.ts|Pass, original archive SHA and normalized digest/counts|
+|pnpm check:mcp|Pass, official SDK constructor compatibility|
+|pnpm audit|Pass, no known vulnerabilities|
+|git diff --check|Pass|
+
+173 distinct tests passed (99 unit/contract + 30 DB + 40 API + 4 browser), including all 155 earlier C04 tests and 18 new C05 API cases. [Integration tests](../tests/api/settings.test.ts) validate all four diets both with and without budget, all six cities, exact allergen/budget/centre fields, zero and max budget, empty unselected base cart, fresh opaque tokens and owners for two sequential plus 40 simultaneous identical requests from one IP, one address/cart/token per owner, digest and TTL, invalid input/privilege/JSON rejection without writes, disabled mode, cross-owner reads and mutation denial, expiry of token and owner, revocation and locked credential recheck, actual trigger-induced profile and token insert failures with full rollback and successful subsequent mint. Burst/refill and forged forwarding headers tested with a frozen clock. All original C04 resolver and external grant assertions run, including the existing SQL fixture with mint disabled. The original sandbox blocked unzip subprocesses, the pnpm store lock and registry DNS; reruns with authorized permissions passed. No tests weakened.
+
+Seed database catalogue digest `9d597493aa49a7a9ae7d04e5f1087de5bef41cd4602a8440d96dad933a606c59`; snapshot before/after an additional seed confirmed identical rows and xmin with SHA-256 `35d839ef3cd9b096d7fbf0d6530f3fce444601bb25331bec2f0e0493b1ef0fd6`. Two migrations present. Source normalized SHA-256 `6d4928502cc1e0102a79a39062cc280e340b80c04438598f562dc77ece29a8fe`.
+
+### Live Auth limitation and gate
+
+Configured development Supabase project URL and publishable key were available. Read-only live Auth settings request returned HTTP 200; the actual SDK-backed C04 verifier rejected a forged, correctly shaped project-issuer JWT with HTTP 401. No test account credentials or valid test access token were configured. Positive registered sign-in smoke remains pending authorized test-account access. No managed database writes, Auth configuration changes, credential disclosure, paid calls or deployment. This is partial live Auth evidence only; full live Auth remains a release check.
+
+Protected contract tree `b8754f1a49500c788b09af13dab29243d4538d0b`, dataset `30ac439fa2c098e9393546180d1a0c696c84b669`, web `d5a26c8fac19ae6f8fe3e12a6582f312fc766992`, browser `bf81969b387b2de47dd3313c9862e490382ebc43` match the C04 checkpoint. The commit containing this entry is the C05 implementation candidate. Publish only to feature/commerce-mcp under the owner's authorization and verify all hosted jobs before review. Stop at C05 gate.
