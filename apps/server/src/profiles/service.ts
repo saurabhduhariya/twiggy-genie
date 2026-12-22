@@ -6,6 +6,8 @@ import { conflict, HttpError, notFound } from "../http/errors.ts";
 import { requireScope, withOwner } from "../auth/principal.ts";
 import type { Principal } from "../auth/principal.ts";
 import { normalizeAddress } from "./geo.ts";
+import { bumpCart, lockCart } from "../commerce/cart-state.ts";
+import { readReceipt, storeReceipt } from "../db/receipts.ts";
 
 type AddressRow = {
   id: string;
@@ -52,10 +54,6 @@ async function activeAddress(client: PoolClient, userId: string, id: string) {
   if (!row) throw notFound();
   return projectAddress(row);
 }
-async function bumpCart(client: PoolClient, userId: string) {
-  await client.query("UPDATE twiggy.carts SET version=version+1 WHERE user_id=$1", [userId]);
-  // Confirmations are introduced in C08. Their invalidation will share this owner transaction.
-}
 async function selectedAddress(client: PoolClient, userId: string, id: string) {
   const result = await client.query(
     "SELECT 1 FROM twiggy.profiles WHERE user_id=$1 AND address_id=$2",
@@ -80,6 +78,7 @@ export function getProfile(pool: Pool, principal: Principal) {
 export function saveProfile(pool: Pool, principal: Principal, input: Profile) {
   requireScope(principal, "profile:write");
   return withOwner(pool, principal, async (client) => {
+    const cart = await lockCart(client, principal.userId);
     const current = await client.query<{ version: string }>(
       "SELECT version FROM twiggy.profiles WHERE user_id=$1",
       [principal.userId],
@@ -102,7 +101,7 @@ export function saveProfile(pool: Pool, principal: Principal, input: Profile) {
         );
     const updated = changed.rows[0];
     if (!updated) throw conflict();
-    await bumpCart(client, principal.userId);
+    await bumpCart(client, principal.userId, cart.id, cart.version);
     return projectProfile(updated);
   });
 }
@@ -123,20 +122,8 @@ export function addAddress(pool: Pool, principal: Principal, input: AddressInput
   const normalized = normalizeAddress(input);
   const hash = createHash("sha256").update(JSON.stringify(normalized)).digest();
   return withOwner(pool, principal, async (client) => {
-    const receipt = await client.query<{
-      request_hash: Buffer;
-      result: { id: string; version: number };
-    }>(
-      `SELECT request_hash,result FROM twiggy.receipts WHERE user_id=$1 AND operation='address.create'
-       AND key=$2 AND expires_at>clock_timestamp()`,
-      [principal.userId, key],
-    );
-    const existing = receipt.rows[0];
-    if (existing) {
-      if (!existing.request_hash.equals(hash))
-        throw new HttpError(409, "KEY_REUSED", "Idempotency key already used for different input");
-      return Address.parse({ ...normalized, ...existing.result, simulated: false });
-    }
+    const existing = await readReceipt(client, principal.userId, "address.create", key, hash);
+    if (existing) return Address.parse({ ...normalized, ...existing, simulated: false });
     const { rows } = await client.query<AddressRow>(
       `INSERT INTO twiggy.addresses(user_id,label,city,lat,lng,simulated,version)
        VALUES ($1,$2,$3,$4,$5,false,1) RETURNING ${addressColumns}`,
@@ -145,13 +132,10 @@ export function addAddress(pool: Pool, principal: Principal, input: AddressInput
     const row = rows[0];
     if (!row) throw new Error("Address insert failed");
     const address = projectAddress(row);
-    await client.query(
-      `INSERT INTO twiggy.receipts(user_id,operation,key,request_hash,result,expires_at)
-       VALUES ($1,'address.create',$2,$3,$4,clock_timestamp()+interval '24 hours')
-       ON CONFLICT (user_id,operation,key) DO UPDATE
-       SET request_hash=excluded.request_hash,result=excluded.result,expires_at=excluded.expires_at`,
-      [principal.userId, key, hash, JSON.stringify({ id: address.id, version: address.version })],
-    );
+    await storeReceipt(client, principal.userId, "address.create", key, hash, {
+      id: address.id,
+      version: address.version,
+    });
     return address;
   });
 }
@@ -162,6 +146,9 @@ export function replaceAddress(pool: Pool, principal: Principal, id: string, inp
   return withOwner(pool, principal, async (client) => {
     const previous = await activeAddress(client, principal.userId, id);
     if (previous.version !== input.version) throw conflict();
+    const cart = (await selectedAddress(client, principal.userId, id))
+      ? await lockCart(client, principal.userId)
+      : null;
     const { rows } = await client.query<AddressRow>(
       `UPDATE twiggy.addresses SET label=$3,city=$4,lat=$5,lng=$6,version=version+1
        WHERE user_id=$1 AND id=$2 AND archived_at IS NULL AND version=$7 RETURNING ${addressColumns}`,
@@ -177,8 +164,7 @@ export function replaceAddress(pool: Pool, principal: Principal, id: string, inp
     );
     const row = rows[0];
     if (!row) throw conflict();
-    if (await selectedAddress(client, principal.userId, id))
-      await bumpCart(client, principal.userId);
+    if (cart) await bumpCart(client, principal.userId, cart.id, cart.version);
     return projectAddress(row);
   });
 }

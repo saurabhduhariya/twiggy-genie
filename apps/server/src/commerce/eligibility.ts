@@ -16,19 +16,22 @@ export type DishFacts = Omit<Dish, "eligible" | "reasons" | "etaMinutes">;
 
 const diets: readonly Diet[] = ["jain", "veg", "eggetarian", "nonveg"];
 export const toPaise = (rupees: number) => Math.round(rupees * 100);
+export function strictestDiet(...requested: (Diet | undefined)[]) {
+  return diets.find((candidate) => requested.includes(candidate));
+}
 
 export function effectiveLimits(
   profile: Pick<Profile, "diet" | "allergens" | "budget">,
   persisted: Limits,
   request: Filter = {},
 ) {
-  const requestedDiets = [
+  const requestedDiets: (Diet | undefined)[] = [
     profile.diet,
     persisted.diet,
     request.diet,
     request.veg ? "veg" : undefined,
   ];
-  const diet = diets.find((candidate) => requestedDiets.includes(candidate)) ?? profile.diet;
+  const diet = strictestDiet(...requestedDiets) ?? profile.diet;
   const allergens = new Set<Allergen>([
     ...profile.allergens,
     ...(persisted.allergens ?? []),

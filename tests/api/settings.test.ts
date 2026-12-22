@@ -1708,4 +1708,34 @@ describe("commerce discovery with the audited PostgreSQL catalogue", () => {
       runtime.query("SELECT description FROM twiggy.restaurants WHERE id=$1", ["R007"]),
     ).rejects.toMatchObject({ code: "42501" });
   });
+
+  it("keeps C08 internal cart commands and checkout surfaces unexposed", async () => {
+    const token = await mint();
+    const before = Cart.parse((await get("/cart", token)).body);
+    for (const [path, method, body] of [
+      ["/cart/items", "POST", { dishId: "D0001", quantity: 1 }],
+      ["/cart/items/D0001", "PATCH", { quantity: 2 }],
+      ["/cart/items/D0001", "DELETE", undefined],
+      ["/cart/swap", "POST", { fromDishId: "D0001", toDishId: "D0005" }],
+      ["/cart/limits", "PUT", { expectedVersion: 0, limits: { maxTotal: 100 } }],
+      ["/cart/reset", "POST", { expectedVersion: 0 }],
+      ["/orders/preview", "POST", { expectedVersion: 0 }],
+      ["/orders", "POST", { confirmationId: randomUUID() }],
+    ] as const) {
+      expect(
+        (
+          await request(
+            path,
+            {
+              token,
+              method,
+              ...(body === undefined ? {} : { body }),
+            },
+            discoveryBase,
+          )
+        ).status,
+      ).toBe(404);
+    }
+    expect(Cart.parse((await get("/cart", token)).body)).toEqual(before);
+  });
 });

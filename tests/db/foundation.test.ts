@@ -10,6 +10,9 @@ import { catalogueDigest } from "../../apps/server/src/db/readiness.ts";
 import { auditDataset, seed } from "../../packages/catalogue/src/index.ts";
 import { createPrivateSchemas } from "../../ops/db/bootstrap.ts";
 import { assertDisposable, testTargets } from "../../ops/db/targets.ts";
+import { mintEvaluationToken } from "../../apps/server/src/auth/eval.ts";
+import { resolvePrincipal } from "../../apps/server/src/auth/principal.ts";
+import { randomUUID } from "node:crypto";
 
 const targets = testTargets();
 const admin = createPool(targets.admin, "migration");
@@ -208,13 +211,94 @@ describe("actual PostgreSQL migration ledger", () => {
 
   it("rejects invalid migration history with an unknown ID", async () => {
     await migrate(migration);
+    const unknownId = loadMigrations().length + 1;
     await migration.query(
-      "INSERT INTO twiggy_meta.migrations (id,name,checksum) VALUES (3,$1,$2)",
-      ["003_unknown.sql", "0".repeat(64)],
+      "INSERT INTO twiggy_meta.migrations (id,name,checksum) VALUES ($1,$2,$3)",
+      [unknownId, `${String(unknownId).padStart(3, "0")}_unknown.sql`, "0".repeat(64)],
     );
     await expect(migrate(migration)).rejects.toThrow("Invalid migration history");
     expect(await ledger()).toHaveLength(loadMigrations().length + 1);
     await expectLockReleased();
+  });
+
+  it("upgrades the real 002 schema and preserves catalogue, identity, profile, cart and receipt rows", async () => {
+    const directory = mkdtempSync(join(tmpdir(), "twiggy-upgrade-002-"));
+    try {
+      for (const item of loadMigrations().slice(0, 2))
+        writeFileSync(join(directory, item.name), item.sql);
+      expect(await migrate(migration, directory)).toEqual([
+        "001_catalogue.sql",
+        "002_identity.sql",
+      ]);
+      await seedCatalogue();
+      const { token } = await mintEvaluationToken(runtime, {
+        city: "Bengaluru",
+        diet: "jain",
+        allergens: ["peanut"],
+        budget: 300,
+      });
+      const owner = await resolvePrincipal(runtime, undefined, token, "rest");
+      const registeredSubject = randomUUID();
+      const registered = await resolvePrincipal(
+        runtime,
+        async () => ({
+          subject: registeredSubject,
+          expiresAt: new Date(Date.now() + 600000),
+        }),
+        "fixture-verified",
+        "rest",
+      );
+      const registeredAddress = (
+        await migration.query<{ id: string }>(
+          "INSERT INTO twiggy.addresses(user_id,label,city,lat,lng,simulated) VALUES ($1,'Home','Bengaluru',12.97,77.59,false) RETURNING id",
+          [registered.userId],
+        )
+      ).rows[0];
+      if (!registeredAddress) throw new Error("Missing registered address");
+      await migration.query(
+        "INSERT INTO twiggy.profiles(user_id,diet,allergens,budget_paise,address_id,version) VALUES ($1,'veg',ARRAY['dairy'],35000,$2,2)",
+        [registered.userId, registeredAddress.id],
+      );
+      const cart = (
+        await migration.query("SELECT id FROM twiggy.carts WHERE user_id=$1", [owner.userId])
+      ).rows[0];
+      await migration.query("UPDATE twiggy.carts SET constraints=$2,version=3 WHERE user_id=$1", [
+        owner.userId,
+        { maxTotal: 250, allergens: ["soy"] },
+      ]);
+      await migration.query(
+        "INSERT INTO twiggy.receipts(user_id,operation,key,request_hash,result,expires_at) VALUES ($1,'cart.fixture',$2,$3,$4,clock_timestamp()+interval '24 hours')",
+        [owner.userId, randomUUID(), Buffer.alloc(32, 1), { id: cart.id, version: 3 }],
+      );
+      const oldLedger = await ledger();
+      const oldCatalogue = await snapshot();
+      const identity = async () => {
+        const records = [];
+        for (const table of ["users", "profiles", "addresses", "tokens", "carts", "receipts"])
+          records.push(
+            (
+              await migration.query(
+                `SELECT to_jsonb(r) AS row,xmin::text AS xid FROM twiggy.${table} r ORDER BY to_jsonb(r)::text`,
+              )
+            ).rows,
+          );
+        return records;
+      };
+      const before = await identity();
+      expect(await migrate(migration)).toEqual(["003_commerce.sql"]);
+      expect((await ledger()).slice(0, 2)).toEqual(oldLedger);
+      expect(await identity()).toEqual(before);
+      expect(await snapshot()).toEqual(oldCatalogue);
+      expect(
+        (await runtime.query("SELECT count(*)::int AS count FROM twiggy.cart_items")).rows[0]
+          ?.count,
+      ).toBe(0);
+      expect(await migrate(migration)).toEqual([]);
+      expect(await httpStatus(runtime, "/readyz")).toEqual(ready);
+      expect(await resolvePrincipal(runtime, undefined, token, "rest")).toEqual(owner);
+    } finally {
+      rmSync(directory, { recursive: true, force: true });
+    }
   });
 });
 
@@ -394,6 +478,14 @@ describe("HTTP process liveness and bounded database readiness", () => {
     await migration.query("UPDATE twiggy.dishes SET price_paise=1 WHERE id='D0001'");
     expect(await httpStatus(runtime, "/readyz")).toEqual(unavailable);
     await migration.query("UPDATE twiggy.dishes SET price_paise=34300 WHERE id='D0001'");
+    expect(await httpStatus(runtime, "/readyz")).toEqual(ready);
+    await migration.query("UPDATE twiggy_meta.migrations SET checksum=$1 WHERE id=3", [
+      "0".repeat(64),
+    ]);
+    expect(await httpStatus(runtime, "/readyz")).toEqual(unavailable);
+    await migration.query("UPDATE twiggy_meta.migrations SET checksum=$1 WHERE id=3", [
+      loadMigrations()[2]?.checksum,
+    ]);
     expect(await httpStatus(runtime, "/readyz")).toEqual(ready);
     await migration.query("UPDATE twiggy_meta.migrations SET checksum=$1 WHERE id=2", [
       "0".repeat(64),
