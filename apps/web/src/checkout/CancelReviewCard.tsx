@@ -1,8 +1,8 @@
-import type { CancelPrompt, Order } from "@twiggy/contracts";
+import type { Prompt, Order } from "@twiggy/contracts";
 import { formatPaiseInr } from "../cart/formatters";
 
 export type CancelReviewCardProps = {
-  prompt: CancelPrompt;
+  prompt: Extract<Prompt, { kind: "cancel" }>;
   order?: Order | null;
   busy: boolean;
   onConfirm: () => void;
@@ -29,7 +29,7 @@ export function CancelReviewCard({
             Explicit cancellation confirmation required
           </p>
           <h3 className="mt-0.5 font-serif text-lg font-semibold text-ink">
-            Cancel order at {prompt.restaurant}
+            Cancel order at {matchedOrder?.restaurant.name ?? "this restaurant"}
           </h3>
           <p className="mt-0.5 font-mono text-xs text-ink-soft">
             Order reference: {prompt.orderId.slice(0, 8)}
@@ -37,7 +37,7 @@ export function CancelReviewCard({
         </div>
         {matchedOrder ? (
           <span className="rounded-lg bg-paper-alt px-2.5 py-1 text-sm font-semibold text-ink">
-            {formatPaiseInr(matchedOrder.total)}
+            {formatPaiseInr(matchedOrder.totalPaise)}
           </span>
         ) : null}
       </div>
@@ -45,15 +45,19 @@ export function CancelReviewCard({
       {matchedOrder ? (
         <ul className="mt-3 space-y-1 rounded-lg border border-line bg-paper-alt px-3 py-2 text-xs text-ink">
           {matchedOrder.items.map((item) => (
-            <li key={item.id} className="flex items-center justify-between gap-2">
+            <li key={item.dishId} className="flex items-center justify-between gap-2">
               <span>
                 {item.quantity} × {item.name}
               </span>
-              <span className="font-medium">{formatPaiseInr(item.price * item.quantity)}</span>
+              <span className="font-medium">{formatPaiseInr(item.unitPaise * item.quantity)}</span>
             </li>
           ))}
         </ul>
       ) : null}
+
+      <p className="mt-3 rounded-lg border border-line bg-paper-alt px-3 py-2 text-sm text-ink">
+        {prompt.text}
+      </p>
 
       <p className="mt-3 text-xs text-ink-soft">
         Cancelling this order is permanent once confirmed by the server. Previous cart items will

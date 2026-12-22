@@ -433,6 +433,7 @@ export function createChatController(options: ChatControllerOptions): ChatContro
       beginActiveTurn(getState(), validatedInput.requestId, display.userText, {
         action: display.action,
         ...(display.actionLabel ? { actionLabel: display.actionLabel } : {}),
+        targetOrderId: targetOrderId ?? null,
         submittedExpectedVersion,
       }),
     );
@@ -700,6 +701,13 @@ export function createChatController(options: ChatControllerOptions): ChatContro
             error: "No active cancellation review is available to confirm.",
           };
         }
+      }
+      if (action.kind === "requestCancel" && state.chatState === "CancelReview") {
+        return {
+          ok: false,
+          preserveDraft: false,
+          error: "Resolve the active cancellation review before requesting another cancellation.",
+        };
       }
       if (
         action.kind === "decline" &&

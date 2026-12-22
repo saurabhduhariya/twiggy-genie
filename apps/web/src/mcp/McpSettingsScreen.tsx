@@ -1,9 +1,11 @@
-import type { Grant, IssuedGrant } from "@twiggy/contracts";
+import type { Grant, TwiggyTransport } from "@twiggy/contracts";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useSession } from "../auth/SessionContext";
-import { Dialog } from "../components/Dialog";
+import { Dialog } from "../components";
 import { formatTimestamp } from "../orders/OrderTrackingTimeline";
-import { isAbortedError, normalizeError } from "../transport/errors";
+import { isAbortedError, normalizeError } from "../auth/errors";
+
+type IssuedGrant = Awaited<ReturnType<TwiggyTransport["issueGrant"]>>;
 
 export type McpSettingsScreenProps = {
   now?: () => number;
@@ -17,7 +19,7 @@ function getConfiguredMcpEndpoint(): string {
 }
 
 export function McpSettingsScreen({ now = Date.now }: McpSettingsScreenProps) {
-  const { transport, generation } = useSession();
+  const { transport, sessionGeneration } = useSession();
 
   const [grants, setGrants] = useState<Grant[]>([]);
   const [loading, setLoading] = useState(true);
@@ -31,8 +33,8 @@ export function McpSettingsScreen({ now = Date.now }: McpSettingsScreenProps) {
   const [copiedKey, setCopiedKey] = useState<"endpoint" | "token" | null>(null);
 
   const mountedRef = useRef(true);
-  const generationRef = useRef(generation);
-  generationRef.current = generation;
+  const generationRef = useRef(sessionGeneration);
+  generationRef.current = sessionGeneration;
   const loadOpRef = useRef(0);
   const issueOpRef = useRef(0);
 
@@ -82,7 +84,7 @@ export function McpSettingsScreen({ now = Date.now }: McpSettingsScreenProps) {
       // Clear secret state on unmount / route departure.
       setIssuedSecret(null);
     };
-  }, [generation, loadGrants]);
+  }, [loadGrants]);
 
   async function handleCopy(kind: "endpoint" | "token", value: string) {
     try {
@@ -193,7 +195,8 @@ export function McpSettingsScreen({ now = Date.now }: McpSettingsScreenProps) {
       >
         <h2 className="font-serif text-base font-semibold text-ink">Configured MCP endpoint</h2>
         <p className="mt-1 text-xs text-ink-soft">
-          Provide this endpoint and a personal bearer token in the{" "}
+          Provide the documented <span className="font-mono text-ink">/mcp</span> endpoint and a
+          personal bearer token in the{" "}
           <span className="font-mono text-ink">Authorization: Bearer &lt;token&gt;</span> header of
           your external MCP client. Treat bearer tokens like passwords and revoke any token you no
           longer use.

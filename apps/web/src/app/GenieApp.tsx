@@ -10,6 +10,7 @@ import { CartPanel } from "../cart/CartPanel";
 import { formatPaiseInr } from "../cart/formatters";
 import { createChatController } from "../chat/chatController";
 import { ChatWorkspace, type ChatExamplePrompt } from "../chat/ChatWorkspace";
+import { McpSettingsScreen } from "../mcp/McpSettingsScreen";
 import {
   Alert,
   BrandWordmark,
@@ -28,6 +29,10 @@ import {
 import { R2_NAV_ITEMS, type AppPath } from "../navigation/routes";
 import { ProfileScreen } from "../profile/ProfileScreen";
 import { SetupScreen } from "../profile/SetupScreen";
+import { OrdersScreen } from "../orders/OrdersScreen";
+import { OrderDetailScreen } from "../orders/OrderDetailScreen";
+import { createOrderTrackerRegistry } from "../orders/orderTracker";
+import { extractOrderId } from "../navigation/router";
 import { AppShell } from "./AppShell";
 
 type GenieAppProps = {
@@ -47,7 +52,13 @@ function ProtectedWorkspace({
   chatExamples,
   now = Date.now,
 }: {
-  path: "/chat" | `/chat/${string}` | "/profile" | "/orders" | "/settings/mcp";
+  path:
+    | "/chat"
+    | `/chat/${string}`
+    | "/profile"
+    | "/orders"
+    | `/orders/${string}`
+    | "/settings/mcp";
   onNavigate: (next: AppPath) => void;
   modeBadge?: string;
   chatExamples?: readonly ChatExamplePrompt[];
@@ -75,6 +86,13 @@ function ProtectedWorkspace({
   const onNavigateRef = useRef(onNavigate);
   onNavigateRef.current = onNavigate;
 
+  const orderTracker = useMemo(
+    () => createOrderTrackerRegistry({ transport }),
+    [transport],
+  );
+
+  useEffect(() => () => orderTracker.dispose(), [orderTracker]);
+
   const chatController = useMemo(
     () =>
       createChatController({
@@ -82,6 +100,11 @@ function ProtectedWorkspace({
         createId,
         sessionGeneration,
         onCartSnapshot: applyCartSnapshot,
+        onOrderSnapshot: (order, generation) => {
+          if (generation === sessionGeneration) {
+            orderTracker.applyAuthoritativeOrder(order);
+          }
+        },
         onConversationId: (nextConvId) => {
           const target: AppPath = `/chat/${nextConvId}`;
           if (pathRef.current === "/chat" || pathRef.current.startsWith("/chat/")) {
@@ -91,7 +114,7 @@ function ProtectedWorkspace({
           }
         },
       }),
-    [transport, createId, sessionGeneration, applyCartSnapshot],
+    [transport, createId, sessionGeneration, applyCartSnapshot, orderTracker],
   );
 
   const chat = useSyncExternalStore(
@@ -124,6 +147,7 @@ function ProtectedWorkspace({
   const locationLabel = activeAddress?.city ?? "Saved address";
   const locationDetail = activeAddress?.label;
   const conversationId = extractChatConversationId(path);
+  const orderId = extractOrderId(path);
   const isChatPath = path === "/chat" || conversationId !== null;
 
   const effectiveCart = chat.latestCart ?? sessionCart;
@@ -198,7 +222,7 @@ function ProtectedWorkspace({
   const activeRoute =
     path === "/profile"
       ? "profile"
-      : path === "/orders"
+      : path === "/orders" || path.startsWith("/orders/")
         ? "orders"
         : path === "/settings/mcp"
           ? "mcp"
@@ -231,19 +255,32 @@ function ProtectedWorkspace({
       ) : isChatPath ? (
         <ChatWorkspace
           controller={chatController}
+          orderTracker={orderTracker}
+          onNavigate={onNavigate}
           initialConversationId={conversationId}
           now={now}
           {...(chatExamples ? { examples: chatExamples } : {})}
         />
+      ) : path === "/orders" ? (
+        <OrdersScreen onNavigate={onNavigate} />
+      ) : orderId ? (
+        <OrderDetailScreen
+          orderId={orderId}
+          tracker={orderTracker}
+          chatController={chatController}
+          onNavigate={onNavigate}
+        />
+      ) : path === "/settings/mcp" ? (
+        <McpSettingsScreen now={now} />
       ) : (
         <Card as="section">
           <SectionHeading
-            title={path === "/orders" ? "Orders" : "MCP Access"}
-            subtitle="Protected route — scheduled for R5."
+            title="Page not found"
+            subtitle="This protected page is unavailable."
           />
           <Divider />
           <Alert tone="info">
-            This screen is planned for R5 and is unavailable in R4.
+            Return to Genie or your orders to continue.
           </Alert>
         </Card>
       )}
@@ -357,7 +394,15 @@ function GenieRouter({
       return (
         <ProtectedWorkspace
           key={sessionGeneration}
-          path={resolved.path as "/chat" | `/chat/${string}` | "/profile" | "/orders" | "/settings/mcp"}
+          path={
+            resolved.path as
+              | "/chat"
+              | `/chat/${string}`
+              | "/profile"
+              | "/orders"
+              | `/orders/${string}`
+              | "/settings/mcp"
+          }
           onNavigate={navigate}
           {...(modeBadge ? { modeBadge } : {})}
           {...(chatExamples ? { chatExamples } : {})}

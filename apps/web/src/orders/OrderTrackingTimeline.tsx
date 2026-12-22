@@ -179,7 +179,7 @@ export function OrderTrackingTimeline({
           <p className="mt-1 text-ink-soft">
             {order.restaurant.name} · {order.items.length}{" "}
             {order.items.length === 1 ? "item" : "items"} · Total{" "}
-            <strong className="text-ink">{formatPaiseInr(order.total)}</strong> · Placed{" "}
+            <strong className="text-ink">{formatPaiseInr(order.totalPaise)}</strong> · Placed{" "}
             {formatTimestamp(order.placedAt)}
           </p>
         </div>

@@ -6,7 +6,7 @@ import {
   type StatusEvent as StatusEventType,
   type TwiggyTransport,
 } from "@twiggy/contracts";
-import { isAbortedError, normalizeError } from "../transport/errors";
+import { isAbortedError, normalizeError } from "../auth/errors";
 
 export const ORDER_PROGRESSION: readonly Status[] = [
   "PLACED",
@@ -73,12 +73,13 @@ export type OrderTrackerRegistry = {
 function makeInitialSnapshot(orderId: string, initialOrder?: OrderType | null): OrderTrackingSnapshot {
   const validInitial = initialOrder && initialOrder.id === orderId ? initialOrder : null;
   const terminal = validInitial ? isTerminalStatus(validInitial.status) : false;
+  const initialEvents = validInitial?.events ?? [];
   return {
     orderId,
     order: validInitial,
     connection: validInitial ? (terminal ? "terminal" : "loading") : "idle",
-    lastSeq: validInitial?.seq ?? 0,
-    events: [],
+    lastSeq: initialEvents.at(-1)?.seq ?? 0,
+    events: initialEvents,
     errorMessage: null,
     notice: null,
     reconnectAttempt: 0,
@@ -156,11 +157,27 @@ export function createOrderTrackerRegistry(options: OrderTrackerOptions): OrderT
     const nextOrder = parsed.data;
     const prev = entry.snapshot;
     // Monotonic sequence guard: never regress to an older order snapshot.
-    if (prev.order && nextOrder.seq < prev.order.seq) {
+    const previousSeq = prev.order?.events.at(-1)?.seq ?? 0;
+    const nextOrderSeq = nextOrder.events.at(-1)?.seq ?? 0;
+    if (prev.order && nextOrderSeq < previousSeq) {
       return prev.order;
     }
+    if (
+      prev.order &&
+      nextOrderSeq === previousSeq &&
+      prev.order.status !== nextOrder.status
+    ) {
+      setSnapshot(entry, {
+        ...prev,
+        notice: "Received a conflicting order snapshot at the same sequence; keeping the newer known state.",
+      });
+      return null;
+    }
     const terminal = isTerminalStatus(nextOrder.status);
-    const nextSeq = Math.max(prev.lastSeq, nextOrder.seq);
+    const nextSeq = Math.max(prev.lastSeq, nextOrderSeq);
+    for (const event of nextOrder.events) {
+      entry.acceptedBySeq.set(event.seq, event);
+    }
 
     if (terminal) {
       stopTimersAndStream(entry);
@@ -204,7 +221,11 @@ export function createOrderTrackerRegistry(options: OrderTrackerOptions): OrderT
     }
   }
 
-  async function reconcileSnapshot(entry: OrderEntry, token: number, reason: string): Promise<boolean> {
+  async function reconcileSnapshot(
+    entry: OrderEntry,
+    token: number,
+    reason: string | null,
+  ): Promise<boolean> {
     if (registryDisposed || entry.disposed || entry.runToken !== token) return false;
     try {
       const fresh = await transport.order(entry.orderId);
@@ -309,16 +330,10 @@ export function createOrderTrackerRegistry(options: OrderTrackerOptions): OrderT
             break;
           }
           const ev = parsed.data;
-          if (ev.orderId !== entry.orderId) {
-            needsReconcileReason = "Ignored a status event for another order and refreshed authoritative state.";
-            controller.abort();
-            break;
-          }
-
           // Duplicate check: identical event is ignored; conflicting duplicate triggers reconciliation.
           const existing = entry.acceptedBySeq.get(ev.seq);
           if (existing) {
-            if (existing.status === ev.status && existing.at === ev.at) {
+            if (existing.status === ev.status && existing.occurredAt === ev.occurredAt) {
               continue;
             }
             needsReconcileReason = "Detected conflicting duplicate status event; reconciled from server snapshot.";
@@ -326,7 +341,11 @@ export function createOrderTrackerRegistry(options: OrderTrackerOptions): OrderT
             break;
           }
           if (ev.seq <= entry.snapshot.lastSeq) {
-            if (entry.snapshot.order?.seq === ev.seq && entry.snapshot.order.status === ev.status) {
+            const matchingEvent = entry.snapshot.order?.events.find((event) => event.seq === ev.seq);
+            if (
+              matchingEvent?.status === ev.status &&
+              matchingEvent.occurredAt === ev.occurredAt
+            ) {
               entry.acceptedBySeq.set(ev.seq, ev);
               continue;
             }
@@ -351,13 +370,21 @@ export function createOrderTrackerRegistry(options: OrderTrackerOptions): OrderT
           }
 
           entry.acceptedBySeq.set(ev.seq, ev);
-          const updatedOrder: OrderType | null = entry.snapshot.order
-            ? {
+          const parsedUpdatedOrder = entry.snapshot.order
+            ? Order.safeParse({
                 ...entry.snapshot.order,
                 status: ev.status,
-                seq: ev.seq,
-              }
+                events: [...entry.snapshot.order.events, ev],
+              })
             : null;
+          const updatedOrder =
+            parsedUpdatedOrder?.success === true ? parsedUpdatedOrder.data : null;
+          if (!updatedOrder) {
+            needsReconcileReason =
+              "Rejected a status event that did not form a valid authoritative order; refreshed server state.";
+            controller.abort();
+            break;
+          }
           const terminal = isTerminalStatus(ev.status);
 
           setSnapshot(entry, {
@@ -379,8 +406,9 @@ export function createOrderTrackerRegistry(options: OrderTrackerOptions): OrderT
       } catch (err) {
         if (registryDisposed || entry.disposed || entry.runToken !== token) return;
         if (!needsReconcileReason && !isAbortedError(err)) {
-          // Stream dropped or errored — fall through to reconnect + polling.
-          needsReconcileReason = null;
+          // A disconnected stream must reconcile authoritative order state before resuming.
+          needsReconcileReason =
+            "Live tracking was interrupted; refreshed the authoritative order snapshot before reconnecting.";
         }
       } finally {
         if (entry.abortController === controller) {
@@ -443,7 +471,12 @@ export function createOrderTrackerRegistry(options: OrderTrackerOptions): OrderT
         orderId,
         snapshot: makeInitialSnapshot(orderId, initialOrder),
         listeners: new Set(),
-        acceptedBySeq: new Map(),
+        acceptedBySeq: new Map(
+          (initialOrder?.id === orderId ? initialOrder.events : []).map((event) => [
+            event.seq,
+            event,
+          ]),
+        ),
         running: false,
         disposed: false,
         runToken: 0,
@@ -460,8 +493,7 @@ export function createOrderTrackerRegistry(options: OrderTrackerOptions): OrderT
 
   return {
     getSnapshot(orderId: string) {
-      const existing = entries.get(orderId);
-      return existing ? existing.snapshot : makeInitialSnapshot(orderId);
+      return getOrCreateEntry(orderId).snapshot;
     },
 
     subscribe(orderId: string, listener: () => void, initialOrder?: OrderType | null) {
@@ -493,7 +525,7 @@ export function createOrderTrackerRegistry(options: OrderTrackerOptions): OrderT
       if (registryDisposed) return;
       const entry = getOrCreateEntry(orderId);
       const token = entry.runToken;
-      await reconcileSnapshot(entry, token, null as unknown as string);
+      await reconcileSnapshot(entry, token, null);
       if (!entry.running && entry.listeners.size > 0 && !(entry.snapshot.order && isTerminalStatus(entry.snapshot.order.status))) {
         entry.running = true;
         const nextToken = ++entry.runToken;

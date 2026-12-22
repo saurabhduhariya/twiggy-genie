@@ -496,7 +496,7 @@ describe("R4 Section 2 checkout-safety preflight", () => {
       version: 1,
       state: "Review",
       prompt: normalPreview,
-      turns: [recoveredConv.turns[0]!],
+      turns: recoveredConv.turns.slice(0, 1),
     };
 
     let convCount = 0;
@@ -628,5 +628,189 @@ describe("R4 Section 2 checkout-safety preflight", () => {
 
     expect(ctrl.getSnapshot().prompt).toBeNull();
     expect(ctrl.getSnapshot().promptInvalidatedReason).toContain("cart changed");
+  });
+
+  it("R5 preflight: requestCancel is allowed without an existing conversation", async () => {
+    const cancelPrompt: Extract<import("@twiggy/contracts").Prompt, { kind: "cancel" }> = {
+      kind: "cancel",
+      ref: id(32),
+      text: "Cancel this order?",
+      orderId: placed.id,
+    };
+    const submitted: TurnInput[] = [];
+    const transport = makeStubTransport({
+      turn(input) {
+        submitted.push(input);
+        return {
+          async *[Symbol.asyncIterator]() {
+            yield {
+              type: "started",
+              turnId: id(330),
+              seq: 1,
+              payload: { conversationId: convId, requestId: input.requestId, version: 0 },
+            };
+            yield {
+              type: "question",
+              turnId: id(330),
+              seq: 2,
+              payload: { prompt: cancelPrompt },
+            };
+            yield {
+              type: "done",
+              turnId: id(330),
+              seq: 3,
+              payload: {
+                conversationId: convId,
+                version: 1,
+                state: "CancelReview",
+                prompt: cancelPrompt,
+                outcome: "done",
+              },
+            };
+          },
+        };
+      },
+    });
+    const ctrl = createChatController({
+      transport,
+      createId: () => id(201),
+      sessionGeneration: 1,
+      now: () => now,
+    });
+
+    const result = await ctrl.sendAction({ kind: "requestCancel", orderId: placed.id });
+    expect(result.ok).toBe(true);
+    const firstInput = submitted[0];
+    if (!firstInput) throw new Error("The cancellation request was not submitted.");
+    expect(firstInput.action).toEqual({ kind: "requestCancel", orderId: placed.id });
+    expect(firstInput.conversationId).toBeUndefined();
+    expect(firstInput.expectedVersion).toBeUndefined();
+    expect(ctrl.getSnapshot().prompt).toEqual(cancelPrompt);
+
+    const secondOrderRequest = await ctrl.sendAction({
+      kind: "requestCancel",
+      orderId: id(400),
+    });
+    if (secondOrderRequest.ok) {
+      throw new Error("A second cancellation request bypassed the active cancellation review.");
+    }
+    expect(secondOrderRequest.error).toContain("active cancellation review");
+    expect(submitted).toHaveLength(1);
+
+    ctrl.invalidatePendingPrompt("Order status changed while the cancellation review was open.");
+    const staleConfirm = await ctrl.sendAction({ kind: "confirmCancel" });
+    if (staleConfirm.ok) throw new Error("A stale cancellation prompt was submitted.");
+    expect(staleConfirm.error).toContain("No active cancellation review");
+    expect(submitted).toHaveLength(1);
+  });
+
+  it("R5 preflight: duplicate confirmCancel gestures share one server submission", async () => {
+    const cancelPrompt: Extract<import("@twiggy/contracts").Prompt, { kind: "cancel" }> = {
+      kind: "cancel",
+      ref: id(32),
+      text: "Cancel this order?",
+      orderId: placed.id,
+    };
+    const submitted: TurnInput[] = [];
+    const releaseConfirmation = makeDeferred<void>();
+    const transport = makeStubTransport({
+      turn(input) {
+        submitted.push(input);
+        const isRequest = input.action?.kind === "requestCancel";
+        const turnId = isRequest ? id(333) : id(334);
+        return {
+          async *[Symbol.asyncIterator]() {
+            yield {
+              type: "started",
+              turnId,
+              seq: 1,
+              payload: {
+                conversationId: convId,
+                requestId: input.requestId,
+                version: input.expectedVersion ?? 0,
+              },
+            };
+            if (isRequest) {
+              yield {
+                type: "question",
+                turnId,
+                seq: 2,
+                payload: { prompt: cancelPrompt },
+              };
+              yield {
+                type: "done",
+                turnId,
+                seq: 3,
+                payload: {
+                  conversationId: convId,
+                  version: 1,
+                  state: "CancelReview",
+                  prompt: cancelPrompt,
+                  outcome: "done",
+                },
+              };
+              return;
+            }
+            await releaseConfirmation.promise;
+            yield {
+              type: "done",
+              turnId,
+              seq: 2,
+              payload: {
+                conversationId: convId,
+                version: 2,
+                state: "Tracking",
+                prompt: null,
+                outcome: "done",
+              },
+            };
+          },
+        };
+      },
+    });
+    const ctrl = createChatController({
+      transport,
+      createId: () => id(201),
+      sessionGeneration: 1,
+      now: () => now,
+    });
+    await ctrl.sendAction({ kind: "requestCancel", orderId: placed.id });
+
+    const firstConfirmation = ctrl.sendAction({ kind: "confirmCancel" });
+    await Promise.resolve();
+    const duplicateConfirmation = await ctrl.sendAction({ kind: "confirmCancel" });
+    if (duplicateConfirmation.ok) {
+      throw new Error("The duplicate cancellation gesture must be rejected by the single-flight guard.");
+    }
+    expect(submitted).toHaveLength(2);
+
+    releaseConfirmation.resolve();
+    await firstConfirmation;
+  });
+
+  it("R5 preflight: mismatched order results cannot resolve a different cancellation request", () => {
+    const cancelOrderId = id(400);
+    const active = beginActiveTurn(createInitialChatState(), id(201), "", {
+      action: { kind: "confirmCancel" },
+      targetOrderId: cancelOrderId,
+    });
+    const started = reduceStreamFrame(active, {
+      type: "started",
+      turnId: id(331),
+      seq: 1,
+      payload: { conversationId: convId, requestId: id(201), version: 0 },
+    });
+    expect(started.kind).toBe("applied");
+    if (started.kind !== "applied") return;
+    const result = reduceStreamFrame(started.state, {
+      type: "order",
+      turnId: id(331),
+      seq: 2,
+      payload: { order: placed },
+    });
+    expect(result.kind).toBe("protocol_error");
+    if (result.kind === "protocol_error") {
+      expect(result.reason).toBe("conversation_mismatch");
+    }
   });
 });

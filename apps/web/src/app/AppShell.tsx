@@ -221,8 +221,8 @@ export function AppShell({
           {navItems.map((item) => renderNavItem(item, true))}
         </nav>
         <p className="mt-5 rounded-[var(--radius-md)] border border-[var(--color-border)] bg-[var(--color-surface)] p-3 text-xs leading-relaxed text-[var(--color-ink-muted)]">
-          Orders, Profile, and MCP Access screens are planned for upcoming phases and are
-          unavailable in this R1 shell.
+          Open an order to review its details, follow server status updates, or request cancellation.
+          MCP grants are shown once when created and can be revoked here.
         </p>
       </Drawer>
 

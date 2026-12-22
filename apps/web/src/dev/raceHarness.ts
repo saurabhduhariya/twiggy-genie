@@ -157,12 +157,13 @@ export function createDeferredRaceTransport(options: {
     turn: (input, signal) => enqueueStream(input, signal),
     conversation: (id, signal) => enqueue<Conversation>("conversation", [id], signal),
     lookupTurn: (requestId, signal) => enqueue<Result<"lookupTurn">>("lookupTurn", [requestId], signal),
-    orders: unimplemented("orders"),
-    order: unimplemented("order"),
+    orders: (query, signal) => enqueue<Result<"orders">>("orders", [query], signal),
+    order: (orderId, signal) => enqueue<Result<"order">>("order", [orderId], signal),
     events: unimplemented("events"),
-    grants: unimplemented("grants"),
-    issueGrant: unimplemented("issueGrant"),
-    revokeGrant: unimplemented("revokeGrant"),
+    grants: (signal) => enqueue<Result<"grants">>("grants", [], signal),
+    issueGrant: (signal) => enqueue<Result<"issueGrant">>("issueGrant", [], signal),
+    revokeGrant: (grantId, signal) =>
+      enqueue<Result<"revokeGrant">>("revokeGrant", [grantId], signal),
     onSession(listener) {
       listeners.add(listener);
       return () => {

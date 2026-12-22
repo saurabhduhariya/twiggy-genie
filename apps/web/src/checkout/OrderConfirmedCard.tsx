@@ -1,12 +1,14 @@
 import type { Order } from "@twiggy/contracts";
 import { Alert, Badge, Card, Divider } from "../components";
 import { formatPaiseInr } from "../cart/formatters";
+import type { AppPath } from "../navigation/routes";
 
 type OrderConfirmedCardProps = {
   order: Order;
+  onNavigate?: (path: AppPath) => void;
 };
 
-export function OrderConfirmedCard({ order }: OrderConfirmedCardProps) {
+export function OrderConfirmedCard({ order, onNavigate }: OrderConfirmedCardProps) {
   return (
     <Card
       as="section"
@@ -51,10 +53,17 @@ export function OrderConfirmedCard({ order }: OrderConfirmedCardProps) {
         </span>
       </div>
 
-      <div className="mt-3">
-        <Alert tone="info">
-          Live status tracking, order history, and cancellation arrive in R5.
-        </Alert>
+      <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
+        <Alert tone="info">Track delivery updates or open your order history.</Alert>
+        {onNavigate && (
+          <button
+            type="button"
+            onClick={() => onNavigate(`/orders/${order.id}`)}
+            className="rounded-lg border border-[var(--color-teal-border)] bg-[var(--color-teal-soft)] px-3 py-1.5 text-xs font-semibold text-[var(--color-teal)] transition hover:bg-[var(--color-teal)] hover:text-white"
+          >
+            Track this order
+          </button>
+        )}
       </div>
     </Card>
   );

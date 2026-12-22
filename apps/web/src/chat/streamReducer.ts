@@ -46,6 +46,7 @@ export type ActiveStreamTurn = {
   userText: string;
   action: Action | null;
   actionLabel?: string;
+  targetOrderId: string | null;
   turnId: string | null;
   conversationId: string | null;
   submittedExpectedVersion: number;
@@ -188,6 +189,7 @@ export function beginActiveTurn(
   options?: {
     action?: Action | null;
     actionLabel?: string;
+    targetOrderId?: string | null;
     submittedExpectedVersion?: number;
   },
 ): ChatStoreState {
@@ -211,6 +213,9 @@ export function beginActiveTurn(
       userText,
       action,
       ...(options?.actionLabel ? { actionLabel: options.actionLabel } : {}),
+      targetOrderId:
+        options?.targetOrderId ??
+        (action?.kind === "requestCancel" ? action.orderId : null),
       turnId: null,
       conversationId: state.conversationId,
       submittedExpectedVersion,
@@ -519,6 +524,17 @@ export function reduceStreamFrame(state: ChatStoreState, raw: unknown): ReduceFr
           kind: "protocol_error",
           reason: "invalid_frame",
           message: "Received malformed order payload in stream.",
+        };
+      }
+      const expectedOrderId =
+        active.action?.kind === "requestCancel"
+          ? active.action.orderId
+          : active.targetOrderId;
+      if (expectedOrderId && parsedOrder.data.id !== expectedOrderId) {
+        return {
+          kind: "protocol_error",
+          reason: "conversation_mismatch",
+          message: "Order result did not match the active order-management request.",
         };
       }
       return {

@@ -94,3 +94,39 @@
   - `r4-cart-select`, `r4-m03-budget`, `r4-m04-swap-remove`, `r4-m04-quantity`, `r4-m05-checkout`, `r4-m05-decline`, `r4-m05-expired`, `r4-m05-stale`, `r4-m06-high-value`, `r4-exact-2000`, `r4-checkout-interrupted`, `r4-profile-invalidation`.
 - **Verification**:
   - `pnpm install --frozen-lockfile`, `pnpm lint` (78 files, 0 warnings), `pnpm typecheck`, `pnpm test` (82/82: 69 prior + 6 preflight + 7 R4 checkout), `pnpm test:contracts` (29/29), `pnpm build` (production bundle clean), `git diff --check`, and 32/32 Playwright browser tests (27 prior + 5 R4) via `/repl/tools/bin/chromium`. Visually verified at 1280×800 and 360×800 with zero browser console errors.
+
+## R5 · Order Management, Live Tracking, Cancellation, MCP Access
+
+- **Recovery-safety preflight** (`apps/web/src/chat/chatController.ts`, `streamReducer.ts`, `preflight.test.ts`):
+  - Reconciles uncertain cart/order mutations from authoritative conversation, cart, order, and history reads without replaying submissions.
+  - Verifies restored conversation identity plus the original request/turn before resolving uncertain sends; restored or invalidated prompts cannot restore checkout approval.
+  - Rejects mismatched order frames, mismatched cancellation targets, stale cancellation confirmation, and a second cancellation request while a different cancellation review remains active.
+  - Preserves single-flight submission and invalidates checkout previews when an external cart snapshot arrives during a stream.
+- **Order history and details** (`apps/web/src/orders/`, `navigation/`, `GenieApp.tsx`):
+  - Added protected `/orders` and UUID-validated `/orders/:orderId` routes using only `orders()` and `order()` transport operations.
+  - Displays newest-first order history with cursor pagination and ID deduplication, authoritative restaurant/item/quantity/price/total/address/status/time/ETA details, loading/empty/error/retry states, and return navigation.
+  - Added order tracking navigation from order confirmation. Obsolete page responses and tracker state are discarded on navigation, session-generation changes, logout, and account disposal.
+- **Live tracking** (`apps/web/src/orders/orderTracker.ts`, `OrderTrackingTimeline.tsx`):
+  - Shares one per-order tracker registry between chat and detail views; validates frozen `StatusEvent` values and exact status transitions, deduplicates repeated events, and reconciles malformed events, conflicting duplicates, gaps, and invalid transitions from authoritative order snapshots.
+  - Resumes `events(orderId, afterSeq)` at the latest accepted sequence, refreshes the order after interrupted streams, retries with bounded 1–30 second exponential backoff, and polls authoritative snapshots every five seconds after reconnect attempts are exhausted.
+  - Shows connected/reconnecting/disconnected states, renders all six server statuses, and stops streams/timers on terminal status or when the final subscriber leaves.
+- **Cancellation** (`apps/web/src/checkout/CancelReviewCard.tsx`, `OrderDetailScreen.tsx`):
+  - Uses typed `requestCancel`, `confirmCancel`, and `decline` actions. An order detail page can request cancellation without an existing conversation.
+  - Displays an order-specific review and requires a separate confirmation gesture bound to the current cancellation prompt, conversation version, and order ID.
+  - Offers cancellation only for `PLACED` or `ACCEPTED` status; prevents a prompt for one order from exposing cancellation controls on another order.
+  - Refreshes authoritative order state after `TOO_LATE` and other rejected outcomes, shows success only for an authoritative `CANCELLED` order, and never restores cart contents.
+- **MCP access** (`apps/web/src/mcp/McpSettingsScreen.tsx`):
+  - Replaced the placeholder with documented `/mcp` endpoint and connection instructions, grant metadata/expiry, explicit issuance, one-time token display/copy/dismissal, and confirmed revocation.
+  - Keeps raw tokens in component-local state only; never stores them, uses them for browser authentication, calls MCP from the browser, or retries ambiguous issuance. Unmount/session-generation guards discard late results and clear displayed tokens.
+- **M08/M09 scenarios and regressions** (`apps/web/src/dev/r5Scenarios.ts`, `r5Scenarios.test.ts`, `orders/orderTracker.test.ts`, `tests/browser/orders-mcp.spec.ts`):
+  - Added validated `r5-orders`, `r5-gap-recovery`, `r5-cancel`, `r5-cancel-decline`, `r5-cancel-other-order`, `r5-too-late`, `r5-mcp`, and `r5-mcp-expired-error` scenarios for history/pagination, stream recovery, cancellation, grant lifecycle/expiry/failure, and late-grant-after-logout.
+  - Regression coverage includes terminal cleanup, exact/conflicting duplicate handling, sequence recovery, polling, invalid transitions, stale/mismatched order snapshots, no-conversation cancellation, stale/duplicate cancellation gestures, and interrupted checkout/cart reconciliation.
+  - Production `apps/web/src/main.tsx` remains fail-closed and does not import development scenarios or fixtures.
+- **Visual and accessibility verification**:
+  - Checked representative history, order-detail/tracking, and MCP screens at 360×800 and 1280×800. No horizontal overflow or browser console errors appeared. Playwright also exercised keyboard-operable copy/revoke controls, cancellation confirmation, status live regions, and logout token isolation.
+- **Verification**:
+  - `pnpm install --frozen-lockfile` passed without lockfile changes; `pnpm lint`, `pnpm typecheck`, `pnpm test` (99/99), `pnpm test:contracts` (29/29), `pnpm build`, and `git diff --check` passed.
+  - The complete Playwright suite passed (40/40). Replit's preinstalled `/repl/tools/bin/chromium` was used through a temporary, untracked Playwright config because the bundled browser is incompatible with this NixOS environment; no project config or dependency was changed.
+- **R5 gate and remaining scope**:
+  - R5 frontend gate: **GO**, pending owner review. Frozen contracts revision 1 tree hash remains `b8754f1a49500c788b09af13dab29243d4538d0b`; only frontend-owned files changed.
+  - Real backend/MCP behavior and integrated Phase 05 are not certified by fixture-based tests; Phase 05B/integration remains separate. No R6 work was started.

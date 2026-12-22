@@ -207,7 +207,7 @@ describe("R4 cart and checkout safety", () => {
     expect(html).toContain("Order placed");
     expect(html).toContain("PLACED");
     expect(html).toContain("₹343");
-    expect(html).toContain("arrive in R5");
+    expect(html).toContain("Track delivery updates");
   });
 
   it("blocks first approval from placing high-value order and rejects stale/duplicate action submissions", async () => {

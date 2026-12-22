@@ -1,4 +1,5 @@
 import {
+  useCallback,
   useEffect,
   useMemo,
   useRef,
@@ -11,6 +12,10 @@ import type { Action, Cart, Prompt } from "@twiggy/contracts";
 import { useSession } from "../auth/SessionContext";
 import { CheckoutReviewCard } from "../checkout/CheckoutReviewCard";
 import { OrderConfirmedCard } from "../checkout/OrderConfirmedCard";
+import type { Order } from "@twiggy/contracts";
+import type { OrderTrackerRegistry } from "../orders/orderTracker";
+import { OrderTrackingTimeline } from "../orders/OrderTrackingTimeline";
+import type { AppPath } from "../navigation/routes";
 import {
   Alert,
   Badge,
@@ -44,7 +49,53 @@ type ChatWorkspaceProps = {
   onConversationIdChange?: (conversationId: string) => void;
   examples?: readonly ChatExamplePrompt[];
   now?: () => number;
+  orderTracker?: OrderTrackerRegistry;
+  onNavigate?: (path: AppPath) => void;
 };
+
+function ChatOrderTracking({
+  order,
+  orderTracker,
+  onNavigate,
+}: {
+  order: Order;
+  orderTracker: OrderTrackerRegistry;
+  onNavigate?: (path: AppPath) => void;
+}) {
+  const orderRef = useRef(order);
+  orderRef.current = order;
+  const orderId = order.id;
+  const subscribeToOrder = useCallback(
+    (listener: () => void) => orderTracker.subscribe(orderId, listener, orderRef.current),
+    [orderId, orderTracker],
+  );
+  const getOrderSnapshot = useCallback(
+    () => orderTracker.getSnapshot(orderId),
+    [orderId, orderTracker],
+  );
+  const snapshot = useSyncExternalStore(
+    subscribeToOrder,
+    getOrderSnapshot,
+    getOrderSnapshot,
+  );
+
+  useEffect(() => {
+    orderTracker.applyAuthoritativeOrder(order);
+  }, [order, orderTracker]);
+
+  return (
+    <div className="space-y-3">
+      {order.status === "PLACED" ? (
+        <OrderConfirmedCard order={order} {...(onNavigate ? { onNavigate } : {})} />
+      ) : null}
+      <OrderTrackingTimeline
+        snapshot={snapshot}
+        compact
+        onRefresh={() => void orderTracker.refreshNow(order.id)}
+      />
+    </div>
+  );
+}
 
 function statusBadgeFor(status: ChatLifecycleStatus): {
   label: string;
@@ -209,6 +260,8 @@ export function ChatWorkspace({
   onConversationIdChange,
   examples = DEFAULT_EXAMPLES,
   now = Date.now,
+  orderTracker,
+  onNavigate,
 }: ChatWorkspaceProps) {
   const {
     session,
@@ -567,7 +620,19 @@ export function ChatWorkspace({
         />
       )}
 
-      {confirmedOrder && <OrderConfirmedCard order={confirmedOrder} />}
+      {confirmedOrder &&
+        (orderTracker ? (
+          <ChatOrderTracking
+            order={confirmedOrder}
+            orderTracker={orderTracker}
+            {...(onNavigate ? { onNavigate } : {})}
+          />
+        ) : confirmedOrder.status === "PLACED" ? (
+          <OrderConfirmedCard
+            order={confirmedOrder}
+            {...(onNavigate ? { onNavigate } : {})}
+          />
+        ) : null)}
 
       <Card as="section" tone="elevated" aria-label="Message composer">
         <form onSubmit={handleFormSubmit} noValidate className="flex flex-col gap-3">

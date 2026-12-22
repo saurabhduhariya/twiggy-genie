@@ -1,4 +1,4 @@
-import { useEffect, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
 import { formatPaiseInr } from "../cart/formatters";
 import type { ChatController } from "../chat/chatController";
 import { CancelReviewCard } from "../checkout/CancelReviewCard";
@@ -27,15 +27,26 @@ export function OrderDetailScreen({
   onNavigate,
 }: OrderDetailScreenProps) {
   const [actionError, setActionError] = useState<string | null>(null);
+  const subscribeOrder = useCallback(
+    (listener: () => void) => tracker.subscribe(orderId, listener),
+    [orderId, tracker],
+  );
+  const getOrderSnapshot = useCallback(() => tracker.getSnapshot(orderId), [orderId, tracker]);
+  const subscribeChat = useCallback(
+    (listener: () => void) => chatController.subscribe(listener),
+    [chatController],
+  );
 
   const tracking = useSyncExternalStore(
-    (listener) => tracker.subscribe(orderId, listener),
-    () => tracker.getSnapshot(orderId),
+    subscribeOrder,
+    getOrderSnapshot,
+    getOrderSnapshot,
   );
 
   const chat = useSyncExternalStore(
-    (listener) => chatController.subscribe(listener),
-    () => chatController.getSnapshot(),
+    subscribeChat,
+    chatController.getSnapshot,
+    chatController.getSnapshot,
   );
 
   // Sync authoritative order updates from chat cancellation turns directly into the shared tracker.
@@ -59,7 +70,8 @@ export function OrderDetailScreen({
   const canOfferCancel =
     order !== null &&
     isCancellableStatus(order.status) &&
-    activeCancelPromptForThisOrder === null;
+    activeCancelPromptForThisOrder === null &&
+    !(chat.chatState === "CancelReview" && chat.prompt?.kind === "cancel");
 
   async function handleRequestCancel() {
     setActionError(null);
@@ -133,7 +145,7 @@ export function OrderDetailScreen({
                 </p>
               </div>
               <div className="text-right">
-                <p className="text-xl font-bold text-ink">{formatPaiseInr(order.total)}</p>
+                <p className="text-xl font-bold text-ink">{formatPaiseInr(order.totalPaise)}</p>
                 <p className="text-xs text-ink-soft">Original ETA {order.etaMinutes} min</p>
               </div>
             </div>
@@ -144,12 +156,12 @@ export function OrderDetailScreen({
               </h2>
               <ul className="mt-2 space-y-1.5 text-sm text-ink">
                 {order.items.map((item) => (
-                  <li key={item.id} className="flex items-center justify-between gap-2">
+                  <li key={item.dishId} className="flex items-center justify-between gap-2">
                     <span>
                       {item.quantity} × {item.name}
                     </span>
                     <span className="font-medium">
-                      {formatPaiseInr(item.price * item.quantity)}
+                      {formatPaiseInr(item.unitPaise * item.quantity)}
                     </span>
                   </li>
                 ))}
@@ -159,8 +171,7 @@ export function OrderDetailScreen({
             <div className="mt-4 border-t border-line pt-3 text-xs text-ink-soft">
               <h2 className="font-semibold uppercase tracking-wider">Delivery address</h2>
               <p className="mt-1 text-sm text-ink">
-                <strong>{order.address.label}</strong> — {order.address.line1},{" "}
-                {order.address.city} {order.address.postalCode}
+                <strong>{order.delivery.label}</strong> — {order.delivery.city}
               </p>
             </div>
 

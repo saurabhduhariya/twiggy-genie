@@ -1,6 +1,12 @@
 import { useEffect, useMemo, useState } from "react";
 import type { Candidate, TwiggyTransport } from "@twiggy/contracts";
-import { address, now as fixtureNow, profile, scenarios } from "@twiggy/contracts/fixtures";
+import {
+  address,
+  now as fixtureNow,
+  placed,
+  profile,
+  scenarios,
+} from "@twiggy/contracts/fixtures";
 import { AppShell } from "../app/AppShell";
 import { GenieApp } from "../app/GenieApp";
 import {
@@ -32,8 +38,14 @@ import {
   type R3ScenarioId,
 } from "./r3Scenarios";
 import { R4_SCENARIO_OPTIONS, r4Scenarios, type R4ScenarioId } from "./r4Scenarios";
+import { R5_SCENARIO_OPTIONS, r5Scenarios, type R5ScenarioId } from "./r5Scenarios";
 
-type AllDevScenarioId = DevScenarioId | R3ScenarioId | R4ScenarioId | "race-isolation";
+type AllDevScenarioId =
+  | DevScenarioId
+  | R3ScenarioId
+  | R4ScenarioId
+  | R5ScenarioId
+  | "race-isolation";
 
 function isR3Scenario(id: string | null): id is R3ScenarioId {
   return id !== null && Object.hasOwn(r3Scenarios, id);
@@ -41,6 +53,35 @@ function isR3Scenario(id: string | null): id is R3ScenarioId {
 
 function isR4Scenario(id: string | null): id is R4ScenarioId {
   return id !== null && Object.hasOwn(r4Scenarios, id);
+}
+
+function isR5Scenario(id: string | null): id is R5ScenarioId {
+  return id !== null && Object.hasOwn(r5Scenarios, id);
+}
+
+function getScenarioPath(id: AllDevScenarioId) {
+  switch (id) {
+    case "r5-orders":
+      return "/orders" as const;
+    case "r5-gap-recovery":
+    case "r5-cancel":
+    case "r5-cancel-decline":
+    case "r5-cancel-other-order":
+    case "r5-too-late":
+      return `/orders/${placed.id}` as const;
+    case "r5-mcp":
+    case "r5-mcp-expired-error":
+      return "/settings/mcp" as const;
+    case "reset":
+      return "/reset" as const;
+    case "profile-edit":
+    case "stale-conflict":
+      return "/profile" as const;
+    case "r3-restore":
+      return `/chat/${R3_RESTORE_CONVERSATION_ID}` as const;
+    default:
+      return "/chat" as const;
+  }
 }
 
 function readInitialScenario(): AllDevScenarioId {
@@ -56,7 +97,7 @@ function readInitialScenario(): AllDevScenarioId {
   ) {
     return param;
   }
-  if (isR3Scenario(param) || isR4Scenario(param)) {
+  if (isR3Scenario(param) || isR4Scenario(param) || isR5Scenario(param)) {
     return param;
   }
   return "smoke-m02";
@@ -327,11 +368,13 @@ export function Demo() {
   const activeTransport = useMemo(() => {
     if (scenario === "smoke-m02" || scenario === "race-isolation") return null;
     void runNonce;
-    const base = isR4Scenario(scenario)
-      ? createPlayback(r4Scenarios[scenario])
-      : isR3Scenario(scenario)
-        ? createPlayback(r3Scenarios[scenario])
-        : createPlayback(r2Scenarios[scenario]);
+    const base = isR5Scenario(scenario)
+      ? createPlayback(r5Scenarios[scenario])
+      : isR4Scenario(scenario)
+        ? createPlayback(r4Scenarios[scenario])
+        : isR3Scenario(scenario)
+          ? createPlayback(r3Scenarios[scenario])
+          : createPlayback(r2Scenarios[scenario]);
     return slowStream ? withStreamDelay(base, 350) : base;
   }, [scenario, runNonce, slowStream]);
 
@@ -340,7 +383,8 @@ export function Demo() {
       scenario === "smoke-m02" ||
       scenario === "race-isolation" ||
       isR3Scenario(scenario) ||
-      isR4Scenario(scenario)
+      isR4Scenario(scenario) ||
+      isR5Scenario(scenario)
     ) {
       return undefined;
     }
@@ -348,15 +392,15 @@ export function Demo() {
     return deterministicIdFactory(scenario);
   }, [scenario, runNonce]);
 
+  const chatMeta = isR4Scenario(scenario)
+    ? R4_SCENARIO_OPTIONS.find((option) => option.id === scenario)
+    : isR3Scenario(scenario)
+      ? R3_SCENARIO_OPTIONS.find((option) => option.id === scenario)
+      : undefined;
+
   if (scenario === "race-isolation") {
     return <RaceIsolationHarness />;
   }
-
-  const chatMeta = isR4Scenario(scenario)
-    ? R4_SCENARIO_OPTIONS.find((opt) => opt.id === scenario)
-    : isR3Scenario(scenario)
-      ? R3_SCENARIO_OPTIONS.find((opt) => opt.id === scenario)
-      : undefined;
 
   function selectScenario(next: AllDevScenarioId) {
     setScenario(next);
@@ -368,14 +412,7 @@ export function Demo() {
         url.pathname = "/";
       } else {
         url.searchParams.set("devScenario", next);
-        url.pathname =
-          next === "reset"
-            ? "/reset"
-            : next === "profile-edit" || next === "stale-conflict"
-              ? "/profile"
-              : next === "r3-restore"
-                ? `/chat/${R3_RESTORE_CONVERSATION_ID}`
-                : "/chat";
+        url.pathname = getScenarioPath(next);
       }
       window.history.replaceState(null, "", url.toString());
     }
@@ -414,8 +451,13 @@ export function Demo() {
                   {opt.label}
                 </option>
               ))}
+              {R5_SCENARIO_OPTIONS.map((opt) => (
+                <option key={opt.id} value={opt.id}>
+                  {opt.label}
+                </option>
+              ))}
             </select>
-            {(isR3Scenario(scenario) || isR4Scenario(scenario)) && (
+            {(isR3Scenario(scenario) || isR4Scenario(scenario) || isR5Scenario(scenario)) && (
               <label className="inline-flex items-center gap-1.5 font-semibold">
                 <input
                   type="checkbox"
@@ -448,15 +490,7 @@ export function Demo() {
           {...(chatMeta ? { chatExamples: chatMeta.examples } : {})}
           now={() => fixtureNow}
           modeBadge="Development mock"
-          initialPath={
-            scenario === "reset"
-              ? "/reset"
-              : scenario === "profile-edit" || scenario === "stale-conflict"
-                ? "/profile"
-                : scenario === "r3-restore"
-                  ? `/chat/${R3_RESTORE_CONVERSATION_ID}`
-                  : "/chat"
-          }
+          initialPath={getScenarioPath(scenario)}
           syncHistory={true}
         />
       )}

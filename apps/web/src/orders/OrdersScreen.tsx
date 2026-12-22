@@ -3,7 +3,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useSession } from "../auth/SessionContext";
 import { formatPaiseInr } from "../cart/formatters";
 import type { AppPath } from "../navigation/routes";
-import { isAbortedError, normalizeError } from "../transport/errors";
+import { isAbortedError, normalizeError } from "../auth/errors";
 import { formatStatusLabel, formatTimestamp } from "./OrderTrackingTimeline";
 
 export type OrdersScreenProps = {
@@ -17,7 +17,9 @@ function mergeDeduplicatedOrders(existing: readonly Order[], incoming: readonly 
   }
   for (const order of incoming) {
     const prev = byId.get(order.id);
-    if (!prev || order.seq >= prev.seq) {
+    const prevSeq = prev?.events.at(-1)?.seq ?? 0;
+    const nextSeq = order.events.at(-1)?.seq ?? 0;
+    if (!prev || nextSeq >= prevSeq) {
       byId.set(order.id, order);
     }
   }
@@ -27,7 +29,7 @@ function mergeDeduplicatedOrders(existing: readonly Order[], incoming: readonly 
 }
 
 export function OrdersScreen({ onNavigate }: OrdersScreenProps) {
-  const { transport, generation } = useSession();
+  const { transport, sessionGeneration } = useSession();
   const [orders, setOrders] = useState<Order[]>([]);
   const [nextCursor, setNextCursor] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
@@ -36,8 +38,8 @@ export function OrdersScreen({ onNavigate }: OrdersScreenProps) {
 
   const opSeqRef = useRef(0);
   const mountedRef = useRef(true);
-  const generationRef = useRef(generation);
-  generationRef.current = generation;
+  const generationRef = useRef(sessionGeneration);
+  generationRef.current = sessionGeneration;
 
   const loadPage = useCallback(
     async (cursor: string | null, append: boolean) => {
@@ -91,7 +93,7 @@ export function OrdersScreen({ onNavigate }: OrdersScreenProps) {
       mountedRef.current = false;
       opSeqRef.current += 1;
     };
-  }, [generation, loadPage]);
+  }, [loadPage]);
 
   return (
     <div className="space-y-4">
@@ -185,19 +187,19 @@ export function OrdersScreen({ onNavigate }: OrdersScreenProps) {
                 </div>
 
                 <div className="text-right">
-                  <p className="text-base font-bold text-ink">{formatPaiseInr(order.total)}</p>
+                  <p className="text-base font-bold text-ink">{formatPaiseInr(order.totalPaise)}</p>
                   <p className="text-xs text-ink-soft">Est. {order.etaMinutes} min</p>
                 </div>
               </div>
 
               <ul className="mt-3 space-y-1 border-t border-line pt-2 text-xs text-ink">
                 {order.items.map((item) => (
-                  <li key={item.id} className="flex items-center justify-between gap-2">
+                  <li key={item.dishId} className="flex items-center justify-between gap-2">
                     <span className="truncate">
                       {item.quantity} × {item.name}
                     </span>
                     <span className="shrink-0 font-medium">
-                      {formatPaiseInr(item.price * item.quantity)}
+                      {formatPaiseInr(item.unitPaise * item.quantity)}
                     </span>
                   </li>
                 ))}
@@ -205,8 +207,8 @@ export function OrdersScreen({ onNavigate }: OrdersScreenProps) {
 
               <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-line pt-3 text-xs text-ink-soft">
                 <span className="truncate">
-                  Delivering to <strong className="text-ink">{order.address.label}</strong> (
-                  {order.address.line1}, {order.address.city})
+                  Delivering to <strong className="text-ink">{order.delivery.label}</strong> (
+                  {order.delivery.city})
                 </span>
                 <button
                   type="button"
