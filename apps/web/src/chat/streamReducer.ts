@@ -85,6 +85,8 @@ export type ChatStoreState = {
   latestCart: Cart | null;
   latestOrder: OrderType | null;
   lastUncertainRequestId: string | null;
+  lastUncertainTurnId: string | null;
+  lastUncertainOrderId: string | null;
   lastSubmittedBeforeStarted: boolean;
   lastUncertainActionKind: Action["kind"] | null;
   restoring: boolean;
@@ -131,6 +133,8 @@ export function createInitialChatState(): ChatStoreState {
     latestCart: null,
     latestOrder: null,
     lastUncertainRequestId: null,
+    lastUncertainTurnId: null,
+    lastUncertainOrderId: null,
     lastSubmittedBeforeStarted: false,
     lastUncertainActionKind: null,
     restoring: false,
@@ -204,6 +208,8 @@ export function beginActiveTurn(
     statusMessage: "Waiting for response…",
     lastError: null,
     lastUncertainRequestId: null,
+    lastUncertainTurnId: null,
+    lastUncertainOrderId: null,
     lastSubmittedBeforeStarted: true,
     lastUncertainActionKind: action?.kind ?? null,
     promptInvalidatedReason: null,
@@ -690,7 +696,12 @@ export function reduceStreamFrame(state: ChatStoreState, raw: unknown): ReduceFr
                 : "Request outcome is unknown. Reconcile before continuing.",
           lastError: terminalError,
           lastUncertainRequestId: nextStatus === "unknown" ? active.requestId : null,
+          lastUncertainTurnId: nextStatus === "unknown" ? active.turnId : null,
+          lastUncertainOrderId:
+            nextStatus === "unknown" ? (active.orderId ?? active.targetOrderId) : null,
           lastSubmittedBeforeStarted: false,
+          lastUncertainActionKind:
+            nextStatus === "unknown" ? (active.action?.kind ?? state.lastUncertainActionKind) : null,
         },
       };
     }
@@ -763,6 +774,27 @@ export function applyRecoveredConversation(
     };
   }
 
+  const expectedTurn =
+    options?.expectedRequestId === null || options?.expectedRequestId === undefined
+      ? null
+      : (conv.turns.find((turn) => turn.requestId === options.expectedRequestId) ?? null);
+  const expectedTurnMatches =
+    expectedTurn !== null &&
+    (!options?.expectedTurnId || expectedTurn.turnId === options.expectedTurnId);
+  if (options?.expectedRequestId && !expectedTurnMatches) {
+    return {
+      ...state,
+      activeTurn: null,
+      prompt: null,
+      status: "unknown",
+      statusMessage:
+        "The server snapshot does not contain the original request and turn. Reconcile before continuing.",
+      lastUncertainRequestId: options.expectedRequestId,
+      lastUncertainTurnId: options.expectedTurnId ?? state.lastUncertainTurnId,
+      restoring: false,
+    };
+  }
+
   // Never allow an older conversation snapshot to replace a newer one.
   if (
     state.conversationId === conv.conversationId &&
@@ -772,27 +804,30 @@ export function applyRecoveredConversation(
     return {
       ...state,
       activeTurn: null,
+      prompt: null,
+      status: "unknown",
+      statusMessage: "The server returned an older conversation snapshot. Reconcile before continuing.",
+      lastUncertainRequestId: options?.expectedRequestId ?? state.lastUncertainRequestId,
+      lastUncertainTurnId: options?.expectedTurnId ?? state.lastUncertainTurnId,
       restoring: false,
     };
   }
 
   const hasPending = conv.turns.some((t) => t.status === "pending");
   const lastTurn = conv.turns.at(-1) ?? null;
-  const hasUnknown = lastTurn?.status === "unknown";
-  const missingExpectedRequest =
+  const targetTurn = expectedTurn ?? lastTurn;
+  const hasUnknown = targetTurn?.status === "unknown";
+  const missingExpectedRequest = Boolean(options?.expectedRequestId && !expectedTurnMatches);
+  const unresolvedTargetTurn =
     Boolean(options?.expectedRequestId) &&
-    !conv.turns.some(
-      (t) =>
-        t.requestId === options?.expectedRequestId &&
-        (!options?.expectedTurnId || t.turnId === options.expectedTurnId),
-    );
+    (targetTurn?.status === "pending" || targetTurn?.status === "unknown");
 
   const mappedTurns = conv.turns.map((turn, idx) =>
     mapTurnView(turn, idx === conv.turns.length - 1, conv.prompt),
   );
 
   // Restored conversations must NEVER re-enable an expired or cart-stale checkout preview prompt.
-  let effectivePrompt = hasPending || missingExpectedRequest ? null : conv.prompt;
+  let effectivePrompt = hasPending || unresolvedTargetTurn || missingExpectedRequest ? null : conv.prompt;
   let promptInvalidatedReason = state.promptInvalidatedReason;
   if (isPreviewPrompt(effectivePrompt)) {
     const nowMs = options?.nowMs;
@@ -811,15 +846,15 @@ export function applyRecoveredConversation(
   }
 
   const nextStatus: ChatLifecycleStatus =
-    hasPending || hasUnknown || missingExpectedRequest
+    hasPending || hasUnknown || unresolvedTargetTurn || missingExpectedRequest
       ? "unknown"
       : options?.markRecovered
         ? "recovered"
-        : lastTurn?.status === "failed"
+        : targetTurn?.status === "failed"
           ? "failed"
           : "idle";
 
-  const lastError = lastTurn?.error
+  const lastError = targetTurn?.error
     ? {
         code: lastTurn.error.error.code,
         message: lastTurn.error.error.message,
@@ -828,7 +863,7 @@ export function applyRecoveredConversation(
     : null;
 
   const syncedCart =
-    !hasPending && !missingExpectedRequest && isPreviewPrompt(effectivePrompt)
+    !hasPending && !unresolvedTargetTurn && !missingExpectedRequest && isPreviewPrompt(effectivePrompt)
       ? mergeMonotonicCart(state.latestCart, effectivePrompt.preview.cart)
       : state.latestCart;
 
@@ -854,9 +889,18 @@ export function applyRecoveredConversation(
     lastError,
     lastUncertainRequestId:
       nextStatus === "unknown"
-        ? (options?.expectedRequestId ?? lastTurn?.requestId ?? state.lastUncertainRequestId)
+        ? (options?.expectedRequestId ?? targetTurn?.requestId ?? state.lastUncertainRequestId)
+        : null,
+    lastUncertainTurnId:
+      nextStatus === "unknown"
+        ? (options?.expectedTurnId ?? targetTurn?.turnId ?? state.lastUncertainTurnId)
+        : null,
+    lastUncertainOrderId:
+      nextStatus === "unknown"
+        ? (targetTurn?.orderId ?? state.lastUncertainOrderId)
         : null,
     lastSubmittedBeforeStarted: missingExpectedRequest ? state.lastSubmittedBeforeStarted : false,
+    lastUncertainActionKind: nextStatus === "unknown" ? state.lastUncertainActionKind : null,
     restoring: false,
   };
 }

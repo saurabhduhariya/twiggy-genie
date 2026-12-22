@@ -1,4 +1,5 @@
 import {
+  Cart as CartSchema,
   Order,
   TurnInput,
   type Action,
@@ -169,21 +170,43 @@ export function createChatController(options: ChatControllerOptions): ChatContro
     };
   }
 
-  async function reconcileOrderById(opId: number, orderId: string, signal?: AbortSignal) {
-    if (!isCurrent(opId)) return;
+  async function reconcileOrderById(
+    opId: number,
+    orderId: string,
+    signal?: AbortSignal,
+  ): Promise<boolean> {
+    if (!isCurrent(opId)) return false;
     try {
       const rawOrder = await transport.order(orderId, signal);
-      if (!isCurrent(opId)) return;
+      if (!isCurrent(opId)) return false;
       const parsed = Order.safeParse(rawOrder);
       // Never accept malformed or mismatched order snapshots!
-      if (!parsed.success || parsed.data.id !== orderId) return;
+      if (!parsed.success || parsed.data.id !== orderId) return false;
+      const currentOrder = getState().latestOrder;
+      const currentSeq = currentOrder?.id === orderId ? (currentOrder.events.at(-1)?.seq ?? 0) : 0;
+      const incomingSeq = parsed.data.events.at(-1)?.seq ?? 0;
+      if (incomingSeq < currentSeq) return false;
+      if (
+        currentOrder?.id === orderId &&
+        incomingSeq === currentSeq &&
+        (currentOrder.status !== parsed.data.status ||
+          currentOrder.events.some(
+            (event, index) =>
+              parsed.data.events[index]?.seq !== event.seq ||
+              parsed.data.events[index]?.status !== event.status ||
+              parsed.data.events[index]?.occurredAt !== event.occurredAt,
+          ))
+      ) {
+        return false;
+      }
       setState({
         ...getState(),
         latestOrder: parsed.data,
       });
       onOrderSnapshot?.(parsed.data, sessionGeneration);
+      return true;
     } catch {
-      // Best-effort order reconciliation must not mask the authoritative conversation state.
+      return false;
     }
   }
 
@@ -200,15 +223,47 @@ export function createChatController(options: ChatControllerOptions): ChatContro
   ): Promise<void> {
     if (!isCurrent(opId)) return;
 
+    const startingState = getState();
+    const expectedRequestId =
+      requestId ?? startingState.activeTurn?.requestId ?? startingState.lastUncertainRequestId;
+    let expectedTurnId =
+      startingState.activeTurn?.turnId ?? startingState.lastUncertainTurnId;
+    const expectedOrderId =
+      reconcileOptions.targetOrderId ??
+      startingState.activeTurn?.targetOrderId ??
+      startingState.lastUncertainOrderId;
+    const actionKind =
+      reconcileOptions.actionKind ??
+      startingState.activeTurn?.action?.kind ??
+      startingState.lastUncertainActionKind;
+
+    function keepRecoveryUnresolved(message: string) {
+      const current = getState();
+      setState({
+        ...current,
+        activeTurn: null,
+        prompt: null,
+        status: "unknown",
+        statusMessage: message,
+        lastUncertainRequestId: expectedRequestId ?? current.lastUncertainRequestId,
+        lastUncertainTurnId: expectedTurnId ?? current.lastUncertainTurnId,
+        lastUncertainOrderId: expectedOrderId ?? current.lastUncertainOrderId,
+        lastUncertainActionKind: actionKind ?? current.lastUncertainActionKind,
+      });
+    }
+
     setState({
-      ...getState(),
+      ...startingState,
       activeTurn: null,
       prompt: null,
       status: "recovering",
       statusMessage: "Recovering authoritative conversation state…",
-      lastUncertainRequestId: requestId ?? getState().lastUncertainRequestId,
+      lastUncertainRequestId: expectedRequestId ?? startingState.lastUncertainRequestId,
+      lastUncertainTurnId: expectedTurnId ?? startingState.lastUncertainTurnId,
+      lastUncertainOrderId: expectedOrderId ?? startingState.lastUncertainOrderId,
+      lastUncertainActionKind: actionKind ?? startingState.lastUncertainActionKind,
       lastSubmittedBeforeStarted:
-        reconcileOptions.lostBeforeStarted || getState().lastSubmittedBeforeStarted,
+        reconcileOptions.lostBeforeStarted || startingState.lastSubmittedBeforeStarted,
     });
 
     const controller = new AbortController();
@@ -216,22 +271,28 @@ export function createChatController(options: ChatControllerOptions): ChatContro
 
     try {
       let targetConversationId = knownConversationId ?? getState().conversationId;
-      let expectedRequestIdForVerification: string | null = null;
-      let expectedTurnIdForVerification: string | null = null;
 
       // Whenever connection was lost before `started`, NEVER assume an existing conversation
       // snapshot alone proves the submitted request completed. Always resolve via lookupTurn first.
-      if (reconcileOptions.lostBeforeStarted && requestId) {
-        expectedRequestIdForVerification = requestId;
+      if (reconcileOptions.lostBeforeStarted && expectedRequestId) {
         let lookupResolved = false;
 
         for (let attempt = 0; attempt < maxLookupAttempts; attempt++) {
           if (!isCurrent(opId)) return;
           try {
-            const receipt = await transport.lookupTurn(requestId, controller.signal);
+            const receipt = await transport.lookupTurn(expectedRequestId, controller.signal);
             if (!isCurrent(opId)) return;
+            if (
+              knownConversationId !== null &&
+              receipt.conversationId !== knownConversationId
+            ) {
+              keepRecoveryUnresolved(
+                "The request receipt belongs to a different conversation. Reconcile before continuing.",
+              );
+              return;
+            }
             targetConversationId = receipt.conversationId;
-            expectedTurnIdForVerification = receipt.turnId;
+            expectedTurnId = receipt.turnId;
             lookupResolved = true;
             break;
           } catch (err) {
@@ -255,7 +316,10 @@ export function createChatController(options: ChatControllerOptions): ChatContro
                 message: norm.message,
                 retryable: true,
               },
-              lastUncertainRequestId: requestId,
+              lastUncertainRequestId: expectedRequestId,
+              lastUncertainTurnId: expectedTurnId,
+              lastUncertainOrderId: expectedOrderId,
+              lastUncertainActionKind: actionKind,
               lastSubmittedBeforeStarted: true,
             });
             return;
@@ -270,7 +334,10 @@ export function createChatController(options: ChatControllerOptions): ChatContro
             status: "unknown",
             statusMessage:
               "Request outcome is unknown. Reconcile before sending another request.",
-            lastUncertainRequestId: requestId,
+            lastUncertainRequestId: expectedRequestId,
+            lastUncertainTurnId: expectedTurnId,
+            lastUncertainOrderId: expectedOrderId,
+            lastUncertainActionKind: actionKind,
             lastSubmittedBeforeStarted: true,
           });
           return;
@@ -278,15 +345,9 @@ export function createChatController(options: ChatControllerOptions): ChatContro
       }
 
       if (!targetConversationId) {
-        setState({
-          ...getState(),
-          activeTurn: null,
-          prompt: null,
-          status: "unknown",
-          statusMessage:
-            "Request outcome is unknown. Reconcile before sending another request.",
-          lastUncertainRequestId: requestId ?? getState().lastUncertainRequestId,
-        });
+        keepRecoveryUnresolved(
+          "Request outcome is unknown. Reconcile before sending another request.",
+        );
         return;
       }
 
@@ -295,77 +356,190 @@ export function createChatController(options: ChatControllerOptions): ChatContro
         if (!isCurrent(opId)) return;
         const conv = await transport.conversation(targetConversationId, controller.signal);
         if (!isCurrent(opId)) return;
+        if (conv.conversationId !== targetConversationId) {
+          keepRecoveryUnresolved(
+            "The recovered conversation ID did not match the original request. Reconcile before continuing.",
+          );
+          return;
+        }
 
-        const hasPending = conv.turns.some((t) => t.status === "pending");
+        const matchedTurn = expectedRequestId
+          ? (conv.turns.find((turn) => turn.requestId === expectedRequestId) ?? null)
+          : (conv.turns.at(-1) ?? null);
+        if (expectedRequestId && matchedTurn === null) {
+          if (poll + 1 < maxPendingPolls) {
+            await sleep(pollDelayMs, controller.signal);
+            continue;
+          }
+          keepRecoveryUnresolved(
+            "The server snapshot does not include the original request. Reconcile before continuing.",
+          );
+          return;
+        }
+        if (
+          matchedTurn &&
+          expectedTurnId &&
+          matchedTurn.turnId !== expectedTurnId
+        ) {
+          keepRecoveryUnresolved(
+            "The recovered request has a different turn ID. Reconcile before continuing.",
+          );
+          return;
+        }
+
+        const hasPending = conv.turns.some((turn) => turn.status === "pending");
         const recovered = applyRecoveredConversation(getState(), conv, {
           markRecovered: !hasPending,
           expectedConversationId: targetConversationId,
-          expectedRequestId: expectedRequestIdForVerification,
-          expectedTurnId: expectedTurnIdForVerification,
+          expectedRequestId,
+          expectedTurnId,
           nowMs: now(),
         });
         const guarded = applyInvalidationGuard(recovered, reconcileOptions.startEpoch);
-        setState(guarded);
-        if (guarded.latestCart) {
-          onCartSnapshot?.(guarded.latestCart, sessionGeneration);
-        }
         onConversationId?.(conv.conversationId);
 
-        if (!hasPending) {
-          // After interrupted cart/order mutations, reconcile authoritative cart and order reads.
-          const actionKind = reconcileOptions.actionKind ?? getState().lastUncertainActionKind;
-          if (actionKind && CART_MUTATING_ACTIONS.has(actionKind)) {
-            try {
-              const refreshedCart = await transport.cart(controller.signal);
-              if (isCurrent(opId)) {
-                const cur = getState();
-                const mergedCart =
-                  !cur.latestCart ||
-                  refreshedCart.id !== cur.latestCart.id ||
-                  refreshedCart.version >= cur.latestCart.version
-                    ? refreshedCart
-                    : cur.latestCart;
-                setState({ ...cur, latestCart: mergedCart });
-                onCartSnapshot?.(mergedCart, sessionGeneration);
-              }
-            } catch {
-              // Best-effort cart refresh must not hide recovered conversation state.
-            }
+        const targetTurnResolved =
+          !matchedTurn || matchedTurn.status === "done" || matchedTurn.status === "failed";
+        if (hasPending || !targetTurnResolved) {
+          setState({
+            ...guarded,
+            activeTurn: null,
+            prompt: null,
+            status: "unknown",
+            statusMessage:
+              "The original request is still pending or unresolved. Reconcile before continuing.",
+            lastUncertainRequestId: expectedRequestId ?? guarded.lastUncertainRequestId,
+            lastUncertainTurnId: expectedTurnId ?? matchedTurn?.turnId ?? guarded.lastUncertainTurnId,
+            lastUncertainOrderId: expectedOrderId ?? matchedTurn?.orderId ?? guarded.lastUncertainOrderId,
+            lastUncertainActionKind: actionKind ?? guarded.lastUncertainActionKind,
+          });
+          if (poll + 1 < maxPendingPolls) {
+            await sleep(pollDelayMs, controller.signal);
+            continue;
           }
-          const matchedTurn =
-            (expectedRequestIdForVerification
-              ? conv.turns.find((t) => t.requestId === expectedRequestIdForVerification)
-              : conv.turns.at(-1)) ?? null;
-          const resolvedOrderId = matchedTurn?.orderId ?? reconcileOptions.targetOrderId ?? null;
-          if (
-            resolvedOrderId &&
-            (matchedTurn?.orderId || (actionKind && ORDER_MUTATING_ACTIONS.has(actionKind)))
-          ) {
-            await reconcileOrderById(opId, resolvedOrderId, controller.signal);
-          }
+          keepRecoveryUnresolved(
+            "The original request is still unresolved. Reconcile before sending another request.",
+          );
           return;
         }
-        if (poll + 1 < maxPendingPolls) {
-          await sleep(pollDelayMs, controller.signal);
+
+        const resolvedOrderId = matchedTurn?.orderId ?? expectedOrderId ?? null;
+        const isPlacement =
+          actionKind === "first" || actionKind === "extra";
+        const placementMissingOrder =
+          isPlacement && matchedTurn?.status === "done" && resolvedOrderId === null;
+        const requiresCartRead =
+          actionKind !== null && CART_MUTATING_ACTIONS.has(actionKind);
+        const requiresOrderRead =
+          actionKind !== null && ORDER_MUTATING_ACTIONS.has(actionKind);
+        const requiresOrderId = requiresOrderRead && matchedTurn?.status === "done";
+
+        setState({
+          ...guarded,
+          activeTurn: null,
+          prompt: null,
+          status: "recovering",
+          statusMessage: "Verifying authoritative cart and order state…",
+          lastUncertainRequestId: expectedRequestId ?? guarded.lastUncertainRequestId,
+          lastUncertainTurnId: expectedTurnId ?? matchedTurn?.turnId ?? guarded.lastUncertainTurnId,
+          lastUncertainOrderId: resolvedOrderId ?? expectedOrderId,
+          lastUncertainActionKind: actionKind ?? guarded.lastUncertainActionKind,
+        });
+
+        if (placementMissingOrder || (requiresOrderId && !resolvedOrderId)) {
+          keepRecoveryUnresolved(
+            "The server confirmed this turn but did not identify its order. Reconcile before continuing.",
+          );
+          return;
         }
+
+        let reconciledCart: Cart | null = null;
+        if (requiresCartRead) {
+          const rawCart = await transport.cart(controller.signal);
+          if (!isCurrent(opId)) return;
+          const parsedCart = CartSchema.safeParse(rawCart);
+          if (!parsedCart.success) {
+            keepRecoveryUnresolved(
+              "The authoritative cart could not be verified. Reconcile before continuing.",
+            );
+            return;
+          }
+          const currentCart = getState().latestCart;
+          if (
+            currentCart?.id === parsedCart.data.id &&
+            parsedCart.data.version < currentCart.version
+          ) {
+            keepRecoveryUnresolved(
+              "The cart read is older than the last accepted cart snapshot. Reconcile before continuing.",
+            );
+            return;
+          }
+          if (
+            isPlacement &&
+            matchedTurn?.status === "done" &&
+            parsedCart.data.items.length > 0
+          ) {
+            keepRecoveryUnresolved(
+              "The placed order is not yet reflected by the authoritative cart. Reconcile before continuing.",
+            );
+            return;
+          }
+          reconciledCart = parsedCart.data;
+        }
+
+        if (requiresOrderRead && resolvedOrderId) {
+          const orderResolved = await reconcileOrderById(
+            opId,
+            resolvedOrderId,
+            controller.signal,
+          );
+          if (!isCurrent(opId)) return;
+          if (!orderResolved) {
+            keepRecoveryUnresolved(
+              "The relevant order could not be verified. Reconcile before continuing.",
+            );
+            return;
+          }
+        }
+
+        if (!isCurrent(opId)) return;
+        const currentState = getState();
+        const finalCart = reconciledCart ?? currentState.latestCart ?? guarded.latestCart;
+        const resolvedState = applyInvalidationGuard(
+          {
+            ...guarded,
+            latestCart: finalCart,
+            latestOrder: currentState.latestOrder ?? guarded.latestOrder,
+          },
+          reconcileOptions.startEpoch,
+        );
+        setState({
+          ...resolvedState,
+          status: resolvedState.status === "failed" ? "failed" : "recovered",
+          statusMessage:
+            resolvedState.status === "failed"
+              ? resolvedState.statusMessage
+              : "Recovered authoritative conversation and account state.",
+          lastUncertainRequestId: null,
+          lastUncertainTurnId: null,
+          lastUncertainOrderId: null,
+          lastUncertainActionKind: null,
+          lastSubmittedBeforeStarted: false,
+        });
+        if (finalCart) {
+          onCartSnapshot?.(finalCart, sessionGeneration);
+        }
+        return;
       }
+      keepRecoveryUnresolved(
+        "Could not verify the original request and account state. Reconcile before continuing.",
+      );
     } catch (err) {
       if (!isCurrent(opId) || isAbortedError(err)) return;
       const norm = normalizeError(err);
-      setState({
-        ...getState(),
-        activeTurn: null,
-        prompt: null,
-        status: "unknown",
-        statusMessage:
-          "Could not finish recovering conversation state. Use Reconcile before sending another request.",
-        lastError: {
-          code: norm.kind === "api" ? norm.code : "RECOVERY_FAILED",
-          message: norm.message,
-          retryable: true,
-        },
-        lastUncertainRequestId: requestId ?? getState().lastUncertainRequestId,
-      });
+      keepRecoveryUnresolved(
+        `Could not finish recovery (${norm.kind === "api" ? norm.code : "RECOVERY_FAILED"}). Reconcile before sending another request.`,
+      );
     } finally {
       if (activeAbort === controller) {
         activeAbort = null;
@@ -540,6 +714,10 @@ export function createChatController(options: ChatControllerOptions): ChatContro
             message: norm.message,
             retryable: false,
           },
+          lastUncertainRequestId: null,
+          lastUncertainTurnId: null,
+          lastUncertainOrderId: null,
+          lastUncertainActionKind: null,
           lastSubmittedBeforeStarted: false,
         });
         return { ok: false, preserveDraft: true, error: norm.message };
@@ -778,6 +956,10 @@ export function createChatController(options: ChatControllerOptions): ChatContro
         statusMessage:
           "Stopped waiting locally. This does not cancel or roll back server-side work — reconcile before submitting another request.",
         lastUncertainRequestId: pendingRequestId,
+        lastUncertainTurnId:
+          state.activeTurn?.turnId ?? state.lastUncertainTurnId,
+        lastUncertainOrderId:
+          state.activeTurn?.targetOrderId ?? state.lastUncertainOrderId,
         lastSubmittedBeforeStarted: lostBeforeStarted,
       });
     },
