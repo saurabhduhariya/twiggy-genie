@@ -11,6 +11,7 @@ import type { Pool } from "../db/pool.ts";
 import { errorHandler, forbidden, HttpError, unauthorized, unavailable } from "../http/errors.ts";
 import { requestRateLimit } from "../http/eval-rate.ts";
 import type { SettingsConfig } from "../http/settings.ts";
+import { Id } from "../http/contracts.ts";
 import { registerTools } from "./tools.ts";
 
 export function mcpRouter(pool: Pool | undefined, config: SettingsConfig) {
@@ -44,7 +45,15 @@ export function mcpRouter(pool: Pool | undefined, config: SettingsConfig) {
       credentials?.length === 1 ? /^Bearer ([^\s,]+)$/i.exec(credentials[0] ?? "")?.[1] : undefined;
     if (!bearer) throw unauthorized();
     if (!pool) throw unavailable();
-    const principal = await resolvePrincipal(pool, config.verify, bearer, "mcp");
+    const turnId = Id.safeParse(req.get("X-Genie-Turn"));
+    const principal = await resolvePrincipal(pool, config.verify, bearer, "mcp", turnId.data);
+    const callId = Id.safeParse(req.get("X-Genie-Call"));
+    const seq = req.get("X-Genie-Sequence");
+    const ingress =
+      principal.delegation && callId.success && seq && /^[1-8]$/.test(seq)
+        ? { callId: callId.data, seq: Number(seq) }
+        : undefined;
+    if (principal.delegation && !ingress) throw forbidden();
     requireScope(principal, "commerce");
     if (!principal.credentialId) throw forbidden();
     limit(principal.credentialId);
@@ -72,7 +81,7 @@ export function mcpRouter(pool: Pool | undefined, config: SettingsConfig) {
             logger: {},
           },
         );
-        registerTools(server, pool, principal, requestId, config);
+        registerTools(server, pool, principal, requestId, config, ingress);
         return server;
       },
       {

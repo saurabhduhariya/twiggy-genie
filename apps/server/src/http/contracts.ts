@@ -4,22 +4,25 @@ import { registerHooks } from "node:module";
 // Scope the temporary hook to this exact workspace module and dependency.
 const contractEntry = import.meta.resolve("@twiggy/contracts");
 const httpUrl = new URL("http.ts", contractEntry).href;
+const chatUrl = new URL("chat.ts", contractEntry).href;
 const commonUrl = new URL("common.ts", contractEntry).href;
 const common: typeof import("../../node_modules/@twiggy/contracts/src/common.ts") = await import(
   commonUrl
 );
 const hooks = registerHooks({
   resolve(specifier, context, nextResolve) {
-    return nextResolve(
-      context.parentURL === httpUrl && specifier === "./common" ? commonUrl : specifier,
-      context,
-    );
+    const sharedImport =
+      (context.parentURL === httpUrl || context.parentURL === chatUrl) && specifier === "./common";
+    const chatHttp = context.parentURL === chatUrl && specifier === "./http";
+    return nextResolve(sharedImport ? commonUrl : chatHttp ? httpUrl : specifier, context);
   },
 });
+export let chat: typeof import("../../node_modules/@twiggy/contracts/src/chat.ts");
 export let mcp: typeof import("../../node_modules/@twiggy/contracts/src/mcp.ts");
 let http: typeof import("../../node_modules/@twiggy/contracts/src/http.ts");
 try {
   http = await import(httpUrl);
+  chat = await import(chatUrl);
   mcp = await import(new URL("mcp.ts", contractEntry).href);
 } finally {
   hooks.deregister();

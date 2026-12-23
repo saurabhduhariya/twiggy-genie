@@ -84,17 +84,14 @@ export async function validateConfirmation(client: PoolClient, principal: Princi
   return { confirmation, current, cart };
 }
 
-// Only trusted server code can call the stage recorder. C16 must provide
-// authenticated controller event validation in its own transaction before
-// invoking stage recording for delegated credentials. Until then only the
-// verified web channel can record an explicit UI stage.
-async function recordStage(
+// Call only after validating the authenticated event in the current owner transaction.
+export async function recordStage(
   client: PoolClient,
   principal: Principal,
   confirmation: Confirmation,
   stage: ApprovalStage,
 ) {
-  if (principal.channel !== "web") throw forbidden();
+  if (principal.channel !== "web" && principal.channel !== "delegated") throw forbidden();
   const extraRequired = requiresExtra(confirmation.total_paise);
   if (
     (stage === "first" && confirmation.approved_at) ||
@@ -136,6 +133,29 @@ export async function placementApproval(
     if (!confirmation.approved_at)
       throw new HttpError(409, "APPROVAL_REQUIRED", "Explicit approval required");
     if (extraRequired && !confirmation.extra_at) throw highValueChallenge();
+    return "place";
+  }
+  if (principal.channel === "delegated") {
+    if (!confirmation.approved_at)
+      throw new HttpError(409, "APPROVAL_REQUIRED", "Explicit approval required");
+    if (extraRequired && !confirmation.extra_at) throw highValueChallenge();
+    const receipt = await client.query(
+      `SELECT a.turn_id FROM twiggy.genie_approvals a
+       JOIN twiggy.turns r ON (r.user_id,r.id)=(a.user_id,a.turn_id)
+       WHERE a.user_id=$1 AND a.conversation_id=$2 AND a.turn_id=$3 AND a.credential_id=$4
+         AND a.confirmation_id=$5 AND a.stage=$6 AND r.status='pending'
+         AND r.lease_until>clock_timestamp() AND r.placement_confirmation_id=a.confirmation_id`,
+      [
+        principal.userId,
+        principal.delegation?.conversationId,
+        principal.delegation?.turnId,
+        principal.credentialId,
+        confirmation.id,
+        extraRequired ? "extra" : "first",
+      ],
+    );
+    if (receipt.rowCount !== 1)
+      throw new HttpError(409, "APPROVAL_REQUIRED", "Explicit approval required");
     return "place";
   }
   if (principal.channel !== "eval" && principal.channel !== "external") throw forbidden();

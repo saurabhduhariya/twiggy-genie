@@ -10,12 +10,13 @@ export const tokenPrefixes = {
   delegated: "twig_del_",
 } as const;
 type OpaqueKind = "external" | "eval";
-type Channel = "web" | OpaqueKind;
+type Channel = "web" | "delegated" | OpaqueKind;
 export type Scope = "profile:read" | "profile:write" | "grants:manage" | "commerce" | "chat";
 const scopes: Record<Channel, readonly Scope[]> = {
   web: Object.freeze(["profile:read", "profile:write", "grants:manage", "commerce", "chat"]),
   eval: Object.freeze(["profile:read", "commerce"]),
   external: Object.freeze(["commerce"]),
+  delegated: Object.freeze(["commerce"]),
 };
 export type Principal = Readonly<{
   userId: string;
@@ -23,6 +24,7 @@ export type Principal = Readonly<{
   credentialId: string | null;
   scopes: readonly Scope[];
   expiresAt: number;
+  delegation?: Readonly<{ conversationId: string; turnId: string }> | undefined;
 }>;
 export const digestToken = (token: string) => createHash("sha256").update(token).digest();
 
@@ -50,6 +52,7 @@ export async function resolvePrincipal(
   verify: VerifyAccessToken | undefined,
   token: string,
   transport: "rest" | "mcp",
+  turnId?: string,
 ): Promise<Principal> {
   const opaque = (["external", "eval"] as const).find((kind) =>
     token.startsWith(tokenPrefixes[kind]),
@@ -70,7 +73,38 @@ export async function resolvePrincipal(
     if (opaque === "external" && transport === "rest") throw forbidden();
     return makePrincipal(row.user_id, opaque, row.id, row.expires_at);
   }
-  if (token.startsWith(tokenPrefixes.delegated)) throw unauthorized(); // Delegation begins in C16.
+  if (token.startsWith(tokenPrefixes.delegated)) {
+    if (
+      transport !== "mcp" ||
+      !turnId ||
+      !/^[A-Za-z0-9_-]{43}$/.test(token.slice(tokenPrefixes.delegated.length))
+    )
+      throw unauthorized();
+    const { rows } = await pool.query<{
+      id: string;
+      user_id: string;
+      conversation_id: string;
+      expires_at: Date;
+    }>(
+      `SELECT t.id,t.user_id,t.conversation_id,
+          least(t.expires_at,u.expires_at,r.lease_until) AS expires_at
+       FROM twiggy.tokens t
+       JOIN twiggy.users u ON u.id=t.user_id
+       JOIN twiggy.turns r ON (r.user_id,r.conversation_id,r.credential_id) =
+         (t.user_id,t.conversation_id,t.id)
+       JOIN twiggy.conversations c ON (c.user_id,c.id)=(r.user_id,r.conversation_id)
+       WHERE t.digest=$1 AND r.id=$2 AND t.kind='delegated' AND t.revoked_at IS NULL
+         AND least(t.expires_at,u.expires_at,r.lease_until)>clock_timestamp()
+         AND u.disabled_at IS NULL AND r.status='pending' AND c.version=r.base_version`,
+      [digestToken(token), turnId],
+    );
+    const row = rows[0];
+    if (!row) throw unauthorized();
+    return Object.freeze({
+      ...makePrincipal(row.user_id, "delegated", row.id, row.expires_at),
+      delegation: Object.freeze({ conversationId: row.conversation_id, turnId }),
+    });
+  }
   if (!verify) throw transport === "mcp" ? unauthorized() : unavailable();
   const identity = await verify(token);
   if (!Number.isFinite(identity.expiresAt.getTime()) || identity.expiresAt.getTime() <= Date.now())
@@ -108,12 +142,16 @@ export async function withOwner<T>(
     if (!locked.rowCount) throw unauthorized();
     const active = await client.query<{ active: boolean }>(
       `SELECT disabled_at IS NULL AND (expires_at IS NULL OR expires_at>clock_timestamp())
-       AND $2::timestamptz>clock_timestamp() AND kind=$3 AS active
+       AND $2::timestamptz>clock_timestamp() AND ($3::text IS NULL OR kind=$3) AS active
        FROM twiggy.users WHERE id=$1`,
       [
         principal.userId,
         new Date(principal.expiresAt),
-        principal.channel === "eval" ? "eval" : "registered",
+        principal.channel === "delegated"
+          ? null
+          : principal.channel === "eval"
+            ? "eval"
+            : "registered",
       ],
     );
     if (!active.rows[0]?.active) throw unauthorized();
@@ -124,6 +162,21 @@ export async function withOwner<T>(
         [principal.userId, principal.credentialId, principal.channel],
       );
       if (!credential.rowCount) throw unauthorized();
+    }
+    if (principal.channel === "delegated") {
+      const activeTurn = await client.query(
+        `SELECT r.id FROM twiggy.turns r
+         JOIN twiggy.conversations c ON (c.user_id,c.id)=(r.user_id,r.conversation_id)
+         WHERE r.user_id=$1 AND r.id=$2 AND r.conversation_id=$3 AND r.credential_id=$4
+         AND r.status='pending' AND r.lease_until>clock_timestamp() AND r.base_version=c.version`,
+        [
+          principal.userId,
+          principal.delegation?.turnId,
+          principal.delegation?.conversationId,
+          principal.credentialId,
+        ],
+      );
+      if (!activeTurn.rowCount) throw unauthorized();
     }
     return operation(client);
   });

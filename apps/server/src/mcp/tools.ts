@@ -11,6 +11,8 @@ import type { SettingsConfig } from "../http/settings.ts";
 import { placeOrder } from "../orders/checkout.ts";
 import { cancelOrder, getOrder } from "../orders/history.ts";
 import { previewOrder } from "../orders/preview.ts";
+import { admitGenieCall, finishGenieCall } from "./genie-ingress.ts";
+import type { GenieIngress } from "./genie-ingress.ts";
 import { deliverySummary, snakeCase } from "./projection.ts";
 
 const { mcpInputs: input, mcpOutputs: output } = mcp;
@@ -72,6 +74,7 @@ export function registerTools(
   principal: Principal,
   requestId: string,
   config: SettingsConfig,
+  ingress?: GenieIngress,
 ) {
   async function mutate(command: CartCommand) {
     await applyCartCommand(db, principal, command);
@@ -101,11 +104,19 @@ export function registerTools(
       },
       async (args: Args) => {
         let logical: Result;
+        let admitted = false;
+        let code: string | null = null;
+        const started = performance.now();
         let isError = false;
         try {
+          if (ingress) {
+            await admitGenieCall(db, principal, ingress, name, args);
+            admitted = true;
+          }
           logical = outputSchema.parse({ ok: true, data: snakeCase(await run(args)) });
         } catch (error) {
           const failure = error instanceof HttpError ? error : unavailable();
+          code = failure.code;
           isError = true;
           logical = outputSchema.parse({
             ok: false,
@@ -117,6 +128,14 @@ export function registerTools(
             },
           });
         }
+        if (ingress && admitted)
+          await finishGenieCall(
+            db,
+            principal,
+            ingress,
+            Math.min(35000, Math.floor(performance.now() - started)),
+            code,
+          );
         return {
           ...(isError ? { isError: true } : {}),
           structuredContent: logical,
