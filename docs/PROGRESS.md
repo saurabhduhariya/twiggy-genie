@@ -641,3 +641,16 @@ Verified recommendation and typed selection, explicit order, make-two, milder sa
 | Git integrity and protected paths | Pass |
 
 402 distinct tests passed. The Node native startup check caught a TypeScript parameter property unsupported by strip-only mode. The browser mock run also demonstrated that the health-only process must boot when local model settings exist without a runtime database. Both were corrected and the browser suite reran successfully. The abort test now tolerates reader cancellation after the known transport abort without changing assertions about receipt recovery or MCP ingress. Provider execution used scripts and a bounded stubbed adapter response. Live model performance and live registered Supabase verification remain unmeasured. Compiled smoke and hosted verification close the Phase 04 decision.
+
+## Phase 04 · hosted review gate
+
+C16 and C17 were published in one fast-forward of `feature/commerce-mcp`. The [exact C17 push workflow](https://github.com/saurabhduhariya/twiggy-genie/actions/runs/51376058262) completed successfully. Required [foundation](https://github.com/saurabhduhariya/twiggy-genie/actions/runs/51376058262/job/158733215949), [database](https://github.com/saurabhduhariya/twiggy-genie/actions/runs/51376058262/job/158733216341) and [Compose](https://github.com/saurabhduhariya/twiggy-genie/actions/runs/51376058262/job/158733216542) jobs passed. The database job ran the agent, MCP, API and PostgreSQL suites on the same tree.
+
+| Checkpoint | Published implementation commit | Decision |
+| --- | --- | --- |
+| C16 | `e9bb9ff7ed152d1d35455c15ff1bd15bd54a3cf3` | GO |
+| C17 and Phase 04 | `77bb093eecd361851aa843379afa1e6a18f652ab` | GO for review |
+
+On the C17 implementation, `pnpm smoke:phase02` passed compiled restart, recovery of contiguous events, cancellation and graceful shutdown. `pnpm smoke:mcp:local` covered both 2025-11-25 and 2026-07-28, with all twelve tools over loopback HTTP and a rejected checkout replay in each protocol. `pnpm smoke:mcp:inspector` used official Inspector CLI 2.15.0 on the same compiled commit and discovered twelve tools, read all 25 dishes for R001 and confirmed an empty evaluation cart in both protocol versions. Focused repeats passed 29 contract tests, 53 policy tests and the twenty-contender checkout test, all included in the 402 distinct test count.
+
+Genie make-two and milder swap matched `update_cart_item` and `swap_cart_item` records written at authenticated MCP ingress. A fresh ambiguous edit emitted one question. Quoted and repeated consent, stale references and a malformed tool result created no unintended order. When an actual placement committed and its response was lost, the receipt identified the finalized unknown turn, owner history held one order, and repeating the same request returned TURN_ALREADY_ACCEPTED without another placement. These results use scripted providers and disposable PostgreSQL. Gemini/Groq live quality and live registered Supabase remain unmeasured. Frozen contracts, original data, the frontend branch, prior migration checksums and lockfile were preserved. Stop at the Phase 04 review gate.
