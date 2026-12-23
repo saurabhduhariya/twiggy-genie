@@ -6,7 +6,8 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createApp } from "../../apps/server/src/main.ts";
 import { createPool, transaction } from "../../apps/server/src/db/pool.ts";
 import { migrate } from "../../apps/server/src/db/migrate.ts";
-import { resolvePrincipal } from "../../apps/server/src/auth/principal.ts";
+import { resolvePrincipal, withOwner } from "../../apps/server/src/auth/principal.ts";
+import { placementApproval, validateConfirmation } from "../../apps/server/src/orders/approval.ts";
 import { previewOrder, snapshotHash } from "../../apps/server/src/orders/preview.ts";
 import { assertDisposable, testTargets } from "../../ops/db/targets.ts";
 import { createPrivateSchemas } from "../../ops/db/bootstrap.ts";
@@ -218,4 +219,148 @@ describe("C10 preview", () => {
     );
     expect((await call(other, "/cart")).body.items).toEqual([]);
   });
+});
+
+const approve = (token: string, id: string, stage: string = "first") =>
+  call(token, `/confirmations/${id}/approve`, "POST", { stage });
+async function withPrice(pricePaise: number, fn: () => Promise<void>) {
+  const { rows } = await migration.query("SELECT price_paise FROM twiggy.dishes WHERE id='D0001'");
+  await migration.query("UPDATE twiggy.dishes SET price_paise=$1 WHERE id='D0001'", [pricePaise]);
+  try {
+    await fn();
+  } finally {
+    await migration.query("UPDATE twiggy.dishes SET price_paise=$1 WHERE id='D0001'", [
+      rows[0].price_paise,
+    ]);
+  }
+}
+describe("C11 approval", () => {
+  it("records one first stage and rejects duplicate or unnecessary extra", async () => {
+    const token = await registered();
+    await add(token);
+    const p = await preview(token);
+    error(await approve(token, p.confirmationId, "extra"), 409, "APPROVAL_STAGE_INVALID");
+    expect((await approve(token, p.confirmationId)).body).toEqual({
+      stage: "first",
+      requiresExtra: false,
+    });
+    expect((await confirmation(p.confirmationId)).approved_at).not.toBeNull();
+    error(await approve(token, p.confirmationId), 409, "APPROVAL_STAGE_INVALID");
+    error(await approve(token, p.confirmationId, "extra"), 409, "APPROVAL_STAGE_INVALID");
+  });
+  it.each([200000, 200001])(
+    "requires the correct distinct approval stages at %i paise",
+    async (total) => {
+      // Two lines make 200001 possible while preserving the per-unit schema bounds.
+      const original = (
+        await migration.query("SELECT price_paise FROM twiggy.dishes WHERE id='D0005'")
+      ).rows[0].price_paise;
+      await migration.query("UPDATE twiggy.dishes SET price_paise=$1 WHERE id='D0005'", [
+        total - 150000,
+      ]);
+      try {
+        await withPrice(75000, async () => {
+          const token = await registered();
+          await add(token, 2);
+          await add(token, 1, "D0005");
+          const p = await preview(token);
+          expect(p.cart.totalPaise).toBe(total);
+          expect(p.requiresExtra).toBe(total > 200000);
+          error(await approve(token, p.confirmationId, "extra"), 409, "APPROVAL_STAGE_INVALID");
+          expect((await approve(token, p.confirmationId)).status).toBe(200);
+          const extra = await approve(token, p.confirmationId, "extra");
+          if (total > 200000) {
+            expect(extra.body).toEqual({ stage: "extra", requiresExtra: true });
+            error(await approve(token, p.confirmationId, "extra"), 409, "APPROVAL_STAGE_INVALID");
+          } else error(extra, 409, "APPROVAL_STAGE_INVALID");
+        });
+      } finally {
+        await migration.query("UPDATE twiggy.dishes SET price_paise=$1 WHERE id='D0005'", [
+          original,
+        ]);
+      }
+    },
+  );
+  it("rejects changed cart, address, profile, expired and superseded previews", async () => {
+    const token = await registered();
+    await add(token);
+    let p = await preview(token);
+    await add(token);
+    error(await approve(token, p.confirmationId), 409, "CART_CHANGED");
+    p = await preview(token);
+    const profile = (await call(token, "/profile")).body;
+    expect((await call(token, "/profile", "PUT", { ...profile, budget: 2900 })).status).toBe(200);
+    error(await approve(token, p.confirmationId), 409, "CART_CHANGED");
+    p = await preview(token);
+    const { id, simulated: _simulated, ...address } = p.address;
+    expect(
+      (await call(token, `/addresses/${id}`, "PUT", { ...address, label: "Updated" })).status,
+    ).toBe(200);
+    error(await approve(token, p.confirmationId), 409, "CART_CHANGED");
+    p = await preview(token);
+    await migration.query(
+      "UPDATE twiggy.confirmations SET created_at=clock_timestamp()-interval '6 minutes',expires_at=clock_timestamp()-interval '1 minute' WHERE id=$1",
+      [p.confirmationId],
+    );
+    error(await approve(token, p.confirmationId), 409, "CONFIRMATION_EXPIRED");
+    p = await preview(token);
+    await preview(token);
+    error(await approve(token, p.confirmationId), 409, "CART_CHANGED");
+  });
+  it("denies foreign, wrong-channel, eval and fabricated controller approvals", async () => {
+    const token = await registered();
+    await add(token);
+    const p = await preview(token);
+    error(await approve(await registered(), p.confirmationId), 404, "CONFIRMATION_INVALID");
+    const e = await mint();
+    error(await approve(e, p.confirmationId), 403, "FORBIDDEN");
+    error(
+      await call(token, `/confirmations/${p.confirmationId}/approve`, "POST", {
+        stage: "first",
+        controller: true,
+      }),
+      400,
+      "INVALID_REQUEST",
+    );
+    const grant = await call(token, "/tokens", "POST", {});
+    const actor = await resolvePrincipal(runtime, undefined, grant.body.token, "mcp");
+    const external = await previewOrder(runtime, actor);
+    error(await approve(token, external.confirmationId), 404, "CONFIRMATION_INVALID");
+    expect((await confirmation(external.confirmationId)).approved_at).toBeNull();
+    error(
+      await call(token, `/confirmations/${external.confirmationId}/delegated-approve`, "POST", {
+        stage: "first",
+      }),
+      404,
+      "NOT_FOUND",
+    );
+  });
+});
+
+it("commits only first-stage host challenge even for a premature flag and denies another issuing credential", async () => {
+  const token = await registered();
+  await add(token, 6);
+  const first = await call(token, "/tokens", "POST", {});
+  const second = await call(token, "/tokens", "POST", {});
+  const actor = await resolvePrincipal(runtime, undefined, first.body.token, "mcp");
+  const wrong = await resolvePrincipal(runtime, undefined, second.body.token, "mcp");
+  const p = await previewOrder(runtime, actor);
+  await expect(
+    withOwner(runtime, wrong, (client) => validateConfirmation(client, wrong, p.confirmationId)),
+  ).rejects.toMatchObject({ code: "CONFIRMATION_INVALID" });
+  const attempt = (flag: boolean) =>
+    withOwner(runtime, actor, async (client) => {
+      const { confirmation: row } = await validateConfirmation(client, actor, p.confirmationId);
+      return placementApproval(client, actor, row, flag);
+    });
+  expect(await attempt(true)).toBe("challenge");
+  expect(await confirmation(p.confirmationId)).toMatchObject({ extra_at: null, consumed_at: null });
+  expect((await confirmation(p.confirmationId)).approved_at).not.toBeNull();
+  expect(await attempt(false)).toBe("challenge");
+  expect(await attempt(true)).toBe("place");
+  expect((await confirmation(p.confirmationId)).extra_at).toBeNull();
+  expect(
+    (await migration.query("SELECT id FROM twiggy.orders WHERE user_id=$1", [actor.userId]))
+      .rowCount,
+  ).toBe(0);
 });
