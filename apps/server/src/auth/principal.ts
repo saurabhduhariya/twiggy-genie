@@ -71,7 +71,7 @@ export async function resolvePrincipal(
     return makePrincipal(row.user_id, opaque, row.id, row.expires_at);
   }
   if (token.startsWith(tokenPrefixes.delegated)) throw unauthorized(); // Delegation begins in C16.
-  if (!verify) throw unavailable();
+  if (!verify) throw transport === "mcp" ? unauthorized() : unavailable();
   const identity = await verify(token);
   if (!Number.isFinite(identity.expiresAt.getTime()) || identity.expiresAt.getTime() <= Date.now())
     throw unauthorized();

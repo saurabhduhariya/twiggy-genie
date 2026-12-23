@@ -16,9 +16,11 @@ const hooks = registerHooks({
     );
   },
 });
+export let mcp: typeof import("../../node_modules/@twiggy/contracts/src/mcp.ts");
 let http: typeof import("../../node_modules/@twiggy/contracts/src/http.ts");
 try {
   http = await import(httpUrl);
+  mcp = await import(new URL("mcp.ts", contractEntry).href);
 } finally {
   hooks.deregister();
 }

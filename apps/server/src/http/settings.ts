@@ -8,7 +8,7 @@ import { resolvePrincipal } from "../auth/principal.ts";
 import type { Principal } from "../auth/principal.ts";
 import { issueGrant, listGrants, revokeGrant } from "../auth/grants.ts";
 import { EvalProfile, mintEvaluationToken } from "../auth/eval.ts";
-import { evaluationRateLimit } from "./eval-rate.ts";
+import { requestRateLimit } from "./eval-rate.ts";
 import { getMenu, search } from "../commerce/search.ts";
 import { applyCartCommand, getCart } from "../commerce/cart.ts";
 import type { CartCommand } from "../commerce/cart.ts";
@@ -102,7 +102,7 @@ export function settingsRouter(
     ...(publicOrigin ? [publicOrigin] : []),
   ]);
   const rates = new Map<string, number>();
-  const limitMint = evaluationRateLimit();
+  const limitMint = requestRateLimit(120);
   let rateWindow = 0;
   router.use((req, res, next) => {
     res.locals.requestId = randomUUID();

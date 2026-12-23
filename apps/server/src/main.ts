@@ -1,4 +1,5 @@
 import express from "express";
+import { mcpRouter } from "./mcp/transport.ts";
 import { createPool } from "./db/pool.ts";
 import type { Pool } from "./db/pool.ts";
 import { isReady } from "./db/readiness.ts";
@@ -25,6 +26,7 @@ export function createApp(
     const ready = await isReady(pool);
     res.status(ready ? 200 : 503).json({ status: ready ? "ready" : "unavailable" });
   });
+  app.use(mcpRouter(pool, settings));
   app.use("/api", settingsRouter(pool, settings, streams));
   return app;
 }

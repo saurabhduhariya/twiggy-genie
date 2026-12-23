@@ -27,7 +27,8 @@
     "test:api": "node --env-file-if-exists=.env.db node_modules/vitest/vitest.mjs run --no-file-parallelism tests/api",
     "test:race": "node --env-file-if-exists=.env.db node_modules/vitest/vitest.mjs run tests/api/checkout.test.ts -t 'twenty independent'",
     "test:checkout": "node --env-file-if-exists=.env.db node_modules/vitest/vitest.mjs run tests/api/checkout.test.ts",
-    "check:mcp": "node apps/server/src/checks/mcp.ts"
+    "check:mcp": "node apps/server/src/checks/mcp.ts",
+    "test:mcp": "node --env-file-if-exists=.env.db node_modules/vitest/vitest.mjs run --no-file-parallelism tests/mcp"
   },
   "devDependencies": {
     "@biomejs/biome": "2.6.11",
