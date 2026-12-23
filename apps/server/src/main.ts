@@ -1,4 +1,7 @@
 import express from "express";
+import { createGenie } from "./genie/controller.ts";
+import { providerFromEnv } from "./genie/provider.ts";
+import { createChatRoutes } from "./http/chat.ts";
 import { mcpRouter } from "./mcp/transport.ts";
 import { createPool } from "./db/pool.ts";
 import type { Pool } from "./db/pool.ts";
@@ -69,6 +72,20 @@ if (import.meta.main) {
   if (process.env.PUBLIC_ORIGIN) settings.publicOrigin = process.env.PUBLIC_ORIGIN;
   if (process.env.ALLOWED_ORIGINS)
     settings.allowedOrigins = process.env.ALLOWED_ORIGINS.split(",").map((value) => value.trim());
+  if (pool && process.env.MODEL_PROVIDER) {
+    if (!process.env.MCP_URL) throw new Error("Genie requires MCP_URL");
+    const provider = providerFromEnv(pool, process.env);
+    if (!provider) throw new Error("Genie model provider is unavailable");
+    const runnerSecret = settings.enableEval
+      ? process.env.EVAL_RUNNER_SECRET || undefined
+      : undefined;
+    if (runnerSecret !== undefined && !/^[!-~]{32,256}$/.test(runnerSecret))
+      throw new Error("Invalid EVAL_RUNNER_SECRET");
+    settings.chat = createChatRoutes(
+      createGenie(pool, process.env.MCP_URL, provider),
+      runnerSecret,
+    );
+  }
   const streams = createOrderStreams();
   const server = createApp(pool, settings, streams).listen(port, "127.0.0.1", () =>
     console.log(`Health endpoint listening on ${port}`),
@@ -81,7 +98,7 @@ if (import.meta.main) {
     // Stop scheduling first. Finish the current bounded batch and drain
     // existing HTTP requests before closing the database pool.
     const drained = new Promise<void>((resolve) => server.close(() => resolve()));
-    void Promise.all([drained, simulator?.stop(), streams.stop()])
+    void Promise.all([drained, simulator?.stop(), streams.stop(), settings.chat?.stop()])
       .then(() => pool?.end())
       .catch(() => console.error("Database shutdown failed"));
   };

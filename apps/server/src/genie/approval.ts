@@ -95,11 +95,16 @@ export function approvalController(pool: Pool) {
         ],
       );
       if (!receipt.rowCount) throw stageInvalid();
-      if (placement)
+      if (placement) {
         await client.query(
           "UPDATE twiggy.turns SET placement_confirmation_id=$3 WHERE user_id=$1 AND id=$2",
           [actor.userId, turn.id, confirmationId],
         );
+        await client.query(
+          "UPDATE twiggy.conversations SET state='Placing' WHERE user_id=$1 AND id=$2 AND version=$3",
+          [actor.userId, turn.conversationId, turn.version],
+        );
+      }
       return prompt.data;
     });
   };

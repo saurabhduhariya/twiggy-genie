@@ -1,11 +1,12 @@
 import { randomUUID } from "node:crypto";
+import { setTimeout as delay } from "node:timers/promises";
 import type { ChatActor } from "./actor.ts";
 import type { Pool } from "../db/pool.ts";
 import { chat, Id } from "../http/contracts.ts";
 import type { Cart, Limits, Order, Restaurant } from "../http/contracts.ts";
 import { HttpError } from "../http/errors.ts";
 import { approvalController, isAffirmative } from "./approval.ts";
-import { createMcpClient, ToolRejected } from "./client.ts";
+import { createMcpClient, ToolRejected, ToolThrottled } from "./client.ts";
 import type { ToolData, ToolName } from "./client.ts";
 import { createCredentialVault } from "./credentials.ts";
 import { normalize, validateIntent } from "./intent.ts";
@@ -27,6 +28,7 @@ type Decision = {
   prompt?: Prompt;
   orderId?: string | undefined;
   recommendationLimits?: Limits;
+  pendingQuantity?: number | undefined;
 };
 const readTools = new Set<ToolName>(["view_cart", "search_restaurants", "get_menu", "track_order"]);
 const changed = () => new HttpError(409, "CART_CHANGED", "Cart or checkout facts changed");
@@ -52,6 +54,7 @@ export function createGenie(pool: Pool, endpoint: string, provider: Provider) {
   ) {
     let calls = 0;
     let models = 0;
+    let usedRetry = false;
     let assistantText = "";
     let orderId = turn.context.orderId;
     let unknown = false;
@@ -74,7 +77,7 @@ export function createGenie(pool: Pool, endpoint: string, provider: Provider) {
       readSignal.throwIfAborted();
       const credential = await vault.bind(actor, turn.conversationId, turn.id);
       credentialId = credential.id;
-      async function tool<K extends ToolName>(name: K, args: unknown) {
+      async function attemptTool<K extends ToolName>(name: K, args: unknown) {
         readSignal.throwIfAborted();
         if (++calls > 8)
           throw new HttpError(409, "TOOL_BUDGET_EXCEEDED", "The turn reached its tool limit");
@@ -98,7 +101,11 @@ export function createGenie(pool: Pool, endpoint: string, provider: Provider) {
           );
         } catch (cause) {
           failure = cause;
-          if (!read && (!(cause instanceof ToolRejected) || cause.code === "UNAVAILABLE"))
+          if (
+            !read &&
+            !(cause instanceof ToolThrottled) &&
+            (!(cause instanceof ToolRejected) || cause.code === "UNAVAILABLE")
+          )
             unknown = true;
         }
         const trace = await store.trace(actor, turn, callId);
@@ -127,6 +134,29 @@ export function createGenie(pool: Pool, endpoint: string, provider: Provider) {
           );
         await store.assertActive(actor, turn, credential.id);
         return data;
+      }
+      async function tool<K extends ToolName>(name: K, args: unknown) {
+        try {
+          return await attemptTool(name, args);
+        } catch (error) {
+          const wait =
+            error instanceof ToolThrottled
+              ? error.delayMs
+              : error instanceof HttpError && error.code === "TOOL_TIMEOUT"
+                ? 0
+                : Infinity;
+          if (
+            !readTools.has(name) ||
+            usedRetry ||
+            calls >= 8 ||
+            readSignal.aborted ||
+            wait + 5200 >= turn.deadline - Date.now()
+          )
+            throw error;
+          usedRetry = true;
+          if (wait > 0) await delay(wait, undefined, { signal: readSignal });
+          return attemptTool(name, args);
+        }
       }
       async function model(operation: (signal: AbortSignal) => Promise<unknown>) {
         if (++models > 2) throw providerUnavailable();
@@ -175,7 +205,7 @@ export function createGenie(pool: Pool, endpoint: string, provider: Provider) {
         }
         const restaurant = verified ?? restaurantView((await menu(cart.restaurantId)).restaurant);
         const wire = await tool("preview_order", { expected_version: cart.version });
-        const preview = await present.preview(credential, turn.id, wire);
+        const preview = await present.preview(credential, turn.id, wire, restaurant);
         return {
           state: "Review",
           prompt: chat.FirstPrompt.parse({
@@ -219,7 +249,13 @@ export function createGenie(pool: Pool, endpoint: string, provider: Provider) {
           if (stage !== "first" && stage !== "extra" && stage !== "cancel") throw invalidApproval();
           const approved = await approve(actor, turn, credential, stage);
           if (approved.kind === "cancel") {
-            await showOrder(await tool("cancel_order", { order_id: approved.orderId }));
+            try {
+              await showOrder(await tool("cancel_order", { order_id: approved.orderId }));
+            } catch (error) {
+              if (error instanceof ToolRejected && error.code === "TOO_LATE")
+                await showOrder(await tool("track_order", { order_id: approved.orderId }));
+              throw error;
+            }
             return { state: "Tracking", orderId };
           }
           if (approved.kind === "first" && approved.preview.requiresExtra) {
@@ -242,6 +278,11 @@ export function createGenie(pool: Pool, endpoint: string, provider: Provider) {
           return { state: "Tracking", orderId };
         }
         if (action?.kind === "requestCancel") return requestCancel(action.orderId);
+        if (!action && /^track (?:my|this|the) order[.!]?$/i.test(text)) {
+          if (!orderId) return question("Which order would you like to track?");
+          await showOrder(await tool("track_order", { order_id: orderId }));
+          return { state: "Tracking", orderId };
+        }
         if (action) {
           let cart = await viewCart();
           if (!("cartVersion" in action) || cart.version !== action.cartVersion) throw changed();
@@ -315,6 +356,31 @@ export function createGenie(pool: Pool, endpoint: string, provider: Provider) {
         }
         if (/["“”'‘’].*(?:yes|confirm)|\b(?:yes|confirm)\b.*\b(?:and|then)\b/i.test(text))
           return question("What would you like to change or review?");
+        if (
+          active?.kind === "clarify" &&
+          turn.context.pendingQuantity &&
+          !/\b(?:add|buy|swap|order|remove|replace|cancel|find|track|confirm|yes|no)\b/i.test(text)
+        ) {
+          const cart = await viewCart();
+          const target = normalize(text).replace(/^the /, "");
+          const choices = cart.items.filter((line) => mentions(line.dish.name, target));
+          const selected = choices.length === 1 ? choices[0] : undefined;
+          if (!selected)
+            return {
+              ...question("Which cart item would you like to change?"),
+              pendingQuantity: turn.context.pendingQuantity,
+            };
+          const updated = cartView(
+            await tool("update_cart_item", {
+              expected_version: cart.version,
+              idempotency_key: randomUUID(),
+              dish_id: selected.dish.id,
+              quantity: turn.context.pendingQuantity,
+            }),
+          );
+          await publishCart(updated);
+          return review(updated);
+        }
         const offered = active?.kind === "recommend" ? active.candidates : [];
         const parsed = validateIntent(
           await model((signal) =>
@@ -352,7 +418,12 @@ export function createGenie(pool: Pool, endpoint: string, provider: Provider) {
           ? cart.items.filter(({ dish }) => mentions(dish.name, parsed.dish ?? ""))
           : cart.items;
         const line = lines.length === 1 ? lines[0] : undefined;
-        if (lineEdit && !line) return question("Which cart item would you like to change?");
+        if (lineEdit && !line) {
+          return {
+            ...question("Which cart item would you like to change?"),
+            pendingQuantity: parsed.intent === "quantity" ? parsed.qty : undefined,
+          };
+        }
         if (parsed.intent === "tighten" && !Object.keys(parsed.limits).length)
           return question("What limit would you like to make stricter?");
         if (
@@ -360,6 +431,22 @@ export function createGenie(pool: Pool, endpoint: string, provider: Provider) {
           ((!parsed.dish && !parsed.allowsChoice) || /\b(?:or|instead of|but not)\b/i.test(text))
         )
           return question("Which single dish would you like me to add?");
+        if (parsed.city && parsed.intent !== "browse") {
+          try {
+            await tool("search_restaurants", { city: parsed.city });
+          } catch (error) {
+            if (error instanceof ToolRejected && error.code === "WRONG_CITY")
+              return question(
+                "Which delivery city should I use? The cart uses your saved address.",
+              );
+            throw error;
+          }
+        }
+        if (lineEdit && line && parsed.restaurant) {
+          const merchant = restaurantView((await menu(line.dish.restaurantId)).restaurant);
+          if (!mentions(merchant.name, parsed.restaurant))
+            return question("Should I edit the dish at the restaurant already in your cart?");
+        }
         let updatedLimits = false;
         if (parsed.intent !== "browse" && Object.keys(parsed.limits).length) {
           if (
@@ -437,7 +524,7 @@ export function createGenie(pool: Pool, endpoint: string, provider: Provider) {
           cuisine: parsed.cuisine,
           quantity: parsed.qty ?? 1,
         });
-        const candidates: Candidate[] = result.restaurants
+        let candidates: Candidate[] = result.restaurants
           .flatMap((group) =>
             group.matches
               .filter(
@@ -458,6 +545,11 @@ export function createGenie(pool: Pool, endpoint: string, provider: Provider) {
               ),
           )
           .slice(0, 6);
+        if (parsed.intent === "order" && parsed.dish) {
+          const name = normalize(parsed.dish);
+          const exact = candidates.filter((candidate) => normalize(candidate.dish.name) === name);
+          if (exact.length) candidates = exact;
+        }
         if (!candidates.length) {
           await say("No eligible dish matched these filters in your delivery area.");
           return { state: updatedLimits ? "Editing" : "Browse" };
@@ -481,8 +573,8 @@ export function createGenie(pool: Pool, endpoint: string, provider: Provider) {
             await model((signal) =>
               provider.compose(
                 candidates.map(({ dish, restaurant }) => ({
-                  name: dish.name.slice(0, 80),
-                  merchant: restaurant.name.slice(0, 80),
+                  name: sanitized(dish.name).slice(0, 80),
+                  merchant: sanitized(restaurant.name).slice(0, 80),
                   totalPaise: dish.pricePaise * (parsed.qty ?? 1),
                   etaMinutes: dish.etaMinutes,
                 })),
@@ -521,6 +613,7 @@ export function createGenie(pool: Pool, endpoint: string, provider: Provider) {
         };
       }
       decision = await execute();
+      readSignal.throwIfAborted();
       await store.assertActive(actor, turn, credential.id);
     } catch (cause) {
       error = publicTurnError(cause, turn.input.requestId);
@@ -535,30 +628,33 @@ export function createGenie(pool: Pool, endpoint: string, provider: Provider) {
       prompt: decision.prompt,
       credentialId: decision.prompt ? credentialId : undefined,
       recommendationLimits: decision.recommendationLimits,
+      pendingQuantity: decision.pendingQuantity,
     };
     const outcome = unknown ? "unknown" : error ? "failed" : "done";
-    await store.finish(actor, turn, {
+    const final = await store.finish(actor, turn, {
       assistantText,
       error,
       status: outcome,
       state: decision.state,
       context,
     });
-    if (error) await emit({ type: "error", payload: error });
-    if (decision.prompt?.kind === "first" || decision.prompt?.kind === "extra")
-      await emit({ type: "preview", payload: { prompt: decision.prompt } });
-    if (decision.prompt?.kind === "clarify" || decision.prompt?.kind === "cancel")
-      await emit({ type: "question", payload: { prompt: decision.prompt } });
+    const prompt = final.context.prompt;
+    if (final.error) await emit({ type: "error", payload: final.error });
+    const checkout = prompt?.kind === "first" || prompt?.kind === "extra";
+    if (checkout) await emit({ type: "preview", payload: { prompt } });
+    if (prompt?.kind === "clarify" || prompt?.kind === "cancel")
+      await emit({ type: "question", payload: { prompt } });
     await emit({
       type: "done",
       payload: {
         conversationId: turn.conversationId,
         version: turn.version + 1,
-        state: decision.state,
-        outcome,
-        prompt: decision.prompt ?? null,
+        state: final.state,
+        outcome: final.status,
+        prompt: prompt ?? null,
       },
     });
+    if (checkout && disconnected.aborted) await store.discardUnsentReview(actor, turn, prompt.ref);
   }
   return { store, run, vault };
 }

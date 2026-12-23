@@ -21,7 +21,7 @@ export const snapshotHash = (snapshot: unknown) =>
 // Caller holds owner, cart and applicable confirmation locks.
 export async function checkoutState(
   client: PoolClient,
-  principal: Principal,
+  principal: Pick<Principal, "userId">,
   cart: Awaited<ReturnType<typeof lockCart>>,
 ) {
   const lines = await loadLines(client, principal.userId, cart.id);

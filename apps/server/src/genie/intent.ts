@@ -8,19 +8,33 @@ export const normalize = (value: string) =>
     .toLowerCase()
     .replace(/[^\p{L}\p{N}]+/gu, " ")
     .trim();
-const numberWords: Record<string, number> = {
-  one: 1,
-  two: 2,
-  three: 3,
-  four: 4,
-  five: 5,
-  six: 6,
-  seven: 7,
-  eight: 8,
-  nine: 9,
-  ten: 10,
-};
-const numeric = "(?:[0-9]+|one|two|three|four|five|six|seven|eight|nine|ten)";
+const units = ["one", "two", "three", "four", "five", "six", "seven", "eight", "nine"];
+const teens = [
+  "ten",
+  "eleven",
+  "twelve",
+  "thirteen",
+  "fourteen",
+  "fifteen",
+  "sixteen",
+  "seventeen",
+  "eighteen",
+  "nineteen",
+];
+const tens = ["twenty", "thirty", "forty"];
+const numberWords = new Map([
+  ...units.map((word, i) => [word, i + 1] as const),
+  ...teens.map((word, i) => [word, i + 10] as const),
+  ...tens.flatMap((word, i) => [
+    [word, (i + 2) * 10] as const,
+    ...units.map((unit, j) => [`${word} ${unit}`, (i + 2) * 10 + j + 1] as const),
+  ]),
+  ["fifty", 50] as const,
+]);
+const numeric = `(?:[0-9]+|${[...numberWords.keys()]
+  .sort((a, b) => b.length - a.length)
+  .join("|")
+  .replaceAll(" ", "[- ]")})`;
 const allergenAliases: ReadonlyArray<[RegExp, readonly Allergen[]]> = [
   [/\bpeanuts?\b|\bgroundnuts?\b/, ["peanut"]],
   [/\b(?:tree nuts?|almonds?|cashews?|walnuts?|pistachios?)\b/, ["tree_nut"]],
@@ -57,7 +71,11 @@ export function validateIntent(raw: unknown, text: string) {
     )
   )
     return clarify("Would you like to keep the current limits or review a cart reset in Settings?");
-  const cities = City.options.filter((city) => normalized.includes(city.toLowerCase()));
+  const cities = City.options.filter(
+    (city) =>
+      ` ${normalized} `.includes(` ${city.toLowerCase()} `) ||
+      (city === "Bengaluru" && /\bbangalore\b/.test(normalized)),
+  );
   if (cities.length > 1) return clarify("Which city should I use for delivery?");
   if (!cities.length && /\b(?:deliver(?:y)? (?:to|in)|located in)\b/.test(lower))
     return clarify("Which supported delivery city should I use?");
@@ -82,9 +100,11 @@ export function validateIntent(raw: unknown, text: string) {
   if (restriction.test(lower)) {
     if (/\b(?:not\s+allergic|no\s+allerg(?:y|ies)|except|unless)\b/.test(lower))
       return clarify("Which ingredients should I exclude for this order?");
-    const clauses = lower.matchAll(
-      /\b(?:allergic to|allerg(?:y|ies|ens?)(?: to)?|intolerant to|avoid|without|no|free of)\s+([^.!?;]+)|\b([a-z]+)-free\b/g,
-    );
+    const clauses = lower
+      .replace(/\bno more than\b/g, "at most")
+      .matchAll(
+        /\b(?:allergic to|allerg(?:y|ies|ens?)(?: to)?|intolerant to|avoid|without|no|free of)\s+([^.!?;]+)|\b([a-z]+)-free\b/g,
+      );
     const allergens = new Set<Allergen>();
     for (const clause of clauses) {
       const content =
@@ -119,7 +139,7 @@ export function validateIntent(raw: unknown, text: string) {
 
   const budgets = [
     ...lower.matchAll(
-      /\b(under|below|within|up to|at most|budget(?: of| is)?|max(?:imum)?)\s*(?:₹\s*|rs\.?\s*|inr\s*)?(\d+(?:\.\d{1,2})?)(?!\d|[.,]\d)(?!\s*(?:min(?:ute)?s?|hours?)\b)/g,
+      /\b(under|below|within|up to|at most|no more than|budget(?: of| is)?|max(?:imum)?)\s*(?:₹\s*|rs\.?\s*|inr\s*)?(\d+(?:\.\d{1,2})?)(?!\d|[.,]\d)(?!\s*(?:min(?:ute)?s?|hours?)\b)/g,
     ),
   ];
   if (budgets.length > 1 || (!budgets.length && /\bbudget\b|₹|\brs\.?\s*\d|\binr\b/.test(lower)))
@@ -140,6 +160,11 @@ export function validateIntent(raw: unknown, text: string) {
   if (eta[0]?.[2])
     limits.max_eta_minutes =
       Number(eta[0][2]) - (["under", "below"].includes(eta[0][1] ?? "") ? 1 : 0);
+  if (
+    limits.max_eta_minutes !== undefined &&
+    (limits.max_eta_minutes < 1 || limits.max_eta_minutes > 720)
+  )
+    return clarify("What delivery time from 1 to 720 minutes should I use?");
   if (/\b(?:no spice|not spicy|non[- ]spicy|no spicy food)\b/.test(lower)) limits.max_spice = 0;
   else if (/\b(?:mild|low spice)\b/.test(lower)) limits.max_spice = 2;
   else if (/\b(?:medium spice)\b/.test(lower)) limits.min_spice = limits.max_spice = 3;
@@ -163,34 +188,77 @@ export function validateIntent(raw: unknown, text: string) {
     return clarify("Which dish would you like to replace with a milder option?");
 
   const set = new RegExp(
-    `\\b(?:make (?:it|that)|set .+? to|change .+? to)\\s+(${numeric})\\b`,
+    `^(?:please\\s+)?(?:make (?:it|that)|(?:set|change) (.+?) to)\\s+(${numeric})(?:\\s+(?:portions?|servings?))?[.!]?$`,
   ).exec(lower);
-  const orderQty = new RegExp(`\\b(?:add|order|get|buy)\\s+(${numeric})\\b`).exec(lower);
-  const rawCount = set?.[1] ?? orderQty?.[1];
-  const qty = rawCount ? (numberWords[rawCount] ?? Number(rawCount)) : undefined;
+  const order = new RegExp(
+    `^(?:(?:please|can you|could you|i want to|i'd like to)\\s+)*(?:add|order|buy)\\s+(?:me\\s+)?(?:(${numeric})(?:\\s+(?:portions? of|servings? of))?\\s+)?(?:a |an |the )?(.+)$`,
+  ).exec(lower);
+  let allowsChoice = false;
+  const rawCount = set?.[2] ?? order?.[1];
+  const qty = rawCount
+    ? (numberWords.get(rawCount.replace("-", " ")) ?? Number(rawCount))
+    : undefined;
   if (qty !== undefined && (!Number.isSafeInteger(qty) || qty < 1 || qty > 50))
     return clarify("How many portions would you like, from 1 to 50?");
   if (
     /\b(?:do not|don't|don’t|never|without)\s+(?:add|order|buy|remove|swap|replace)\b/.test(lower)
   )
     return clarify("Would you like recommendations, or would you like to change your cart?");
-  if (
-    proposal.intent === "order" &&
-    !/^(?:(?:please|can you|could you)\s+)*(?:add|order|buy|get)\b/.test(lower)
-  )
-    return clarify("Which dish would you like to add to your cart?");
-  if (
-    proposal.intent === "order" &&
-    (proposal.dish?.text.match(/\d/) ||
-      (/\b(?:half|dozen|couple|double|portions?|servings?)\b/.test(lower) && !qty))
-  )
-    return clarify("How many portions would you like?");
-  if (proposal.intent === "quantity" && (!set || !qty))
-    return clarify("What total quantity should I set?");
-  if (proposal.intent === "remove" && !/^(?:please\s+)?(?:remove|delete)\b/.test(lower))
-    return clarify("Which cart item would you like to remove?");
-  if (proposal.intent === "swap" && !/^(?:please\s+)?(?:swap|replace)\b/.test(lower))
-    return clarify("Which cart item would you like to replace?");
+  let dish = proposal.dish?.text;
+  if (proposal.intent === "order") {
+    if (!order) return clarify("Which dish would you like to add to your cart?");
+    const target =
+      order[2]
+        ?.split(
+          /\s+(?:from|under|below|within|up to|at most|no more than|with delivery|delivered|in|without|avoid|allergic to|budget|please)\b|[,;.!?]/,
+        )[0]
+        ?.trim() ?? "";
+    allowsChoice = !dish && /^(?:something|anything|any dish)(?:\s|$)/.test(target);
+    if (/^(?:\d|half\b|dozen\b|couple\b|double\b)/.test(target))
+      return clarify("How many portions would you like?");
+    if (
+      /\b(?:and|or|instead of|but not)\b/.test(target) ||
+      (!allowsChoice && (!dish || !target || normalize(target) !== normalize(dish)))
+    )
+      return clarify("Which single dish would you like to add?");
+    const location = order[2]?.match(
+      /\bin\s+([^,;.!?]+?)(?=\s+(?:under|within|without|please)\b|[,;.!?]|$)/,
+    )?.[1];
+    if (
+      location &&
+      !/^\d+\s*(?:mins?|minutes?)$/.test(location) &&
+      !cities.some(
+        (city) =>
+          city.toLowerCase() === location || (city === "Bengaluru" && location === "bangalore"),
+      )
+    )
+      return clarify("Which supported delivery city should I use?");
+    if (/\bfrom\b/.test(order[2] ?? "") && !proposal.restaurant)
+      return clarify("Which restaurant should I order from?");
+    const from = order[2]?.match(
+      /\bfrom\s+([^,;.!?]+?)(?=\s+(?:under|within|in|without|please)\b|[,;.!?]|$)/,
+    )?.[1];
+    if (from && normalize(from) !== normalize(proposal.restaurant?.text ?? ""))
+      return clarify("Which restaurant should I order from?");
+  }
+  if (proposal.intent === "quantity") {
+    if (!set || !qty) return clarify("What total quantity should I set?");
+    dish = set[1]?.replace(/^the\s+/, "");
+  }
+  if (proposal.intent === "remove") {
+    const removal = /^(?:please\s+)?(?:remove|delete)\s+(?:the\s+)?([^.!?]+)[.!?]?$/.exec(lower);
+    if (!removal?.[1] || /\b(?:and|or)\b/.test(removal[1]))
+      return clarify("Which one cart item would you like to remove?");
+    dish = removal[1];
+  }
+  if (proposal.intent === "swap") {
+    const source = /^(?:please\s+)?(?:swap|replace)\s+(?:the\s+)?(.+?)\s+(?:for|with)\b/.exec(
+      lower,
+    );
+    if (!source?.[1] || /\b(?:and|or)\b/.test(source[1]))
+      return clarify("Which one cart item would you like to replace?");
+    dish = source[1];
+  }
   if (proposal.intent === "track" && !/\b(?:track|status|where)\b/.test(lower))
     return clarify("Which order would you like to track?");
   if (proposal.intent === "cancel" && !/^(?:please\s+)?cancel\b/.test(lower))
@@ -199,13 +267,13 @@ export function validateIntent(raw: unknown, text: string) {
     return clarify("Which dish or cuisine would you like, and in which city?");
   return {
     intent: proposal.intent,
-    dish: proposal.dish?.text,
+    dish,
     restaurant: proposal.restaurant?.text,
     cuisine: proposal.cuisine?.text,
     city: cities[0],
     limits,
     qty,
     lowerSpice: /\bless spicy\b/.test(lower),
-    allowsChoice: /\b(?:something|anything|any dish|you choose|surprise me)\b/.test(lower),
+    allowsChoice,
   } as const;
 }

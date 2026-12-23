@@ -19,6 +19,7 @@ import { cancelOrder, getOrder, listOrders } from "../orders/history.ts";
 import type { Clock } from "../orders/history.ts";
 import { approveOrder } from "../orders/approval.ts";
 import { previewOrder } from "../orders/preview.ts";
+import type { ChatRoutes } from "./chat.ts";
 import { DiscoveryQuery } from "./discovery-query.ts";
 import {
   addAddress,
@@ -72,6 +73,7 @@ export interface SettingsConfig {
   trustProxyHops?: number;
   publicOrigin?: string;
   allowedOrigins?: readonly string[];
+  chat?: ChatRoutes;
 }
 
 function originValue(value: string): string {
@@ -202,6 +204,8 @@ export function settingsRouter(
     res.locals.principal = principal;
     next();
   });
+
+  if (config.chat) router.use("/chat", config.chat.router);
 
   function route(
     operation: (req: Request, principal: Principal, db: Pool, res: Response) => Promise<unknown>,

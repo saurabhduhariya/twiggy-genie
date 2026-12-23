@@ -4,6 +4,7 @@ import { resolvePrincipal } from "../../apps/server/src/auth/principal.ts";
 import { authorizeChat } from "../../apps/server/src/genie/actor.ts";
 import type { ChatActor } from "../../apps/server/src/genie/actor.ts";
 import { createGenie } from "../../apps/server/src/genie/controller.ts";
+import { providerFromEnv } from "../../apps/server/src/genie/provider.ts";
 import { validateIntent } from "../../apps/server/src/genie/intent.ts";
 import { chat } from "../../apps/server/src/http/contracts.ts";
 import { connect, mint, rest } from "../mcp/client.ts";
@@ -297,4 +298,58 @@ it("grounds strict-under budgets, quantity and conservative nut exclusions", () 
   expect(validateIntent(proposal("browse"), "Find Jain and non-veg food")).toHaveProperty(
     "question",
   );
+});
+
+it("fences the delegated token when its source evaluation credential is revoked", async () => {
+  const actor = await authorize(await mint(db.base));
+  const genie = engine();
+  const reserved = await genie.store.reserve(actor, { requestId: randomUUID(), text: "Find food" });
+  const delegated = await genie.vault.bind(actor, reserved.conversationId, reserved.id);
+  await expect(
+    resolvePrincipal(db.runtime, undefined, delegated.bearer, "mcp", reserved.id),
+  ).resolves.toMatchObject({ channel: "delegated" });
+  await db.migration.query("UPDATE twiggy.tokens SET revoked_at=clock_timestamp() WHERE id=$1", [
+    actor.credentialId,
+  ]);
+  await expect(
+    resolvePrincipal(db.runtime, undefined, delegated.bearer, "mcp", reserved.id),
+  ).rejects.toMatchObject({ status: 401 });
+});
+
+it("reserves durable daily model budget and sends the constrained Groq payload without live generation", async () => {
+  let requests = 0;
+  const adapter = providerFromEnv(
+    db.runtime,
+    {
+      MODEL_PROVIDER: "groq",
+      MODEL_ID: "openai/gpt-oss-20b",
+      GROQ_API_KEY: "scripted-test-key",
+      CHAT_DAILY_TOKEN_CAP: "5000",
+      CHAT_DAILY_SPEND_MICROUSD: "1",
+      CHAT_INPUT_MICROUSD_PER_MILLION: "100",
+      CHAT_OUTPUT_MICROUSD_PER_MILLION: "100",
+    },
+    async (endpoint, options) => {
+      requests++;
+      expect(endpoint).toBe("https://api.groq.com/openai/v1/chat/completions");
+      expect(JSON.parse(String(options?.body))).toMatchObject({
+        model: "openai/gpt-oss-20b",
+        max_completion_tokens: 800,
+        response_format: { type: "json_schema", json_schema: { strict: true } },
+      });
+      return Response.json({
+        choices: [{ message: { content: JSON.stringify(proposal("browse")) } }],
+      });
+    },
+  );
+  if (!adapter) throw new Error("Missing provider adapter");
+  const context = { state: "Ready", dishes: [], question: null };
+  const signal = new AbortController().signal;
+  await expect(adapter.interpret("Find food", context, signal)).resolves.toMatchObject({
+    intent: "browse",
+  });
+  await expect(adapter.interpret("Find food", context, signal)).rejects.toMatchObject({
+    code: "PROVIDER_BUDGET_EXCEEDED",
+  });
+  expect(requests).toBe(1);
 });

@@ -113,6 +113,12 @@ In Inspector select **Streamable HTTP**, enter the absolute `$BASE/mcp` URL, and
 
 Set `MCP_URL` to the authorized absolute `/mcp` URL, then run `pnpm smoke:remote` to exercise a full simulated order and cancellation. The smoke mints a fresh Bengaluru evaluation identity via the same origin unless `MCP_API_BASE_URL` specifies a separate API origin. You can supply an authorized `MCP_EVAL_TOKEN` with an empty cart and enough budget for the edit sequence. `MCP_SMOKE_PROTOCOL` defaults to `2026-07-28` and also accepts `2025-11-25`. Non-loopback targets require HTTPS. Public TLS and live registered Auth verification remain release checks.
 
+### Run Genie chat locally
+
+Configure the server with the exact local `MCP_URL` (for example, `http://127.0.0.1:3000/mcp`), `MODEL_PROVIDER` (`gemini` or `groq`), `MODEL_ID`, the matching provider key, and the daily token and spend limits in `.env.example`. Provider prices and spend limits use millionths of a US dollar. Run `pnpm db:migrate` before starting the server. Registered chat uses the existing Supabase bearer. Evaluation chat requires `ENABLE_EVAL=true`, an evaluation bearer, and the separate `X-Eval-Runner-Secret` header. Keep that header in the authorized runner.
+
+Use `pnpm test:agent` for scripted-provider verification against disposable PostgreSQL and real chat and MCP HTTP sockets. The suite makes no calls to model providers.
+
 ### Read-only commerce discovery (Phase 01)
 
 With the server running against the seeded local PostgreSQL database and `ENABLE_EVAL=true`, set BASE to its local HTTP origin and TOKEN to a freshly minted evaluation credential. These authenticated endpoints are available for the token's selected city.

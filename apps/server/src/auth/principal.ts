@@ -95,7 +95,11 @@ export async function resolvePrincipal(
        JOIN twiggy.conversations c ON (c.user_id,c.id)=(r.user_id,r.conversation_id)
        WHERE t.digest=$1 AND r.id=$2 AND t.kind='delegated' AND t.revoked_at IS NULL
          AND least(t.expires_at,u.expires_at,r.lease_until)>clock_timestamp()
-         AND u.disabled_at IS NULL AND r.status='pending' AND c.version=r.base_version`,
+         AND u.disabled_at IS NULL AND r.status='pending' AND c.version=r.base_version
+         AND (u.kind='registered' AND r.source_credential_id IS NULL OR u.kind='eval' AND EXISTS (
+           SELECT 1 FROM twiggy.tokens source WHERE (source.user_id,source.id)=(r.user_id,r.source_credential_id)
+             AND source.kind='eval' AND source.revoked_at IS NULL AND source.expires_at>clock_timestamp()
+         ))`,
       [digestToken(token), turnId],
     );
     const row = rows[0];
@@ -168,7 +172,11 @@ export async function withOwner<T>(
         `SELECT r.id FROM twiggy.turns r
          JOIN twiggy.conversations c ON (c.user_id,c.id)=(r.user_id,r.conversation_id)
          WHERE r.user_id=$1 AND r.id=$2 AND r.conversation_id=$3 AND r.credential_id=$4
-         AND r.status='pending' AND r.lease_until>clock_timestamp() AND r.base_version=c.version`,
+         AND r.status='pending' AND r.lease_until>clock_timestamp() AND r.base_version=c.version
+           AND (r.source_credential_id IS NULL OR EXISTS (
+             SELECT 1 FROM twiggy.tokens source WHERE (source.user_id,source.id)=(r.user_id,r.source_credential_id)
+               AND source.kind='eval' AND source.revoked_at IS NULL AND source.expires_at>clock_timestamp()
+           ))`,
         [
           principal.userId,
           principal.delegation?.turnId,

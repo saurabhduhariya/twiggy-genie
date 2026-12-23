@@ -66,6 +66,14 @@ function parseResult<K extends ToolName>(name: K, raw: CallToolResult): ToolResu
   return parsed as ToolResult<K>;
 }
 
+export class ToolThrottled extends HttpError {
+  readonly delayMs: number;
+  constructor(delayMs: number) {
+    super(429, "RATE_LIMITED", "The tool is temporarily rate limited", true);
+    this.delayMs = delayMs;
+  }
+}
+
 export class ToolRejected extends HttpError {
   constructor(code: string, retryable: boolean) {
     super(409, code, "The tool rejected the request", retryable);
@@ -83,6 +91,7 @@ export function createMcpClient(endpoint: string, fetcher: FetchLike = fetch) {
     const input = mcp.mcpInputs[name].parse(args);
     const signal = AbortSignal.any([deadline, AbortSignal.timeout(4000)]);
     const version = "2026-07-28";
+    let retryAfter: number | undefined;
     const client = new Client(
       { name: "twiggy-genie-controller", version: "1.0.0" },
       { versionNegotiation: { mode: { pin: version } } },
@@ -90,14 +99,18 @@ export function createMcpClient(endpoint: string, fetcher: FetchLike = fetch) {
     const transport = new StreamableHTTPClientTransport(url, {
       fetch: async (resource, init) => {
         if (String(resource) !== url.href) throw new Error("Unexpected MCP endpoint");
-        return boundedResponse(
-          await fetcher(resource, {
-            ...init,
-            signal,
-            redirect: "error",
-          }),
-          1024 * 1024,
-        );
+        const response = await fetcher(resource, { ...init, signal, redirect: "error" });
+        if (response.status === 429) {
+          const header = response.headers.get("Retry-After");
+          const time =
+            header && /^\d{1,8}$/.test(header)
+              ? Number(header) * 1000
+              : header
+                ? Date.parse(header) - Date.now()
+                : Number.POSITIVE_INFINITY;
+          retryAfter = Number.isFinite(time) ? Math.max(0, time) : Number.POSITIVE_INFINITY;
+        }
+        return boundedResponse(response, 1024 * 1024);
       },
       requestInit: {
         headers: {
@@ -126,6 +139,7 @@ export function createMcpClient(endpoint: string, fetcher: FetchLike = fetch) {
       return result.data as ToolData<K>;
     } catch (error) {
       if (error instanceof ToolRejected) throw error;
+      if (retryAfter !== undefined) throw new ToolThrottled(retryAfter);
       throw new HttpError(
         503,
         signal.aborted ? "TOOL_TIMEOUT" : "TOOL_UNAVAILABLE",

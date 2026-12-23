@@ -32,13 +32,16 @@ export function presentation(pool: Pool) {
       credential: DelegatedCredential,
       turnId: string,
       wire: ToolData<"preview_order">,
+      verifiedMerchant: ReturnType<typeof Restaurant.parse>,
     ) {
       const actor = await principal(credential, turnId);
       return withOwner(pool, actor, async (client) => {
         const { current } = await validateConfirmation(client, actor, wire.confirmation_id);
         const cart = cartView(wire.cart);
+        const { lat: _lat, lng: _lng, ...snapshotMerchant } = current.snapshot.restaurant;
         if (
           !isDeepStrictEqual(current.cart, cart) ||
+          !isDeepStrictEqual(snapshotMerchant, verifiedMerchant) ||
           current.address.city !== wire.address.city ||
           current.address.simulated !== wire.address.simulated
         )

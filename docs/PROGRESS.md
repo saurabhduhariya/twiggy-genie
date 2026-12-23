@@ -622,3 +622,22 @@ Migration 005 adds owner-scoped conversations, turn leases, ingress evidence, ap
 Local focused verification passed `pnpm test:agent` (8 tests), including make-two, same-merchant milder swap, one-question ambiguity, tampered spans, fabricated provider authority, quoted consent, distinct high-value stages, owner isolation and restart credential rotation. An initial strict-under test exposed a comma parsing defect and passed after correction. Tool events matched calls written at actual MCP HTTP ingress. Migration 005 applied over the disposable 004 database, and `pnpm test:db` (66) exercised clean and upgrade migrations with checks of prior ledger entries and preserved records. `pnpm lint`, `pnpm typecheck`, `pnpm test` (152), `pnpm test:api` (110), `pnpm test:mcp` (46), `pnpm check:mcp`, `pnpm build` and `DATABASE_URL= pnpm test:web:mock` (4) passed. The initial sandboxed baseline could not spawn unzip, and the authorized local rerun passed. Frozen contracts, earlier migrations, dataset and frontend paths are preserved.
 
 C16 local checkpoint recorded. C17 adds the public chat routes and verifies recovery, stream behavior, registered access and the remaining adversarial cases before the Phase 04 exit decision. Live provider compatibility and quality have no execution evidence.
+
+## C17 · frozen chat routes and recovery
+
+Implements the exact frozen POST turns, GET conversation and GET request receipt routes. Registered Web and runner-authorized evaluation sessions share turn rules. Request IDs reserve receipts before streaming and are deduplicated before state checks. The server validates every outgoing frame, rechecks approval snapshots at finalization and restoration, and reconciles uncertain placement against the order linked to its confirmation. Pending turns have bounded leases. Expired or superseded turns cannot continue issuing tools. Recovery reads receipts and state without resubmitting mutations. An evaluation source token revoked during a turn fences its delegated MCP credential. Stored turn history omits private prompt references and credentials.
+
+Verified recommendation and typed selection, explicit order, make-two, milder same-merchant swap, one-question clarification, normal and high-value approval, exact ₹2,000 boundary, decline, cancellation, tracking, stale and expired prompt invalidation, profile allergen rejection, provider failure and timeout, malformed MCP output, tool timeout and a single safe read retry, lost started, interrupted edits, unknown placement, receipt deduplication, restart, and owner/source-token isolation. Chat SSE was validated with the unchanged browser schemas, including split UTF-8 writes. Calls in both agent suites matched the owner-bound evidence recorded at real MCP ingress. In the lost placement response test, recovery returned exactly one stored order and a repeated POST returned TURN_ALREADY_ACCEPTED. Registered Auth used a fixture verifier at the existing verification boundary.
+
+| Verification | Local result |
+| --- | --- |
+| Pinned Node 24.24.0, pnpm 12.30.1, frozen install | Pass |
+| `pnpm db:up`, `pnpm db:migrate --test`, `pnpm db:seed --test` twice | Pass, healthy local PostgreSQL and matching seed digests |
+| `pnpm lint`, `pnpm typecheck`, `pnpm build` | Pass |
+| `pnpm test`, `pnpm test:db`, `pnpm test:api`, `pnpm test:mcp` | 152, 66, 110 and 46 passed |
+| `pnpm test:checkout`, `pnpm test:simulator`, `pnpm test:sse` | 23, 10 and 17 passed, already included above |
+| `pnpm test:agent`, `DATABASE_URL= pnpm test:web:mock` | 24 and 4 passed |
+| Catalogue audit, `pnpm check:mcp`, `pnpm audit` | Original digests and SDK probe passed, no known vulnerabilities |
+| Git integrity and protected paths | Pass |
+
+402 distinct tests passed. The Node native startup check caught a TypeScript parameter property unsupported by strip-only mode. The browser mock run also demonstrated that the health-only process must boot when local model settings exist without a runtime database. Both were corrected and the browser suite reran successfully. The abort test now tolerates reader cancellation after the known transport abort without changing assertions about receipt recovery or MCP ingress. Provider execution used scripts and a bounded stubbed adapter response. Live model performance and live registered Supabase verification remain unmeasured. Compiled smoke and hosted verification close the Phase 04 decision.

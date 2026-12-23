@@ -5,6 +5,7 @@ import { withOwner } from "../auth/principal.ts";
 import type { Pool, PoolClient } from "../db/pool.ts";
 import { ApiError, Id, Limits, chat } from "../http/contracts.ts";
 import { HttpError, notFound, unavailable } from "../http/errors.ts";
+import { validateConfirmation } from "../orders/approval.ts";
 import type { CredentialVault } from "./credentials.ts";
 
 export type TurnInput = ReturnType<typeof chat.TurnInput.parse>;
@@ -18,6 +19,7 @@ const Context = z.strictObject({
   credentialId: Id.optional(),
   orderId: Id.optional(),
   recommendationLimits: Limits.optional(),
+  pendingQuantity: z.int().min(1).max(50).optional(),
 });
 export type Context = z.infer<typeof Context>;
 type Row = { id: string; version: string; state: State; context: unknown };
@@ -49,6 +51,7 @@ export function sanitized(text: string) {
   return text
     .replace(/twig_(?:ext|eval|del)_[A-Za-z0-9_-]+/g, "[credential removed]")
     .replace(/\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\b/g, "[credential removed]")
+    .replace(/\b[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\b/gi, "[reference removed]")
     .slice(0, 2000);
 }
 
@@ -102,12 +105,10 @@ export function createTurnStore(pool: Pool, vault: CredentialVault) {
     return { ...row, version: String(Number(row.version) + 1), state, context } satisfies Row;
   }
 
-  async function activePrompt(client: PoolClient, owner: string, row: Row) {
-    const context = Context.parse(row.context);
+  async function promptIsCurrent(client: PoolClient, owner: string, id: string, context: Context) {
     const prompt = context.prompt;
-    if (!prompt) return row;
     let valid = true;
-    if (prompt.kind === "first" || prompt.kind === "extra") {
+    if (prompt?.kind === "first" || prompt?.kind === "extra") {
       const binding = await client.query(
         `SELECT p.id FROM twiggy.confirmations p
          JOIN twiggy.tokens t ON (t.user_id,t.id)=(p.user_id,p.credential_id)
@@ -117,27 +118,49 @@ export function createTurnStore(pool: Pool, vault: CredentialVault) {
          WHERE p.user_id=$1 AND p.id=$2 AND p.credential_id=$3 AND t.conversation_id=$4
            AND p.expires_at>clock_timestamp() AND p.invalidated_at IS NULL AND p.consumed_at IS NULL
            AND t.expires_at>clock_timestamp() AND t.revoked_at IS NULL
+           AND (p.approved_at IS NOT NULL)=($5='extra') AND p.extra_at IS NULL
            AND p.cart_version=c.version AND p.profile_version=f.version
            AND p.address_version=a.version AND f.address_id=a.id AND a.archived_at IS NULL`,
-        [owner, prompt.preview.confirmationId, context.credentialId, row.id],
+        [owner, prompt.preview.confirmationId, context.credentialId, id, prompt.kind],
       );
       valid = Boolean(
-        context.credentialId && binding.rowCount && vault.has(owner, row.id, context.credentialId),
+        context.credentialId && binding.rowCount && vault.has(owner, id, context.credentialId),
       );
-    } else if (prompt.kind === "recommend") {
+      if (valid && context.credentialId) {
+        try {
+          await validateConfirmation(
+            client,
+            {
+              userId: owner,
+              channel: "delegated",
+              credentialId: context.credentialId,
+            },
+            prompt.preview.confirmationId,
+          );
+        } catch (error) {
+          if (!(error instanceof HttpError)) throw error;
+          valid = false;
+        }
+      }
+    } else if (prompt?.kind === "recommend") {
       const current = await client.query(
         "SELECT id FROM twiggy.carts WHERE user_id=$1 AND version=$2",
         [owner, prompt.cartVersion],
       );
       valid = Boolean(current.rowCount);
-    } else if (prompt.kind === "cancel") {
+    } else if (prompt?.kind === "cancel") {
       const current = await client.query(
         "SELECT id FROM twiggy.orders WHERE user_id=$1 AND id=$2 AND status IN ('PLACED','ACCEPTED')",
         [owner, prompt.orderId],
       );
       valid = Boolean(current.rowCount);
     }
-    if (valid) return row;
+    return valid;
+  }
+
+  async function activePrompt(client: PoolClient, owner: string, row: Row) {
+    const context = Context.parse(row.context);
+    if (await promptIsCurrent(client, owner, row.id, context)) return row;
     const state = stableState(row.state);
     const next = { orderId: context.orderId };
     const version = Number(row.version) + 1;
@@ -189,8 +212,8 @@ export function createTurnStore(pool: Pool, vault: CredentialVault) {
         const id = randomUUID();
         const stamp = await client.query<{ lease_until: Date }>(
           `INSERT INTO twiggy.turns
-           (id,user_id,conversation_id,request_id,request_hash,input,action,base_version,created_at,lease_until)
-           SELECT $1,$2,$3,$4,$5,$6,$7,$8,stamp,least(stamp+interval '35 seconds',$9::timestamptz)
+           (id,user_id,conversation_id,request_id,request_hash,input,action,base_version,created_at,lease_until,source_credential_id)
+           SELECT $1,$2,$3,$4,$5,$6,$7,$8,stamp,least(stamp+interval '35 seconds',$9::timestamptz),$10
            FROM (SELECT clock_timestamp() AS stamp) time WHERE $9::timestamptz>stamp RETURNING lease_until`,
           [
             id,
@@ -202,6 +225,7 @@ export function createTurnStore(pool: Pool, vault: CredentialVault) {
             input.action ?? null,
             version,
             new Date(actor.expiresAt),
+            actor.credentialId,
           ],
         );
         const accepted = stamp.rows[0];
@@ -258,28 +282,69 @@ export function createTurnStore(pool: Pool, vault: CredentialVault) {
 
     finish(actor: ChatActor, turn: Turn, finish: Finish) {
       return withOwner(pool, actor, async (client) => {
-        const status = await client.query(
+        const valid = await promptIsCurrent(
+          client,
+          actor.userId,
+          turn.conversationId,
+          finish.context,
+        );
+        const finalized: Finish = valid
+          ? finish
+          : {
+              ...finish,
+              status: "failed",
+              state: finish.context.orderId ? "Tracking" : "Editing",
+              context: { orderId: finish.context.orderId },
+              error: publicTurnError(
+                new HttpError(409, "CART_CHANGED", "Review is no longer current"),
+                turn.input.requestId,
+              ),
+            };
+        const status = await client.query<{ order_id: string | null }>(
           `UPDATE twiggy.turns AS r SET status=$3,result=$4,order_id=coalesce(
             (SELECT o.id FROM twiggy.orders o WHERE o.user_id=r.user_id AND o.confirmation_id=r.placement_confirmation_id),
             $5::uuid)
-           WHERE user_id=$1 AND id=$2 AND status='pending' AND lease_until>clock_timestamp()`,
+           WHERE user_id=$1 AND id=$2 AND status='pending' AND lease_until>clock_timestamp()
+           RETURNING order_id`,
           [
             actor.userId,
             turn.id,
-            finish.status,
-            Result.parse({ assistantText: finish.assistantText, error: finish.error }),
-            finish.context.orderId ?? null,
+            finalized.status,
+            Result.parse({ assistantText: finalized.assistantText, error: finalized.error }),
+            finalized.context.orderId ?? null,
           ],
         );
-        if (!status.rowCount) throw stale();
+        const updated = status.rows[0];
+        if (!updated) throw stale();
+        if (updated.order_id && finalized.status === "unknown") {
+          finalized.context = { orderId: updated.order_id };
+          finalized.state = "Tracking";
+        }
         await advance(
           client,
           actor.userId,
           turn.conversationId,
           turn.version,
-          finish.state,
-          finish.context,
+          finalized.state,
+          finalized.context,
         );
+        return finalized;
+      });
+    },
+
+    discardUnsentReview(actor: ChatActor, turn: Turn, ref: string) {
+      return withOwner(pool, actor, async (client) => {
+        const row = await conversation(client, actor.userId, turn.conversationId);
+        const current = Context.parse(row.context);
+        if (
+          Number(row.version) !== turn.version + 1 ||
+          current.prompt?.ref !== ref ||
+          (await pending(client, actor.userId, row.id))
+        )
+          return;
+        await advance(client, actor.userId, row.id, Number(row.version), stableState(row.state), {
+          orderId: current.orderId,
+        });
       });
     },
 

@@ -38,7 +38,11 @@ export const highValueChallenge = () =>
 
 // Shared validation for stage recording and placement. Owner/credential
 // revalidation takes place in withOwner before entering this operation.
-export async function validateConfirmation(client: PoolClient, principal: Principal, id: string) {
+export async function validateConfirmation(
+  client: PoolClient,
+  principal: Pick<Principal, "userId" | "channel" | "credentialId">,
+  id: string,
+) {
   const cart = await lockCart(client, principal.userId);
   await lockConfirmations(client, principal.userId, cart.id);
   const { rows } = await client.query<Confirmation>(

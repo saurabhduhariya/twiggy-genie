@@ -37,6 +37,7 @@ CREATE TABLE twiggy.turns (
   created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
   lease_until timestamptz NOT NULL,
   credential_id uuid,
+  source_credential_id uuid,
   placement_confirmation_id uuid,
   order_id uuid,
   CHECK (lease_until>created_at AND lease_until<=created_at+interval '35 seconds'),
@@ -47,6 +48,7 @@ CREATE TABLE twiggy.turns (
   FOREIGN KEY (user_id,conversation_id) REFERENCES twiggy.conversations(user_id,id) ON DELETE CASCADE,
   FOREIGN KEY (user_id,conversation_id,credential_id)
     REFERENCES twiggy.tokens(user_id,conversation_id,id),
+  FOREIGN KEY (user_id,source_credential_id) REFERENCES twiggy.tokens(user_id,id),
   FOREIGN KEY (user_id,placement_confirmation_id) REFERENCES twiggy.confirmations(user_id,id),
   FOREIGN KEY (user_id,order_id) REFERENCES twiggy.orders(user_id,id)
 );
@@ -54,6 +56,7 @@ CREATE UNIQUE INDEX turns_pending_conversation_idx ON twiggy.turns(conversation_
   WHERE status='pending';
 CREATE INDEX turns_history_idx ON twiggy.turns(user_id,conversation_id,created_at DESC,id);
 CREATE INDEX turns_credential_idx ON twiggy.turns(user_id,conversation_id,credential_id);
+CREATE INDEX turns_source_credential_idx ON twiggy.turns(user_id,source_credential_id);
 CREATE INDEX turns_placement_idx ON twiggy.turns(user_id,placement_confirmation_id);
 CREATE INDEX turns_order_idx ON twiggy.turns(user_id,order_id);
 
@@ -113,7 +116,7 @@ GRANT SELECT ON twiggy.conversations,twiggy.turns,twiggy.calls,twiggy.genie_appr
   twiggy.genie_daily_usage TO twiggy_runtime;
 GRANT INSERT (id,user_id) ON twiggy.conversations TO twiggy_runtime;
 GRANT UPDATE (state,context,version,confirmation_id,updated_at) ON twiggy.conversations TO twiggy_runtime;
-GRANT INSERT (id,user_id,conversation_id,request_id,request_hash,input,action,base_version,created_at,lease_until)
+GRANT INSERT (id,user_id,conversation_id,request_id,request_hash,input,action,base_version,created_at,lease_until,source_credential_id)
   ON twiggy.turns TO twiggy_runtime;
 GRANT UPDATE (status,result,credential_id,placement_confirmation_id,order_id)
   ON twiggy.turns TO twiggy_runtime;
