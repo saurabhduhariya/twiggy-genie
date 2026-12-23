@@ -55,6 +55,7 @@ pnpm db:seed
 pnpm db:seed
 pnpm test:db
 pnpm test:api
+pnpm test:mcp
 pnpm test:checkout
 pnpm test:race
 pnpm test:simulator
@@ -73,18 +74,44 @@ The bootstrap role administers local databases, the migration role owns the cata
 
 Read the [parallel gate](docs/parallel/PARALLEL-IMPLEMENTATION-PLAN.md) before the [Replit prompt](docs/parallel/REPLIT-STARTER-PROMPT.md). Import runtime schemas and inferred types from `@twiggy/contracts/browser` and `TwiggyTransport` from `@twiggy/contracts/port`. The `http` map holds browser REST paths relative to /api and validated, decoded inputs. The corresponding `operations` entries define positional argument tuples and outputs (one frame per stream result). Only development modules may import `@twiggy/contracts/fixtures`. Use createPlayback(scenarios.M06) for a fresh two-approval script, never to accept arbitrary orders. Scripts expect the exact actions in the [fixture catalogue](packages/contracts/src/fixtures/index.ts). Use exported now for the frozen fixture clock. M08gap deliberately injects a duplicate and gap.
 
-## Test access once deployed
+## Verify MCP locally
 
-Set `ENABLE_EVAL=true` in the server environment for judging or local evaluation. The default is disabled. Configure `TRUST_PROXY_HOPS` to match the trusted reverse proxy path when one is used (default zero). The public mint accepts the profile below without authentication and also accepts omitted budget. Evaluation credentials expire after 24 hours.
-
-Set BASE to the public HTTPS API origin. Each invocation creates a new isolated simulated customer.
+The server exposes bearer-authenticated Streamable HTTP at `/mcp`. It supports both the legacy initialization sequence (2025-11-25) and modern discovery (2026-07-28). From the workspace root, with the local Docker databases running:
 
 ```sh
-curl -fsS "$BASE/api/eval/token" -H 'Content-Type: application/json' \
-  -d '{"diet":"veg","allergens":["peanut"],"city":"Bengaluru","budget":500}'
+pnpm db:migrate --test
+pnpm db:seed --test
+pnpm test:mcp
+pnpm build
+pnpm smoke:mcp:local
 ```
 
-Copy the returned token privately. In MCP Inspector choose Streamable HTTP, URL `$BASE/mcp` (expand BASE), custom header `Authorization: Bearer <token>`. Connect, list tools, try get_menu with restaurant_id R001 and add_to_cart with dish_id D0001 and quantity 1. View, preview and read back the exact cart before asking for yes. Use the returned confirmation_id only after approval. See [tool contract](docs/05-MCP-CONTRACT.md). No real payments or delivery.
+The tests use SDK clients over real sockets and can recreate schemas only in the marked disposable database. The compiled smoke starts its own loopback server, mints a new evaluation identity for each protocol, calls all twelve tools, and reconciles one simulated placement and cancellation through REST. Output includes the discovered definitions, schema fingerprints, and sanitized tool outcomes.
+
+### MCP Inspector
+
+Use the verified [official Inspector CLI](https://github.com/modelcontextprotocol/inspector/blob/main/docs/cli-smoke-testing.md), version 2.15.0. This recipe needs the same seeded disposable DB and compiled server. It mints fresh bearers, holds each in a private temporary config, and emits a sanitized transcript of discovery, menu and cart reads over both protocols.
+
+```sh
+inspector_tools="$(mktemp -d)"
+npm install --prefix "$inspector_tools" --ignore-scripts --no-audit --no-fund @modelcontextprotocol/inspector@2.15.0
+MCP_INSPECTOR_BIN="$inspector_tools/node_modules/.bin/inspector" pnpm smoke:mcp:inspector
+```
+
+To connect Inspector interactively, run `ENABLE_EVAL=true pnpm dev:server` with a seeded development database or use an authorized public HTTPS API origin with evaluation enabled. Mint a fresh token from that same API. Evaluation tokens expire after 24 hours.
+
+```sh
+BASE=http://127.0.0.1:3000
+TOKEN="$(curl -fsS "$BASE/api/eval/token" -H 'Content-Type: application/json' \
+  -d '{"diet":"veg","allergens":["peanut"],"city":"Bengaluru","budget":500}' | jq -er .token)"
+npx --yes @modelcontextprotocol/inspector@2.15.0
+```
+
+In Inspector select **Streamable HTTP**, enter the absolute `$BASE/mcp` URL, and set the `Authorization` header to `Bearer <token>` using the token held in your shell. Keep the value private and unset `TOKEN` after use. Connect, list tools and try `get_menu` with `restaurant_id` set to `R001`. For ordering, show the exact preview and request explicit confirmation before calling `place_order`. For orders above ₹2,000, obtain a separate confirmation after the high-value challenge. See the [tool contract](docs/05-MCP-CONTRACT.md). All checkout is simulated.
+
+### Smoke against an explicit target
+
+Set `MCP_URL` to the authorized absolute `/mcp` URL, then run `pnpm smoke:remote` to exercise a full simulated order and cancellation. The smoke mints a fresh Bengaluru evaluation identity via the same origin unless `MCP_API_BASE_URL` specifies a separate API origin. You can supply an authorized `MCP_EVAL_TOKEN` with an empty cart and enough budget for the edit sequence. `MCP_SMOKE_PROTOCOL` defaults to `2026-07-28` and also accepts `2025-11-25`. Non-loopback targets require HTTPS. Public TLS and live registered Auth verification remain release checks.
 
 ### Read-only commerce discovery (Phase 01)
 

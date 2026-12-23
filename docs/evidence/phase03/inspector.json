@@ -1,0 +1,76 @@
+[
+  {
+    "inspectorVersion": "2.15.0",
+    "method": "Official MCP Inspector CLI",
+    "transport": "Streamable HTTP",
+    "endpoint": "http://127.0.0.1:37469/mcp",
+    "timestamp": "2026-12-23T15:22:33.381Z",
+    "implementation": "8dbf440709fe8fede75fa8449580566a330f1b52",
+    "protocol": "2025-11-25",
+    "tools": [
+      "add_to_cart",
+      "cancel_order",
+      "get_menu",
+      "place_order",
+      "preview_order",
+      "remove_cart_item",
+      "search_restaurants",
+      "set_cart_limits",
+      "swap_cart_item",
+      "track_order",
+      "update_cart_item",
+      "view_cart"
+    ],
+    "results": [
+      {
+        "name": "get_menu",
+        "ok": true,
+        "restaurant": "R001",
+        "dishCount": 25
+      },
+      {
+        "name": "view_cart",
+        "ok": true,
+        "items": 0,
+        "totalPaise": 0
+      }
+    ]
+  },
+  {
+    "inspectorVersion": "2.15.0",
+    "method": "Official MCP Inspector CLI",
+    "transport": "Streamable HTTP",
+    "endpoint": "http://127.0.0.1:37469/mcp",
+    "timestamp": "2026-12-23T15:22:35.377Z",
+    "implementation": "8dbf440709fe8fede75fa8449580566a330f1b52",
+    "protocol": "2026-07-28",
+    "tools": [
+      "add_to_cart",
+      "cancel_order",
+      "get_menu",
+      "place_order",
+      "preview_order",
+      "remove_cart_item",
+      "search_restaurants",
+      "set_cart_limits",
+      "swap_cart_item",
+      "track_order",
+      "update_cart_item",
+      "view_cart"
+    ],
+    "results": [
+      {
+        "name": "get_menu",
+        "ok": true,
+        "restaurant": "R001",
+        "dishCount": 25
+      },
+      {
+        "name": "view_cart",
+        "ok": true,
+        "items": 0,
+        "totalPaise": 0
+      }
+    ]
+  }
+]

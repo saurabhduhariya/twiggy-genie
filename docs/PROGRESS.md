@@ -588,3 +588,27 @@ Started on clean `feature/commerce-mcp` at `c8087afedb130e44391c7e3b3dc9613beab3
 Mounted twelve tools at `/mcp` using the SDK Node adapter and per-request server factory. The initially tested Node Streamable HTTP class alone did not serve the modern discovery handshake. The SDK's HTTP entry selects the legacy stateless Streamable HTTP transport or modern per-request transport and encodes the corresponding wire result. The adapter checks exact Host and configured Origin, validates bearer and scope each request, bounds authenticated traffic and caps MCP bodies at 256 KiB. Preview and order delivery expose city and simulation status. Checkout uses the existing owner-locked service and its credential binding, including the same-token eval REST/MCP channel.
 
 C14 focused verification passed `pnpm lint`, `pnpm typecheck`, `pnpm check:mcp`, and `pnpm test:mcp` (12). Socket coverage includes discovery and result parity for 2025-11-25 and 2026-07-28, all tool names and annotations, malformed requests, invalid/expired/revoked credentials, exact origin/host, method restrictions, size and rate limits, concurrent identity isolation and recovery after disconnect during a blocked read. The policy (53), checkout (23, included in API), DB (66) and API (110) regressions passed. Production build passed after aligning the new schema type import with the server's existing workspace dependency boundary. No existing contract, migration, dataset or frontend file changed. The twelve-tool workflow, Inspector and full Phase 03 verification follow in C15.
+
+## C15 · real MCP integration and Phase 03 review · 2026-12-23
+
+C14 focused gate **GO** at `8dbf440709fe8fede75fa8449580566a330f1b52`. C15 adds the SDK socket journey, strict schema snapshots, adversarial tests, and smoke commands without changing the server implementation verified at C14. Hosted database CI now runs `pnpm test:mcp`.
+
+Both 2025-11-25 and 2026-07-28 completed the twelve-tool workflow over actual sockets. REST reconciliation verified the authoritative cart, a single persisted order, cancellation and an empty final cart. Adversarial cases covered credential and owner binding, invalid approvals and overrides, four diets, seven allergens, eight injected catalogue rows, wrong city and closed restaurant, accumulated budget and idempotency, price/address/profile changes, exact ₹2,000 and ₹2,000.01 assertions, premature flags, twenty placement contenders, rollback and cancellation cutoff. The rate limiter and disconnect tests used real HTTP on loopback. No provider credentials were used.
+
+[Compiled SDK smoke](evidence/phase03/compiled-smoke.json) includes sanitized tool outcomes and the complete advertised definitions for both eras, with repeated schemas stored once. [Inspector evidence](evidence/phase03/inspector.json) records official Inspector CLI 2.15.0 using Streamable HTTP against the compiled local server, with fresh evaluation credentials in both eras. Each handshake discovered twelve tools, read all 25 dishes for R001 and read the clean zero-paise cart. `pnpm smoke:remote` rejected an unset endpoint and passed against explicitly configured loopback API and MCP URLs with both minted and supplied evaluation identities. [Reproduction commands](../README.md#verify-mcp-locally) cover local SDK, Inspector and explicit target runs.
+
+| Verification | Result |
+| --- | --- |
+| Pinned Node 24.24.0, pnpm 12.30.1, `pnpm install --frozen-lockfile` | Pass |
+| `pnpm db:up`, migrations and double seed for development and disposable DB | Pass, ledger current and both seeds reproduce the original digest |
+| `pnpm lint`, `pnpm typecheck`, `pnpm build` | Pass |
+| `pnpm test` | 152 passed, including 29 contract and 53 policy tests |
+| `pnpm test:db` | 66 passed, including 10 simulator tests |
+| `pnpm test:api` | 110 passed, including 23 checkout tests, the race selection and 17 SSE tests |
+| `pnpm test:mcp` | 46 passed, 12 transport and 34 integration |
+| `DATABASE_URL= pnpm test:web:mock` | 4 passed |
+| Catalogue audit, `pnpm check:mcp`, `pnpm audit` | Pass, original archive and normalized digest, official SDK probe, no known vulnerabilities |
+| `pnpm smoke:phase02` | Pass, compiled simulator restart, SSE replay, cancellation and graceful shutdown |
+| Git integrity and protected paths | Pass, original dataset, frozen contracts, migration 001–004 checksums, lockfile and frontend files preserved |
+
+**378 distinct automated tests passed.** Focused contract, policy, checkout, race, simulator and SSE runs are included in those counts. Agent and browser production E2E suites belong to later checkpoints. Phase 03 local exit criteria passed. Final C15 and Phase 03 review also require the hosted workflow on the published backend checkpoint. Public TLS smoke and positive live registered Supabase authentication remain release requirements. External host assertions cannot independently prove human presence.
