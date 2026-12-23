@@ -1,6 +1,6 @@
 # Twiggy Genie
 
-India AI Open, Round 2. Runnable development fixture shell, shared browser contracts, audited PostgreSQL catalogue, registered authentication, evaluation token mint, commerce discovery, transactional priced carts, secure checkout, order history and cancellation. The periodic simulator worker, order streams, MCP serving, live Genie, deployment and evaluation results are pending. See the [phase gate record](docs/PROGRESS.md) for verification status.
+India AI Open, Round 2. Runnable development fixture shell, shared browser contracts, audited PostgreSQL catalogue, registered authentication, evaluation token mint, commerce discovery, transactional priced carts, secure checkout, order history, cancellation, durable lifecycle simulation and authenticated order streams. MCP serving, live Genie, deployment and evaluation results are pending. See the [phase gate record](docs/PROGRESS.md) for verification status.
 
 Start with [architecture](ARCHITECTURE.md), [brief](docs/problem_breif.md), [catalogue audit](docs/01-DATASET-ANALYSIS.md), [coverage](docs/REQUIREMENTS-TRACEABILITY.md) and [phase gates](docs/13-IMPLEMENTATION-PLAN.md). [Progress](docs/PROGRESS.md) tracks blockers. The preliminary research is background.
 
@@ -57,6 +57,8 @@ pnpm test:db
 pnpm test:api
 pnpm test:checkout
 pnpm test:race
+pnpm test:simulator
+pnpm test:sse
 pnpm check:mcp
 node packages/catalogue/src/audit.ts
 ```
@@ -112,3 +114,14 @@ Mutation responses carry `X-Cart-Committed-Version` for the committed action rec
 ## Planned reproduction
 
 Follow [environment and scripts](docs/12-DEPLOYMENT.md), then [evaluation protocol](docs/10-EVALUATION-STRATEGY.md). Before submission publish measured results here with commit, model, failures, costs and report links. Public visibility and post-unlock creation remain release gates.
+
+### Verify compiled lifecycle recovery
+
+Build first, then run the opt-in Phase 02 smoke against the marker-authorized disposable PostgreSQL database.
+
+```sh
+pnpm build
+pnpm smoke:phase02
+```
+
+The smoke clears disposable identity/order data, launches the compiled server in explicit demo mode, observes the original ETA and durable lifecycle, stops the process across a scheduled milestone, restarts, reconnects with the last event cursor and verifies cancellation and shutdown. It takes about one minute. Normal simulation freezes each order's ETA-derived duration. DEMO_CLOCK=true freezes new orders at a 60-second duration independently of the original displayed ETA.

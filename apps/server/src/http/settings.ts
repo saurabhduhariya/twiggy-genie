@@ -12,6 +12,8 @@ import { evaluationRateLimit } from "./eval-rate.ts";
 import { getMenu, search } from "../commerce/search.ts";
 import { applyCartCommand, getCart } from "../commerce/cart.ts";
 import type { CartCommand } from "../commerce/cart.ts";
+import { eventCursor } from "../orders/events.ts";
+import type { OrderStreams } from "../orders/events.ts";
 import { placeOrder } from "../orders/checkout.ts";
 import { cancelOrder, getOrder, listOrders } from "../orders/history.ts";
 import type { Clock } from "../orders/history.ts";
@@ -88,7 +90,11 @@ function originValue(value: string): string {
   }
 }
 
-export function settingsRouter(pool: Pool | undefined, config: SettingsConfig = {}) {
+export function settingsRouter(
+  pool: Pool | undefined,
+  config: SettingsConfig,
+  streams: OrderStreams,
+) {
   const router = express.Router();
   const publicOrigin = config.publicOrigin ? originValue(config.publicOrigin) : undefined;
   const origins = new Set([
@@ -134,7 +140,10 @@ export function settingsRouter(pool: Pool | undefined, config: SettingsConfig = 
       res.set("Access-Control-Allow-Origin", origin).vary("Origin");
       if (req.method === "OPTIONS") {
         res.set("Access-Control-Allow-Methods", "GET, PUT, POST, PATCH, DELETE, OPTIONS");
-        res.set("Access-Control-Allow-Headers", "Authorization, Content-Type, Idempotency-Key");
+        res.set(
+          "Access-Control-Allow-Headers",
+          "Authorization, Content-Type, Idempotency-Key, Last-Event-ID",
+        );
         res.status(204).end();
         return;
       }
@@ -368,6 +377,18 @@ export function settingsRouter(pool: Pool | undefined, config: SettingsConfig = 
       return getOrder(db, p, parseInput(Id, req.params.id));
     }),
   );
+  router.get("/orders/:id/events", async (req, res) => {
+    noQuery(req);
+    noBody(req);
+    if (!pool) throw unavailable();
+    await streams.open(
+      pool,
+      res.locals.principal as Principal,
+      parseInput(Id, req.params.id),
+      eventCursor(req.headersDistinct["last-event-id"]),
+      res,
+    );
+  });
   router.post(
     "/orders/:id/cancel",
     route(async (req, p, db) => {

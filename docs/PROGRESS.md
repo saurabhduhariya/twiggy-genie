@@ -524,3 +524,47 @@ The 305 distinct local automated tests, compiled HTTP smoke, unchanged seed/data
 **Discovered and corrected defects.** Actual simultaneous worker/cancel at the PREPARING boundary exposed a PostgreSQL tuple-lock cycle: cancellation waited on the original order tuple while the worker's second UPDATE waited on cancellation. Observed pg_stat_activity showed mutual transaction-ID blockers and SQLSTATE 57014. Shared advanceDue now computes all elapsed offsets under the order lock, applies a single conditional status/next_due update and inserts every sequential intermediate event in the same transaction, preserving scheduled occurrence times and a single actual recording instant. Cancellation shares this operation. Synchronised regression waits until cancellation is actually blocked on the worker's order row before letting the worker advance. Also, termination of a checked-out pg connection between statements initially emitted an unhandled error. Transaction helper now tracks connection error, discards the dead client and fails safely without reporting success or replaying an uncertain commit. No schema or dependency change.
 
 pnpm lint and pnpm typecheck passed. pnpm test:simulator passed 10 PostgreSQL tests (normal/demo exact boundaries including one microsecond before, intermediate and startup restart catch-up, all scheduled/recorded timestamps, 53 due orders, independent SKIP LOCKED workers, synchronized cancel races at ACCEPTED/PREPARING, full batch trigger failure rollback, terminated database connection recovery, periodic nonoverlap and graceful stop). pnpm test:checkout passed all 23 C10–C12 regressions following the lifecycle correction. Simulator suite is included in test:db and hosted CI. Final full regression and actual compiled process restart smoke follow C18. Continue automatically.
+
+## C18 · authenticated durable order event stream · 2026-12-23
+
+**C18 local focused GO, Phase 02 final hosted gate pending.** C13 implementation checkpoint `dd904f4b36303e73bb6b7e04c5023fbfc7421cfb`. Owner resolved the prose discrepancy in the prompt in favor of the frozen `OrderEvent` contract and lifecycle/browser handoff: the SSE event name is literal `status`, with actual lifecycle state in data.status and id the decimal seq. No shared-contract revision.
+
+[Events service](../apps/server/src/orders/events.ts) and authenticated GET /api/orders/:id/events use the existing REST principal resolution, owner-locked credential rechecks, status/timeline projection from one PostgreSQL snapshot and frozen StatusEvent payload validation. Strict Last-Event-ID defaults to 0, rejects duplicates, malformed/noncanonical/unsafe integers and cursors above the persisted last sequence, before headers. Unknown and foreign orders share 404; no bearer query input. Reads scope the order to the owner, validate contiguous persisted seq and final status, replay after the cursor, poll once per second, and send heartbeat comments every 15 seconds. Terminal replay including the final cursor closes. CORS admits Last-Event-ID. SSE headers specify no-cache/no-transform and X-Accel-Buffering=no; no compression middleware. Four streams per owner, 100 per server plus existing request limits. Each polling transaction releases the connection before sleep or write; writes wait for drain up to five seconds. Disconnect/shutdown abort scheduling and write waits, close sockets and await bounded in-flight reads before pool shutdown. Temporary poll failure retries without emitting cached events and closes after three consecutive failures. Registered JWTs retain the documented expiry behavior; local owner disabled/expiry and opaque revocation are checked at each poll. Initial provider verification uses the existing Auth seam; no live account used.
+
+**Discovered and corrected defects.** Initial C18 suite passed 15/16; the duplicate-header raw HTTP test omitted Host, causing the Node HTTP parser to return a bare 400 before Express. Added required Host and proved the typed 400 from the cursor parser. Final review identified that a registered JWT might expire during a bounded timeline read after its owner check and before headers. Added expiry recheck before flushing headers and at replay-loop entry. New real PostgreSQL lock-wait regression proves a typed 401 before streaming headers. The selected new regression and complete final API rerun passed. No weakened assertions.
+
+### Phase 02 exit verification
+
+|Command|Actual result|
+|---|---|
+|pnpm install --frozen-lockfile|Pass, frozen lock current|
+|pnpm db:up|Pass, both configured PostgreSQL services healthy|
+|pnpm db:migrate|Pass, no-op, ledger 4|
+|pnpm db:seed twice with before/after snapshots|Pass, unchanged rows/xmin|
+|pnpm lint|Pass, 73 files, zero diagnostics|
+|pnpm typecheck|Pass|
+|pnpm test|152 passed|
+|pnpm test:contracts|29 passed, included in 152|
+|pnpm test:policy|53 passed, included in 152|
+|pnpm test:checkout|23 passed, included in API|
+|pnpm test:race|1 selected 20-contender case passed, included in checkout|
+|pnpm test:simulator|10 passed, included in DB|
+|pnpm test:sse|16 focused passed, added 1 focused expiry-race regression passed; all 17 included in final API|
+|pnpm test:db|66 passed, 4 files|
+|pnpm test:api|110 passed, 3 files, 0 failed/skipped|
+|pnpm build|Pass, production mock exclusion|
+|DATABASE_URL= pnpm test:web:mock|4 passed|
+|node packages/catalogue/src/audit.ts|Pass, original and normalized digests|
+|pnpm check:mcp|Pass, official SDK constructors|
+|pnpm audit|Pass, no known vulnerabilities|
+|git diff --check; git fsck --no-dangling; protected-path checks|Pass|
+
+**332 distinct automated tests passed** (152 unit/contract/policy + 66 DB + 110 API + 4 browser), all 305 prior plus 10 simulator and 17 SSE. [SSE suite](../tests/api/events.test.ts) uses actual HTTP sockets and actual PostgreSQL, including registered fixture and fresh eval streams, exact frozen envelope, order isolation, expired/revoked/disabled actors, duplicate and out-of-range cursors, CORS, disconnect and fresh server reconnect, production 15-second heartbeat, persisted live/terminal delivery, repeat cancel, four concurrent subscribers and enforced cap with reconnect slot release, real PostgreSQL query timeout recovery, missing-sequence rejection, low high-water-mark actual corked socket drain and five-second backpressure timeout, active-stream shutdown and pool release. The API suite includes all previous checkout, ₹2000/₹2000.01 stage and 20 independent placement-contender tests. Actual DB batch rollback and checkout rollback verified. Both new suites run in ordinary test:db/test:api hosted CI.
+
+Development catalogue row-plus-xmin SHA-256 unchanged on both seeds: restaurants `f53bb129fae54dd053a24cf311866f4f52ada38290ce1278abcb0dcc6f2f7085`, dishes `46f2f87c575cca6d8ba29314aba0a5db540baf1c6224ca8390041b30a4e3f049`. Original archive SHA-256 `c05d33d4d9099778d618b759b38c6c995690047e83b50cb12ba56ad35ce5c68f`, normalized `6d4928502cc1e0102a79a39062cc280e340b80c04438598f562dc77ece29a8fe`, 120/3000/40/430 counts. Frozen contracts, dataset, web/browser, original Java fixture, migration 001–004 bytes and lockfile match approved baseline. No new dependency, managed Supabase setting change, paid call, deployment or frontend change.
+
+### Compiled process smoke
+
+`pnpm build && pnpm smoke:phase02` passed twice against the guarded disposable database, including the exact final compiled server following the pre-header expiry correction. [Reproducible smoke](../tests/smoke/phase02.ts) starts the executable as a real child process with DEMO_CLOCK=true and fresh eval identities, with Supabase/provider configuration omitted. Eligible search chose D0769 for 12400 paise, original ETA 39 minutes. Preview and host-confirmed placement created one order, replay rejected and cart cleared. Authenticated SSE delivered seq 1 PLACED, seq 2 ACCEPTED and seq 3 PREPARING. Disconnected and stopped the actual server via SIGTERM while the order was PREPARING, remained offline across the 42-second milestone, restarted and supplied Last-Event-ID 3. Seq 4 OUT_FOR_DELIVERY and seq 5 DELIVERED arrived without a gap; stream closed and history/detail matched all persisted events. Scheduled offsets [0,6,15,42,60] seconds exactly; final smoke OUT_FOR_DELIVERY recorded 3.507911 seconds after its scheduled instant, proving restart recovery retained the scheduled occurred_at. Foreign-owner tracking returned 404. A separate eligible order emitted one CANCELLED event and repeat cancellation preserved it. A third open stream was interrupted by actual graceful process shutdown, with clean process exit. No bearer, confirmation or owner IDs printed. Ordinary ETA-derived timing independently tested with deterministic PostgreSQL clocks. No live registered account was used, positive live Supabase Auth remains a release verification item. External host human presence remains unverifiable per the approved protocol.
+
+**Local Phase 02 GO, pending exact hosted workflow.** All specified exit requirements pass locally: pricing/policy, five-minute single-use confirmations, ₹2000 stage boundary, atomic placement and rollback, twenty concurrent contenders/one order, restart-safe scheduled events and authenticated lossless reconnect. Publish C13 and C18 in a fast-forward only on feature/commerce-mcp, verify hosted jobs, record final Phase 02 review gate. C14 awaits separate authorization.

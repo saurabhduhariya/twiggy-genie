@@ -22,6 +22,8 @@
     "db:seed": "node --env-file-if-exists=.env.db ops/db/cli.ts seed",
     "test:db": "node --env-file-if-exists=.env.db node_modules/vitest/vitest.mjs run --no-file-parallelism tests/db",
     "test:simulator": "node --env-file-if-exists=.env.db node_modules/vitest/vitest.mjs run tests/db/simulator.test.ts",
+    "smoke:phase02": "node --env-file-if-exists=.env.db tests/smoke/phase02.ts",
+    "test:sse": "node --env-file-if-exists=.env.db node_modules/vitest/vitest.mjs run tests/api/events.test.ts",
     "test:api": "node --env-file-if-exists=.env.db node_modules/vitest/vitest.mjs run --no-file-parallelism tests/api",
     "test:race": "node --env-file-if-exists=.env.db node_modules/vitest/vitest.mjs run tests/api/checkout.test.ts -t 'twenty independent'",
     "test:checkout": "node --env-file-if-exists=.env.db node_modules/vitest/vitest.mjs run tests/api/checkout.test.ts",

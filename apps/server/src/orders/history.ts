@@ -2,7 +2,7 @@ import { z } from "zod";
 import { requireScope, withOwner } from "../auth/principal.ts";
 import type { Principal } from "../auth/principal.ts";
 import type { Pool, PoolClient } from "../db/pool.ts";
-import { Id, Order, OrderPage, OrderQuery, type Status } from "../http/contracts.ts";
+import { Id, Order, OrderPage, OrderQuery, StatusEvent, type Status } from "../http/contracts.ts";
 import { HttpError, notFound, unavailable } from "../http/errors.ts";
 
 // Preserve PostgreSQL microseconds for pagination and exact lifecycle cutoffs.
@@ -41,6 +41,28 @@ async function ownedOrder(client: PoolClient, userId: string, id: string, lock =
   return rows[0];
 }
 
+// One statement reads the owner-scoped status and durable event prefix from
+// the same PostgreSQL snapshot, even while a simulator transaction commits.
+export async function readOrderTimeline(client: PoolClient, userId: string, id: string) {
+  const { rows } = await client.query<{ status: Status; events: unknown }>(
+    `SELECT o.status, coalesce(jsonb_agg(jsonb_build_object('seq',e.seq,'status',e.status,
+       'occurredAt',to_char(e.occurred_at AT TIME ZONE 'UTC','${timeFormat}')) ORDER BY e.seq)
+       FILTER (WHERE e.seq IS NOT NULL),'[]'::jsonb) AS events
+     FROM twiggy.orders o LEFT JOIN twiggy.events e ON e.order_id=o.id
+     WHERE o.user_id=$1 AND o.id=$2 GROUP BY o.status`,
+    [userId, id],
+  );
+  const row = rows[0];
+  if (!row) throw notFound();
+  const events = StatusEvent.array().min(1).parse(row.events);
+  if (
+    events.some((event, index) => event.seq !== index + 1) ||
+    events.at(-1)?.status !== row.status
+  )
+    throw unavailable();
+  return { status: row.status, events };
+}
+
 async function projectOrder(client: PoolClient, row: OrderRow) {
   const { rows: items } = await client.query(
     `SELECT i.dish_id AS "dishId",i.name,i.qty AS quantity,i.unit_paise AS "unitPaise"
@@ -48,25 +70,17 @@ async function projectOrder(client: PoolClient, row: OrderRow) {
      WHERE o.user_id=$1 AND o.id=$2 ORDER BY i.dish_id`,
     [row.user_id, row.id],
   );
-  // Read status and timeline in the same SQL statement so a simulator
-  // transaction cannot expose a different persisted status than its events.
-  const { rows } = await client.query(
-    `SELECT o.status, jsonb_agg(jsonb_build_object('seq',e.seq,'status',e.status,
-       'occurredAt',to_char(e.occurred_at AT TIME ZONE 'UTC','${timeFormat}')) ORDER BY e.seq) AS events
-     FROM twiggy.orders o JOIN twiggy.events e ON e.order_id=o.id
-     WHERE o.user_id=$1 AND o.id=$2 GROUP BY o.status`,
-    [row.user_id, row.id],
-  );
+  const timeline = await readOrderTimeline(client, row.user_id, row.id);
   return Order.parse({
     id: row.id,
-    status: rows[0]?.status,
+    status: timeline.status,
     items,
     totalPaise: row.total_paise,
     restaurant: row.restaurant,
     delivery: row.delivery,
     etaMinutes: row.eta_minutes,
     placedAt: row.placed_at,
-    events: rows[0]?.events,
+    events: timeline.events,
   });
 }
 export async function readOrder(client: PoolClient, userId: string, id: string) {

@@ -4,10 +4,15 @@ import type { Pool } from "./db/pool.ts";
 import { isReady } from "./db/readiness.ts";
 import { settingsRouter } from "./http/settings.ts";
 import type { SettingsConfig } from "./http/settings.ts";
+import { createOrderStreams } from "./orders/events.ts";
 import { startSimulator } from "./worker/simulator.ts";
 import { supabaseVerifier } from "./auth/supabase.ts";
 
-export function createApp(pool?: Pool, settings: SettingsConfig = {}) {
+export function createApp(
+  pool?: Pool,
+  settings: SettingsConfig = {},
+  streams = createOrderStreams(),
+) {
   const app = express();
   app.disable("x-powered-by");
   if (settings.trustProxyHops !== undefined) {
@@ -20,7 +25,7 @@ export function createApp(pool?: Pool, settings: SettingsConfig = {}) {
     const ready = await isReady(pool);
     res.status(ready ? 200 : 503).json({ status: ready ? "ready" : "unavailable" });
   });
-  app.use("/api", settingsRouter(pool, settings));
+  app.use("/api", settingsRouter(pool, settings, streams));
   return app;
 }
 
@@ -62,7 +67,8 @@ if (import.meta.main) {
   if (process.env.PUBLIC_ORIGIN) settings.publicOrigin = process.env.PUBLIC_ORIGIN;
   if (process.env.ALLOWED_ORIGINS)
     settings.allowedOrigins = process.env.ALLOWED_ORIGINS.split(",").map((value) => value.trim());
-  const server = createApp(pool, settings).listen(port, "127.0.0.1", () =>
+  const streams = createOrderStreams();
+  const server = createApp(pool, settings, streams).listen(port, "127.0.0.1", () =>
     console.log(`Health endpoint listening on ${port}`),
   );
   const simulator = pool ? startSimulator(pool) : undefined;
@@ -73,7 +79,7 @@ if (import.meta.main) {
     // Stop scheduling first. Finish the current bounded batch and drain
     // existing HTTP requests before closing the database pool.
     const drained = new Promise<void>((resolve) => server.close(() => resolve()));
-    void Promise.all([drained, simulator?.stop()])
+    void Promise.all([drained, simulator?.stop(), streams.stop()])
       .then(() => pool?.end())
       .catch(() => console.error("Database shutdown failed"));
   };
