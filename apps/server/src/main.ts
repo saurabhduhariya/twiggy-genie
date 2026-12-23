@@ -4,6 +4,7 @@ import type { Pool } from "./db/pool.ts";
 import { isReady } from "./db/readiness.ts";
 import { settingsRouter } from "./http/settings.ts";
 import type { SettingsConfig } from "./http/settings.ts";
+import { startSimulator } from "./worker/simulator.ts";
 import { supabaseVerifier } from "./auth/supabase.ts";
 
 export function createApp(pool?: Pool, settings: SettingsConfig = {}) {
@@ -64,10 +65,17 @@ if (import.meta.main) {
   const server = createApp(pool, settings).listen(port, "127.0.0.1", () =>
     console.log(`Health endpoint listening on ${port}`),
   );
+  const simulator = pool ? startSimulator(pool) : undefined;
+  let stopping = false;
   const shutdown = () => {
-    server.close(() => {
-      void pool?.end().catch(() => console.error("Database shutdown failed"));
-    });
+    if (stopping) return;
+    stopping = true;
+    // Stop scheduling first. Finish the current bounded batch and drain
+    // existing HTTP requests before closing the database pool.
+    const drained = new Promise<void>((resolve) => server.close(() => resolve()));
+    void Promise.all([drained, simulator?.stop()])
+      .then(() => pool?.end())
+      .catch(() => console.error("Database shutdown failed"));
   };
   process.once("SIGTERM", shutdown);
   process.once("SIGINT", shutdown);

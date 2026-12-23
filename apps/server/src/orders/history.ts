@@ -10,16 +10,18 @@ const timeFormat = 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"';
 const placedAt = `to_char(placed_at AT TIME ZONE 'UTC','${timeFormat}')`;
 const columns = `id,user_id,status,total_paise,delivery,restaurant,eta_minutes,
   ${placedAt} AS placed_at,duration_seconds`;
-export type OrderRow = {
+export type LifecycleOrder = {
   id: string;
   user_id: string;
   status: Status;
+  duration_seconds: number;
+};
+export type OrderRow = LifecycleOrder & {
   total_paise: number;
   delivery: unknown;
   restaurant: unknown;
   eta_minutes: number;
   placed_at: string;
-  duration_seconds: number;
 };
 export type Clock = (client: PoolClient) => Promise<string>;
 export const databaseClock: Clock = async (client) => {
@@ -46,7 +48,7 @@ async function projectOrder(client: PoolClient, row: OrderRow) {
      WHERE o.user_id=$1 AND o.id=$2 ORDER BY i.dish_id`,
     [row.user_id, row.id],
   );
-  // Read status and timeline in the same SQL statement so a future simulator
+  // Read status and timeline in the same SQL statement so a simulator
   // transaction cannot expose a different persisted status than its events.
   const { rows } = await client.query(
     `SELECT o.status, jsonb_agg(jsonb_build_object('seq',e.seq,'status',e.status,
@@ -127,59 +129,61 @@ export const milestoneSeconds = (duration: number, percent: number) =>
   Math.ceil((duration * percent) / 100);
 
 // Caller holds the order's row lock. Persist scheduled occurred_at and the
-// single catch-up instant as recorded_at. C13 can reuse this operation.
+// single catch-up instant as recorded_at. Shared by cancellation and the worker.
 export async function advanceDue(
   client: PoolClient,
-  order: OrderRow,
+  order: LifecycleOrder,
   now: string,
 ): Promise<Status> {
   if (order.status === "CANCELLED" || order.status === "DELIVERED") return order.status;
-  let status: Status = order.status;
-  for (const [index, milestone] of milestones.entries()) {
-    const previous = index === 0 ? "PLACED" : milestones[index - 1]?.status;
-    if (status !== previous) continue;
-    const next = milestones[index + 1];
-    const seconds = milestoneSeconds(order.duration_seconds, milestone.fraction);
-    const { rows: due } = await client.query<{ due: boolean; consistent: boolean }>(
-      `SELECT next_due<=$3::timestamptz AS due,
-       next_due=placed_at+make_interval(secs=>$4) AS consistent
-       FROM twiggy.orders WHERE user_id=$1 AND id=$2 AND status=$5`,
-      [order.user_id, order.id, now, seconds, status],
-    );
-    if (!due[0]?.consistent) throw unavailable();
-    if (!due[0].due) break;
-    const updated = await client.query(
-      `UPDATE twiggy.orders SET status=$4,
+  const start =
+    order.status === "PLACED"
+      ? 0
+      : milestones.findIndex((milestone) => milestone.status === order.status) + 1;
+  const pending = milestones.slice(start);
+  const offsets = pending.map((milestone) =>
+    milestoneSeconds(order.duration_seconds, milestone.fraction),
+  );
+  const { rows } = await client.query<{ consistent: boolean; elapsed: number }>(
+    `SELECT next_due=placed_at+make_interval(secs=>$4) AS consistent,
+       (SELECT count(*)::int FROM unnest($5::integer[]) AS step(seconds)
+        WHERE placed_at+make_interval(secs=>step.seconds)<=$3::timestamptz) AS elapsed
+     FROM twiggy.orders WHERE user_id=$1 AND id=$2 AND status=$6`,
+    [order.user_id, order.id, now, offsets[0], offsets, order.status],
+  );
+  const due = rows[0];
+  if (!due?.consistent) throw unavailable();
+  if (!due.elapsed) return order.status;
+  const elapsed = pending.slice(0, due.elapsed);
+  const final = elapsed.at(-1);
+  if (!final) throw unavailable();
+  // One row update per catch-up avoids a PostgreSQL tuple-lock cycle when a
+  // cancellation waits on the original tuple while the worker advances more
+  // than one edge. Every intermediate event is still inserted atomically.
+  const updated = await client.query(
+    `UPDATE twiggy.orders SET status=$4,
        next_due=CASE WHEN $5::integer IS NULL THEN NULL ELSE placed_at+make_interval(secs=>$5) END
-       WHERE user_id=$1 AND id=$2 AND status=$3 AND next_due<=$6::timestamptz
-       RETURNING id`,
-      [
-        order.user_id,
-        order.id,
-        status,
-        milestone.status,
-        next ? milestoneSeconds(order.duration_seconds, next.fraction) : null,
-        now,
-      ],
-    );
-    if (updated.rowCount !== 1) throw unavailable();
-    const inserted = await client.query(
-      `INSERT INTO twiggy.events(order_id,seq,status,occurred_at,recorded_at)
-       SELECT id,$3,$4,placed_at+make_interval(secs=>$5),$6::timestamptz
-       FROM twiggy.orders WHERE user_id=$1 AND id=$2`,
-      [
-        order.user_id,
-        order.id,
-        index + 2,
-        milestone.status,
-        milestoneSeconds(order.duration_seconds, milestone.fraction),
-        now,
-      ],
-    );
-    if (inserted.rowCount !== 1) throw unavailable();
-    status = milestone.status;
-  }
-  return status;
+     WHERE user_id=$1 AND id=$2 AND status=$3 AND next_due<=$6::timestamptz RETURNING id`,
+    [order.user_id, order.id, order.status, final.status, offsets[due.elapsed] ?? null, now],
+  );
+  if (updated.rowCount !== 1) throw unavailable();
+  const inserted = await client.query(
+    `INSERT INTO twiggy.events(order_id,seq,status,occurred_at,recorded_at)
+     SELECT o.id,$3+step.ordinality::int,step.status,
+       o.placed_at+make_interval(secs=>step.seconds),$4::timestamptz
+     FROM twiggy.orders o CROSS JOIN unnest($5::text[],$6::integer[]) WITH ORDINALITY AS step(status,seconds,ordinality)
+     WHERE o.user_id=$1 AND o.id=$2 ORDER BY step.ordinality`,
+    [
+      order.user_id,
+      order.id,
+      start + 1,
+      now,
+      elapsed.map((m) => m.status),
+      offsets.slice(0, due.elapsed),
+    ],
+  );
+  if (inserted.rowCount !== elapsed.length) throw unavailable();
+  return final.status;
 }
 
 export async function cancelOrder(

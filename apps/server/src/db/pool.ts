@@ -59,19 +59,30 @@ export async function transaction<T>(
 ): Promise<T> {
   const client = await pool.connect();
   let broken = false;
+  // pg-pool removes its idle-client listener during checkout. Connection loss
+  // between statements must mark the connection unusable, not crash Node.
+  const onConnectionError = () => {
+    broken = true;
+  };
+  client.on("error", onConnectionError);
   try {
     await client.query("BEGIN");
     const result = await operation(client);
+    if (broken) throw new Error("Database connection lost");
     await client.query("COMMIT");
+    if (broken) throw new Error("Database connection lost");
     return result;
   } catch (error) {
-    try {
-      await client.query("ROLLBACK");
-    } catch {
-      broken = true;
+    if (!broken) {
+      try {
+        await client.query("ROLLBACK");
+      } catch {
+        broken = true;
+      }
     }
     throw error;
   } finally {
+    client.removeListener("error", onConnectionError);
     client.release(broken);
   }
 }
