@@ -16,6 +16,12 @@ export type DishFacts = Omit<Dish, "eligible" | "reasons" | "etaMinutes">;
 
 const diets: readonly Diet[] = ["jain", "veg", "eggetarian", "nonveg"];
 export const toPaise = (rupees: number) => Math.round(rupees * 100);
+export function budgetCapPaise(...caps: (number | null | undefined)[]) {
+  const bounded = caps
+    .filter((value): value is number => value !== undefined && value !== null)
+    .map(toPaise);
+  return bounded.length ? Math.min(...bounded) : null;
+}
 export function strictestDiet(...requested: (Diet | undefined)[]) {
   return diets.find((candidate) => requested.includes(candidate));
 }
@@ -37,13 +43,10 @@ export function effectiveLimits(
     ...(persisted.allergens ?? []),
     ...(request.allergens ?? []),
   ]);
-  const caps = [profile.budget ?? undefined, persisted.maxTotal, request.maxTotal]
-    .filter((value): value is number => value !== undefined)
-    .map(toPaise);
   return {
     diet,
     allergens,
-    budgetPaise: caps.length ? Math.min(...caps) : null,
+    budgetPaise: budgetCapPaise(profile.budget, persisted.maxTotal, request.maxTotal),
     maxEtaMinutes: Math.min(persisted.maxEtaMinutes ?? Infinity, request.maxEtaMinutes ?? Infinity),
     minSpice: Math.max(persisted.minSpice ?? 0, request.minSpice ?? 0),
     maxSpice: Math.min(persisted.maxSpice ?? 5, request.maxSpice ?? 5),

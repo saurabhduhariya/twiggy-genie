@@ -9,9 +9,13 @@ export const dishColumns = `id,restaurant_id AS "restaurantId",name,veg_type AS 
   price_paise AS "pricePaise",prep_minutes AS "prepMinutes",rating::float8`;
 
 export async function loadCartFacts(client: PoolClient, dishIds: readonly string[]) {
+  const ids = [...new Set(dishIds)].sort();
+  // Locks are held by the caller's transaction; price/eligibility reads still
+  // come exclusively from the serving views with the restricted runtime role.
+  if (ids.length) await client.query("SELECT twiggy.lock_cart_catalogue($1::text[])", [ids]);
   const { rows: dishes } = await client.query<DishFacts>(
     `SELECT ${dishColumns} FROM twiggy.serving_dishes WHERE id=ANY($1::text[]) ORDER BY id`,
-    [[...new Set(dishIds)].sort()],
+    [ids],
   );
   const { rows: restaurants } = await client.query<RestaurantFacts>(
     `SELECT ${restaurantColumns} FROM twiggy.serving_restaurants WHERE id=ANY($1::text[]) ORDER BY id`,

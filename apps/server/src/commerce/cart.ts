@@ -4,9 +4,9 @@ import { requireScope, withOwner } from "../auth/principal.ts";
 import type { Principal } from "../auth/principal.ts";
 import type { Pool, PoolClient } from "../db/pool.ts";
 import { readReceipt, storeReceipt } from "../db/receipts.ts";
-import { DishId, Id, Limits, Quantity, Version } from "../http/contracts.ts";
+import { Cart, DishId, Id, Limits, Quantity, Version } from "../http/contracts.ts";
 import { conflict, forbidden, HttpError, notFound, unavailable } from "../http/errors.ts";
-import { invalidateConfirmations, lockCart } from "./cart-state.ts";
+import { invalidateConfirmations, lockCart, lockConfirmations } from "./cart-state.ts";
 import { strictestDiet } from "./eligibility.ts";
 import { evaluateCartUnderOwnerLock } from "./policy.ts";
 
@@ -151,7 +151,7 @@ function assertPolicy(violations: string[], recovery: boolean) {
   throw new HttpError(422, reason, "Candidate cart violates commerce policy");
 }
 
-// Internal unpriced view for callers to refresh after a receipt or recovery.
+// Current owner-scoped evaluation, with authoritative catalogue prices.
 export function readCartPolicy(pool: Pool, principal: Principal) {
   requireScope(principal, "commerce");
   return withOwner(pool, principal, async (client) => {
@@ -159,6 +159,39 @@ export function readCartPolicy(pool: Pool, principal: Principal) {
     const lines = await loadLines(client, principal.userId, cart.id);
     const evaluation = await evaluateCartUnderOwnerLock(client, principal, lines);
     return { ...cart, evaluation };
+  });
+}
+
+export async function getCart(pool: Pool, principal: Principal) {
+  const { id, version, restaurantId, limits, evaluation } = await readCartPolicy(pool, principal);
+  if (evaluation.totalPaise === null || evaluation.restaurantId !== restaurantId)
+    throw unavailable();
+  if (evaluation.lines.length && evaluation.etaMinutes === null)
+    throw new HttpError(404, "PROFILE_REQUIRED", "Profile and delivery address required");
+  const items = evaluation.lines.map((line) => {
+    if (!line.dish || line.quantity === null || line.linePaise === null || line.etaMinutes === null)
+      throw unavailable();
+    return {
+      dish: {
+        ...line.dish,
+        etaMinutes: line.etaMinutes,
+        eligible: line.violations.length === 0,
+        reasons: line.violations,
+      },
+      quantity: line.quantity,
+      linePaise: line.linePaise,
+    };
+  });
+  return Cart.parse({
+    id,
+    version,
+    restaurantId,
+    limits,
+    items,
+    totalPaise: evaluation.totalPaise,
+    etaMinutes: evaluation.etaMinutes,
+    budgetPaise: evaluation.budgetPaise,
+    violations: evaluation.violations,
   });
 }
 
@@ -189,7 +222,8 @@ export async function applyCartCommand(pool: Pool, principal: Principal, input: 
     const current = await loadLines(client, principal.userId, cart.id);
     const next = proposedLines(current, command);
     const limits = command.type === "reset" ? {} : tightenLimits(cart.limits, command.limits ?? {});
-    // C07 checks every candidate row using the previously stored and new restrictions.
+    await lockConfirmations(client, principal.userId, cart.id);
+    // Evaluate and price the complete candidate under owner/cart/confirmation locks.
     const evaluated = await evaluateCartUnderOwnerLock(client, principal, next, limits);
     const recovery =
       command.type === "remove" || command.type === "tighten" || command.type === "reset";
@@ -200,7 +234,7 @@ export async function applyCartCommand(pool: Pool, principal: Principal, input: 
     if (changed) {
       const newRestaurant = evaluated.restaurantId;
       if (next.length > 0 && !newRestaurant) throw unavailable();
-      // Owner and cart locks precede confirmation invalidation and any catalogue FK locks.
+      // These confirmation rows are already locked. A rejected candidate never invalidates them.
       await invalidateConfirmations(client, principal.userId, cart.id);
       const removed = current.filter((line) => !next.some((item) => item.dishId === line.dishId));
       if (removed.length) {

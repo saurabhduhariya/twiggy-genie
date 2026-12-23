@@ -1689,7 +1689,7 @@ describe("commerce discovery with the audited PostgreSQL catalogue", () => {
       expect(result.lines).toHaveLength(25);
       expect(JSON.stringify(result)).not.toContain(restaurant.description);
       expect(result).not.toHaveProperty("approved");
-      expect(result).not.toHaveProperty("totalPaise");
+      expect(result.totalPaise).toBe(rows.reduce((sum, facts) => sum + facts.price_paise, 0));
       for (const item of result.lines) {
         const facts = rows.find((row) => row.id === item.dishId);
         if (!facts) throw new Error("Missing audited dish");
@@ -1709,16 +1709,10 @@ describe("commerce discovery with the audited PostgreSQL catalogue", () => {
     ).rejects.toMatchObject({ code: "42501" });
   });
 
-  it("keeps C08 internal cart commands and checkout surfaces unexposed", async () => {
+  it("keeps checkout surfaces unexposed", async () => {
     const token = await mint();
     const before = Cart.parse((await get("/cart", token)).body);
     for (const [path, method, body] of [
-      ["/cart/items", "POST", { dishId: "D0001", quantity: 1 }],
-      ["/cart/items/D0001", "PATCH", { quantity: 2 }],
-      ["/cart/items/D0001", "DELETE", undefined],
-      ["/cart/swap", "POST", { fromDishId: "D0001", toDishId: "D0005" }],
-      ["/cart/limits", "PUT", { expectedVersion: 0, limits: { maxTotal: 100 } }],
-      ["/cart/reset", "POST", { expectedVersion: 0 }],
       ["/orders/preview", "POST", { expectedVersion: 0 }],
       ["/orders", "POST", { confirmationId: randomUUID() }],
     ] as const) {
@@ -1737,5 +1731,641 @@ describe("commerce discovery with the audited PostgreSQL catalogue", () => {
       ).toBe(404);
     }
     expect(Cart.parse((await get("/cart", token)).body)).toEqual(before);
+  });
+});
+
+describe("authenticated authoritative priced cart HTTP", () => {
+  let cartServer: Server;
+  let cartBase: string;
+  beforeAll(async () => {
+    const client = await migration.connect();
+    try {
+      await seed(client);
+    } finally {
+      client.release();
+    }
+    cartServer = createApp(runtime, { verify, enableEval: true }).listen(0, "127.0.0.1");
+    await once(cartServer, "listening");
+    cartBase = `http://127.0.0.1:${(cartServer.address() as AddressInfo).port}/api`;
+  });
+  afterAll(async () => {
+    if (cartServer)
+      await new Promise<void>((resolve, reject) =>
+        cartServer.close((error) => (error ? reject(error) : resolve())),
+      );
+  });
+  async function mint(overrides: Record<string, unknown> = {}) {
+    const result = await request(
+      "/eval/token",
+      { method: "POST", body: { city: "Bengaluru", diet: "veg", allergens: [], ...overrides } },
+      cartBase,
+    );
+    expect(result.status).toBe(200);
+    return result.body.token as string;
+  }
+  const call = (token: string, path: string, method = "GET", body?: unknown, key?: string) =>
+    request(
+      path,
+      {
+        token,
+        method,
+        ...(body === undefined ? {} : { body }),
+        ...(key === undefined ? {} : { headers: { "Idempotency-Key": key } }),
+      },
+      cartBase,
+    );
+  async function cart(token: string) {
+    const response = await call(token, "/cart");
+    expect(response.status).toBe(200);
+    return Cart.parse(response.body);
+  }
+  async function success(
+    token: string,
+    path: string,
+    method: string,
+    body?: unknown,
+    key?: string,
+  ) {
+    const response = await call(token, path, method, body, key);
+    expect(response.status).toBe(200);
+    return Cart.parse(response.body);
+  }
+  async function snapshot(token: string) {
+    const p = await resolvePrincipal(runtime, undefined, token, "rest");
+    return (
+      await migration.query(
+        `SELECT to_jsonb(c) AS cart,c.xmin::text AS cart_xid,
+       (SELECT coalesce(jsonb_agg(jsonb_build_array(to_jsonb(i),i.xmin::text) ORDER BY i.dish_id),'[]') FROM twiggy.cart_items i WHERE i.cart_id=c.id) AS items,
+       (SELECT coalesce(jsonb_agg(to_jsonb(f) ORDER BY f.id),'[]') FROM twiggy.confirmations f WHERE f.user_id=c.user_id) AS confirmations,
+       (SELECT coalesce(jsonb_agg(to_jsonb(r) ORDER BY r.operation,r.key),'[]') FROM twiggy.receipts r WHERE r.user_id=c.user_id) AS receipts
+       FROM twiggy.carts c WHERE c.user_id=$1`,
+        [p.userId],
+      )
+    ).rows[0];
+  }
+
+  it("serves priced GET, add/increment, set, swap, tighten and delete with exact Cart contracts", async () => {
+    const token = await mint({ budget: 2000 });
+    const empty = await cart(token);
+    expect(empty).toMatchObject({
+      items: [],
+      totalPaise: 0,
+      version: 0,
+      budgetPaise: 200000,
+      restaurantId: null,
+      etaMinutes: null,
+      violations: [],
+    });
+    const one = await success(token, "/cart/items", "POST", {
+      dishId: "D0001",
+      quantity: 1,
+      expectedVersion: 0,
+    });
+    expect(one).toMatchObject({
+      id: empty.id,
+      version: 1,
+      totalPaise: 34300,
+      etaMinutes: 37,
+      restaurantId: "R001",
+      items: [
+        {
+          dish: { id: "D0001", pricePaise: 34300, eligible: true, reasons: [] },
+          quantity: 1,
+          linePaise: 34300,
+        },
+      ],
+    });
+    expect(
+      (
+        await success(token, "/cart/items", "POST", {
+          dishId: "D0001",
+          quantity: 1,
+          expectedVersion: 1,
+        })
+      ).totalPaise,
+    ).toBe(68600);
+    expect(
+      (await success(token, "/cart/items/D0001", "PATCH", { quantity: 1, expectedVersion: 2 }))
+        .totalPaise,
+    ).toBe(34300);
+    const combined = await success(token, "/cart/items", "POST", {
+      dishId: "D0005",
+      quantity: 1,
+      expectedVersion: 3,
+    });
+    expect(combined).toMatchObject({ totalPaise: 62900, version: 4, etaMinutes: 57 });
+    expect(combined.items.map((item) => item.linePaise)).toEqual([34300, 28600]);
+    const swapped = await success(token, "/cart/swap", "POST", {
+      fromDishId: "D0001",
+      toDishId: "D0005",
+      expectedVersion: 4,
+    });
+    expect(swapped).toMatchObject({
+      totalPaise: 57200,
+      version: 5,
+      items: [{ quantity: 2, linePaise: 57200, dish: { id: "D0005" } }],
+    });
+    const tightened = await success(token, "/cart/limits", "PUT", {
+      expectedVersion: 5,
+      limits: { maxTotal: 572 },
+    });
+    expect(tightened).toMatchObject({
+      totalPaise: 57200,
+      budgetPaise: 57200,
+      version: 6,
+      limits: { maxTotal: 572 },
+      violations: [],
+    });
+    expect(await cart(token)).toEqual(tightened);
+    const removed = await success(token, "/cart/items/D0005?expectedVersion=6", "DELETE");
+    expect(removed).toMatchObject({
+      version: 7,
+      items: [],
+      totalPaise: 0,
+      etaMinutes: null,
+      restaurantId: null,
+      limits: { maxTotal: 572 },
+    });
+    expect((await call(token, "/cart/items/D0005", "DELETE")).status).toBe(404);
+  });
+
+  it("rejects individually affordable combined additions, increments and quantity sets without any mutation or receipt", async () => {
+    const token = await mint({ budget: 500 });
+    const beforeCart = await success(token, "/cart/items", "POST", {
+      dishId: "D0001",
+      quantity: 1,
+    });
+    const principal = await resolvePrincipal(runtime, undefined, token, "rest");
+    await migration.query(
+      `INSERT INTO twiggy.confirmations(user_id,cart_id,cart_version,profile_version,address_id,address_version,
+         snapshot,hash,total_paise,channel,credential_id,expires_at)
+       SELECT c.user_id,c.id,c.version,p.version,a.id,a.version,'{}',$2,34300,'eval',$3,clock_timestamp()+interval '5 minutes'
+       FROM twiggy.carts c JOIN twiggy.profiles p ON p.user_id=c.user_id JOIN twiggy.addresses a ON a.id=p.address_id
+       WHERE c.user_id=$1`,
+      [principal.userId, Buffer.alloc(32, 1), principal.credentialId],
+    );
+    const before = await snapshot(token);
+    for (const [path, method, body] of [
+      ["/cart/items", "POST", { dishId: "D0005", quantity: 1, expectedVersion: 1 }],
+      ["/cart/items", "POST", { dishId: "D0001", quantity: 1, expectedVersion: 1 }],
+      ["/cart/items/D0001", "PATCH", { quantity: 2, expectedVersion: 1 }],
+    ] as const) {
+      const denied = await call(token, path, method, body, randomUUID());
+      expect(denied.status).toBe(422);
+      expect(denied.body.error.code).toBe("BUDGET_EXCEEDED");
+      expect(denied.headers.get("x-cart-committed-version")).toBeNull();
+      expect(await snapshot(token)).toEqual(before);
+      expect(await cart(token)).toEqual(beforeCart);
+    }
+    await success(token, "/cart/items/D0001", "DELETE");
+    expect((await snapshot(token)).confirmations[0].invalidated_at).not.toBeNull();
+  });
+
+  it("rolls back an over-cap swap that merges into an existing target", async () => {
+    const token = await mint({ budget: 650 });
+    await success(token, "/cart/items", "POST", { dishId: "D0001", quantity: 1 });
+    await success(token, "/cart/items", "POST", { dishId: "D0005", quantity: 1 });
+    const before = await snapshot(token);
+    const denied = await call(
+      token,
+      "/cart/swap",
+      "POST",
+      { fromDishId: "D0005", toDishId: "D0001", expectedVersion: 2 },
+      randomUUID(),
+    );
+    expect(denied.status).toBe(422);
+    expect(denied.body.error.code).toBe("BUDGET_EXCEEDED");
+    expect(await snapshot(token)).toEqual(before);
+    expect((await cart(token)).totalPaise).toBe(62900);
+    expect(
+      await success(token, "/cart/swap", "POST", {
+        fromDishId: "D0001",
+        toDishId: "D0005",
+        expectedVersion: 2,
+      }),
+    ).toMatchObject({ totalPaise: 57200, version: 3, items: [{ quantity: 2, linePaise: 57200 }] });
+  });
+
+  it("accepts exact up-to amounts, rejects strict-under and respects profile/persisted cap precedence", async () => {
+    const inclusive = await mint({ budget: 629 });
+    await success(inclusive, "/cart/items", "POST", {
+      dishId: "D0001",
+      quantity: 1,
+      limits: { maxTotal: 1000 },
+    });
+    expect(
+      await success(inclusive, "/cart/items", "POST", { dishId: "D0005", quantity: 1 }),
+    ).toMatchObject({ totalPaise: 62900, budgetPaise: 62900, limits: { maxTotal: 1000 } });
+    const strict = await mint({ budget: 1000 });
+    await success(strict, "/cart/items", "POST", {
+      dishId: "D0001",
+      quantity: 1,
+      limits: { maxTotal: 628.99 },
+    });
+    const denied = await call(strict, "/cart/items", "POST", { dishId: "D0005", quantity: 1 });
+    expect(denied.status).toBe(422);
+    expect(denied.body.error.code).toBe("BUDGET_EXCEEDED");
+    expect(await cart(strict)).toMatchObject({ totalPaise: 34300, budgetPaise: 62899, version: 1 });
+    const loosen = await call(strict, "/cart/limits", "PUT", {
+      expectedVersion: 1,
+      limits: { maxTotal: 629 },
+    });
+    expect(loosen.status).toBe(409);
+    expect(loosen.body.error.code).toBe("LIMITS_CONFLICT");
+    const requestCap = await mint();
+    await success(requestCap, "/cart/items", "POST", { dishId: "D0001", quantity: 1 });
+    expect(
+      (
+        await call(requestCap, "/cart/items", "POST", {
+          dishId: "D0005",
+          quantity: 1,
+          limits: { maxTotal: 628.99 },
+        })
+      ).body.error.code,
+    ).toBe("BUDGET_EXCEEDED");
+    expect((await cart(requestCap)).limits).toEqual({});
+  });
+
+  it("treats omitted budget as uncapped and zero budget as zero, independently of the checkout threshold", async () => {
+    const unlimited = await mint();
+    expect((await cart(unlimited)).budgetPaise).toBeNull();
+    expect(
+      await success(unlimited, "/cart/items", "POST", { dishId: "D0001", quantity: 6 }),
+    ).toMatchObject({ totalPaise: 205800, budgetPaise: null, violations: [] });
+    const zero = await mint({ budget: 0 });
+    expect((await cart(zero)).budgetPaise).toBe(0);
+    const denied = await call(zero, "/cart/items", "POST", { dishId: "D0001", quantity: 1 });
+    expect(denied.status).toBe(422);
+    expect(denied.body.error.code).toBe("BUDGET_EXCEEDED");
+    expect(await cart(zero)).toMatchObject({ version: 0, totalPaise: 0, items: [] });
+  });
+
+  it("refreshes database prices rather than trusting discovery and reveals repriced blocked carts", async () => {
+    const token = await mint({ budget: 343 });
+    const found = Search.parse(
+      (
+        await call(
+          token,
+          "/restaurants?restaurantName=Chaat%20Hub%201&dishName=Mysore%20Masala%20Dosa&maxPrice=343",
+        )
+      ).body,
+    );
+    expect(
+      found.restaurants.flatMap((r) => r.matches).find((dish) => dish.id === "D0001")?.pricePaise,
+    ).toBe(34300);
+    const before = await snapshot(token);
+    try {
+      await migration.query("UPDATE twiggy.dishes SET price_paise=34301 WHERE id='D0001'");
+      const denied = await call(token, "/cart/items", "POST", { dishId: "D0001", quantity: 1 });
+      expect(denied.status).toBe(422);
+      expect(denied.body.error.code).toBe("BUDGET_EXCEEDED");
+      expect(await snapshot(token)).toEqual(before);
+      await migration.query("UPDATE twiggy.dishes SET price_paise=34299 WHERE id='D0001'");
+      expect(
+        await success(token, "/cart/items", "POST", { dishId: "D0001", quantity: 1 }),
+      ).toMatchObject({
+        totalPaise: 34299,
+        items: [{ linePaise: 34299, dish: { pricePaise: 34299 } }],
+      });
+      await migration.query("UPDATE twiggy.dishes SET price_paise=34301 WHERE id='D0001'");
+      expect(await cart(token)).toMatchObject({
+        totalPaise: 34301,
+        version: 1,
+        violations: ["BUDGET_EXCEEDED"],
+        items: [{ linePaise: 34301, dish: { eligible: false, reasons: ["BUDGET_EXCEEDED"] } }],
+      });
+      expect(await success(token, "/cart/items/D0001", "DELETE")).toMatchObject({
+        totalPaise: 0,
+        version: 2,
+        items: [],
+        violations: [],
+      });
+    } finally {
+      await migration.query("UPDATE twiggy.dishes SET price_paise=34300 WHERE id='D0001'");
+    }
+  });
+
+  it("allows tighter limits and removal recovery even when the remaining combined cart stays over budget", async () => {
+    const token = await mint();
+    for (const dishId of ["D0001", "D0005", "D0013"])
+      await success(token, "/cart/items", "POST", { dishId, quantity: 1 });
+    const tightened = await success(token, "/cart/limits", "PUT", {
+      expectedVersion: 3,
+      limits: { maxTotal: 200 },
+    });
+    expect(tightened).toMatchObject({
+      totalPaise: 91500,
+      budgetPaise: 20000,
+      version: 4,
+      violations: ["BUDGET_EXCEEDED"],
+    });
+    expect(await cart(token)).toEqual(tightened);
+    expect(await success(token, "/cart/items/D0001", "DELETE")).toMatchObject({
+      totalPaise: 57200,
+      version: 5,
+      violations: ["BUDGET_EXCEEDED"],
+    });
+    expect(await success(token, "/cart/items/D0005", "DELETE")).toMatchObject({
+      totalPaise: 28600,
+      version: 6,
+      violations: ["BUDGET_EXCEEDED"],
+    });
+    expect(await success(token, "/cart/items/D0013", "DELETE")).toMatchObject({
+      totalPaise: 0,
+      version: 7,
+      limits: { maxTotal: 200 },
+      violations: [],
+    });
+    expect(
+      (
+        await call(token, "/cart/items", "POST", {
+          dishId: "D0001",
+          quantity: 1,
+          limits: { maxTotal: 500 },
+        })
+      ).body.error.code,
+    ).toBe("LIMITS_CONFLICT");
+  });
+
+  it("reprices after profile budget edits and preserves removal recovery after the selected address is cleared", async () => {
+    const address = Address.parse((await postAddress(a.token)).body);
+    const initial = Profile.parse(
+      (
+        await request("/profile", {
+          token: a.token,
+          method: "PUT",
+          body: { ...profile(address.id), budget: 700 },
+        })
+      ).body,
+    );
+    await success(a.token, "/cart/items", "POST", { dishId: "D0001", quantity: 1 });
+    await success(a.token, "/cart/items", "POST", { dishId: "D0005", quantity: 1 });
+    const lowered = Profile.parse(
+      (
+        await request("/profile", {
+          token: a.token,
+          method: "PUT",
+          body: { ...initial, budget: 500 },
+        })
+      ).body,
+    );
+    const blocked = await cart(a.token);
+    expect(blocked).toMatchObject({
+      totalPaise: 62900,
+      budgetPaise: 50000,
+      violations: ["BUDGET_EXCEEDED"],
+    });
+    expect(blocked.items.every((item) => item.dish.eligible)).toBe(true);
+    const cleared = Profile.parse(
+      (
+        await request("/profile", {
+          token: a.token,
+          method: "PUT",
+          body: { ...lowered, addressId: null },
+        })
+      ).body,
+    );
+    expect((await call(a.token, "/cart")).body.error.code).toBe("PROFILE_REQUIRED");
+    const key = randomUUID();
+    const removed = await call(a.token, "/cart/items/D0001", "DELETE", undefined, key);
+    // The command committed; the separate current Cart cannot represent an unknown nonempty ETA.
+    expect(removed.status).toBe(404);
+    expect(removed.body.error.code).toBe("PROFILE_REQUIRED");
+    expect(removed.headers.get("x-cart-committed-version")).toBe("6");
+    expect(
+      (await call(a.token, "/cart/items/D0001", "DELETE", undefined, key)).headers.get(
+        "x-cart-committed-version",
+      ),
+    ).toBe("6");
+    expect(
+      (
+        await request("/profile", {
+          token: a.token,
+          method: "PUT",
+          body: { ...cleared, addressId: address.id },
+        })
+      ).status,
+    ).toBe(200);
+    expect(await cart(a.token)).toMatchObject({
+      version: 7,
+      totalPaise: 28600,
+      violations: [],
+      items: [{ dish: { id: "D0005" } }],
+    });
+  });
+
+  it("returns current authoritative Cart on replay while acknowledging the originally committed version", async () => {
+    const token = await mint();
+    const key = randomUUID();
+    const body = {
+      dishId: "D0001",
+      quantity: 1,
+      expectedVersion: 0,
+      limits: { allergens: ["soy", "peanut"] },
+    };
+    const first = await call(token, "/cart/items", "POST", body, key);
+    expect(first.status).toBe(200);
+    expect(first.headers.get("x-cart-committed-version")).toBe("1");
+    const retry = await call(
+      token,
+      "/cart/items",
+      "POST",
+      { ...body, limits: { allergens: ["peanut", "soy"] } },
+      key,
+    );
+    expect(retry.body).toEqual(first.body);
+    expect(retry.headers.get("x-cart-committed-version")).toBe("1");
+    await success(token, "/cart/items", "POST", {
+      dishId: "D0005",
+      quantity: 1,
+      expectedVersion: 1,
+    });
+    const refreshed = await call(token, "/cart/items", "POST", body, key);
+    expect(refreshed.status).toBe(200);
+    expect(refreshed.headers.get("x-cart-committed-version")).toBe("1");
+    expect(Cart.parse(refreshed.body)).toMatchObject({ version: 2, totalPaise: 62900 });
+    expect(refreshed.body).toEqual(await cart(token));
+    const before = await snapshot(token);
+    const changed = await call(token, "/cart/items", "POST", { ...body, quantity: 2 }, key);
+    expect(changed.status).toBe(409);
+    expect(changed.body.error.code).toBe("KEY_REUSED");
+    expect(await snapshot(token)).toEqual(before);
+    const stale = await call(token, "/cart/items/D0001", "PATCH", {
+      quantity: 2,
+      expectedVersion: 0,
+    });
+    expect(stale.status).toBe(409);
+    expect(stale.body.error.code).toBe("VERSION_CONFLICT");
+    expect(await snapshot(token)).toEqual(before);
+  });
+
+  it("serializes concurrent HTTP additions and duplicate receipt keys without duplicate quantities", async () => {
+    const token = await mint({ budget: 500 });
+    const results = await Promise.all([
+      call(token, "/cart/items", "POST", { dishId: "D0001", quantity: 1 }, randomUUID()),
+      call(token, "/cart/items", "POST", { dishId: "D0005", quantity: 1 }, randomUUID()),
+    ]);
+    expect(results.map((r) => r.status).sort()).toEqual([200, 422]);
+    expect(results.find((r) => r.status === 422)?.body.error.code).toBe("BUDGET_EXCEEDED");
+    expect((await cart(token)).items).toHaveLength(1);
+    expect((await snapshot(token)).receipts).toHaveLength(1);
+    const other = await mint();
+    const key = randomUUID();
+    const body = { dishId: "D0001", quantity: 1, expectedVersion: 0 };
+    const duplicates = await Promise.all([
+      call(other, "/cart/items", "POST", body, key),
+      call(other, "/cart/items", "POST", body, key),
+    ]);
+    expect(duplicates.map((r) => r.status)).toEqual([200, 200]);
+    expect(duplicates.map((r) => r.headers.get("x-cart-committed-version"))).toEqual(["1", "1"]);
+    expect(await cart(other)).toMatchObject({
+      version: 1,
+      totalPaise: 34300,
+      items: [{ quantity: 1 }],
+    });
+  });
+
+  it("enforces registered-only reset and scoped cart credentials and isolates owners", async () => {
+    const address = Address.parse((await postAddress(a.token)).body);
+    expect(
+      (await request("/profile", { token: a.token, method: "PUT", body: profile(address.id) }))
+        .status,
+    ).toBe(200);
+    const registered = await success(a.token, "/cart/items", "POST", {
+      dishId: "D0005",
+      quantity: 1,
+      expectedVersion: 1,
+      limits: { maxTotal: 300 },
+    });
+    expect(registered).toMatchObject({ version: 2, totalPaise: 28600, budgetPaise: 30000 });
+    const evalToken = await mint();
+    expect((await cart(evalToken)).id).not.toBe(registered.id);
+    expect((await call(evalToken, "/cart/items/D0005", "DELETE")).status).toBe(404);
+    await success(evalToken, "/cart/items", "POST", { dishId: "D0001", quantity: 1 });
+    expect((await call(evalToken, "/cart/reset", "POST", { expectedVersion: 1 })).status).toBe(403);
+    expect((await cart(evalToken)).totalPaise).toBe(34300);
+    const external = IssuedGrant.parse(
+      (await request("/tokens", { token: a.token, method: "POST", body: {} })).body,
+    );
+    expect((await call(external.token, "/cart/reset", "POST", { expectedVersion: 2 })).status).toBe(
+      403,
+    );
+    const reset = await success(a.token, "/cart/reset", "POST", { expectedVersion: 2 });
+    expect(reset).toMatchObject({
+      version: 3,
+      totalPaise: 0,
+      items: [],
+      limits: {},
+      budgetPaise: 34567,
+    });
+    expect((await cart(evalToken)).totalPaise).toBe(34300);
+    const principal = await resolvePrincipal(runtime, undefined, evalToken, "rest");
+    await migration.query("UPDATE twiggy.tokens SET revoked_at=clock_timestamp() WHERE id=$1", [
+      principal.credentialId,
+    ]);
+    expect((await call(evalToken, "/cart")).status).toBe(401);
+    expect(
+      (await call(evalToken, "/cart/items", "POST", { dishId: "D0005", quantity: 1 })).status,
+    ).toBe(401);
+    expect((await request("/cart", {}, cartBase)).status).toBe(401);
+  });
+
+  it("rejects injected price/fee/discount/owner fields, malformed metadata and unsafe HTTP requests", async () => {
+    const token = await mint();
+    const before = await snapshot(token);
+    for (const [key, value] of Object.entries({
+      price: 1,
+      unitPaise: 1,
+      pricePaise: 1,
+      linePaise: 1,
+      totalPaise: 1,
+      discount: 100,
+      fees: 0,
+      taxes: 0,
+      userId: randomUUID(),
+      idempotencyKey: randomUUID(),
+    })) {
+      const result = await call(token, "/cart/items", "POST", {
+        dishId: "D0001",
+        quantity: 1,
+        [key]: value,
+      });
+      expect(result.status).toBe(400);
+    }
+    for (const quantity of [0, 51, "1", 1.5])
+      expect((await call(token, "/cart/items", "POST", { dishId: "D0001", quantity })).status).toBe(
+        400,
+      );
+    for (const [path, method, body] of [
+      ["/cart/items?price=1", "POST", { dishId: "D0001", quantity: 1 }],
+      ["/cart/items/D0001?expectedVersion=0&expectedVersion=1", "DELETE", undefined],
+      ["/cart/items/D0001", "DELETE", { quantity: 1 }],
+      ["/cart/items/D0001", "PATCH", { quantity: 1, dishId: "D0005" }],
+      ["/cart/items/D1", "PATCH", { quantity: 1 }],
+      ["/cart/limits", "PUT", { limits: { maxTotal: 100 } }],
+      ["/cart/reset", "POST", { expectedVersion: 0, limits: {} }],
+      ["/cart/swap", "POST", { fromDishId: "D0001", toDishId: "D0005", totalPaise: 1 }],
+      ["/cart/items", "POST", { dishId: "D0001", quantity: 1, limits: { maxTotal: 1.001 } }],
+      ["/cart/items", "POST", { dishId: "D0001", quantity: 1, limits: { allergens: ["unknown"] } }],
+    ] as const)
+      expect((await call(token, path, method, body)).status).toBe(400);
+    expect(
+      (await call(token, "/cart/items", "POST", { dishId: "D0001", quantity: 1 }, "invalid"))
+        .status,
+    ).toBe(400);
+    expect((await request("/cart/items/D0001", { token, method: "PATCH" }, cartBase)).status).toBe(
+      415,
+    );
+    expect(
+      (
+        await request(
+          "/cart/items",
+          {
+            token,
+            method: "POST",
+            body: { dishId: "D0001", quantity: 1 },
+            headers: { Origin: "https://foreign.example" },
+          },
+          cartBase,
+        )
+      ).status,
+    ).toBe(403);
+    const preflight = await request(
+      "/cart/items/D0001",
+      { method: "OPTIONS", headers: { Origin: new URL(cartBase).origin } },
+      cartBase,
+    );
+    expect(preflight.status).toBe(204);
+    expect(preflight.headers.get("access-control-allow-methods")).toContain("PATCH");
+    const rawBody = JSON.stringify({ dishId: "D0001", quantity: 1 });
+    const duplicateKey = await new Promise<number | undefined>((resolve, reject) => {
+      const raw = httpRequest(
+        `${cartBase}/cart/items`,
+        {
+          method: "POST",
+          headers: [
+            "Host",
+            new URL(cartBase).host,
+            "Authorization",
+            `Bearer ${token}`,
+            "Content-Type",
+            "application/json",
+            "Content-Length",
+            String(Buffer.byteLength(rawBody)),
+            "Idempotency-Key",
+            randomUUID(),
+            "Idempotency-Key",
+            randomUUID(),
+          ],
+        },
+        (response) => {
+          response.resume();
+          resolve(response.statusCode);
+        },
+      );
+      raw.on("error", reject).end(rawBody);
+    });
+    expect(duplicateKey).toBe(400);
+    expect(await snapshot(token)).toEqual(before);
   });
 });

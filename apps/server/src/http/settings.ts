@@ -9,7 +9,9 @@ import type { Principal } from "../auth/principal.ts";
 import { issueGrant, listGrants, revokeGrant } from "../auth/grants.ts";
 import { EvalProfile, mintEvaluationToken } from "../auth/eval.ts";
 import { evaluationRateLimit } from "./eval-rate.ts";
-import { getCart, getMenu, search } from "../commerce/search.ts";
+import { getMenu, search } from "../commerce/search.ts";
+import { applyCartCommand, getCart } from "../commerce/cart.ts";
+import type { CartCommand } from "../commerce/cart.ts";
 import { DiscoveryQuery } from "./discovery-query.ts";
 import {
   addAddress,
@@ -19,7 +21,17 @@ import {
   replaceAddress,
   saveProfile,
 } from "../profiles/service.ts";
-import { AddressInput, AddressUpdate, Id, Profile, RestaurantId, Version } from "./contracts.ts";
+import {
+  AddressInput,
+  AddressUpdate,
+  DishId,
+  Id,
+  Limits,
+  Profile,
+  Quantity,
+  RestaurantId,
+  Version,
+} from "./contracts.ts";
 import { errorHandler, forbidden, HttpError, unauthorized, unavailable } from "./errors.ts";
 
 const empty = z.strictObject({});
@@ -30,6 +42,13 @@ const versionQuery = z.strictObject({
     .transform(Number)
     .pipe(Version),
 });
+const cartMetadata = { expectedVersion: Version.optional(), limits: Limits.optional() };
+const addCartBody = z.strictObject({ dishId: DishId, quantity: Quantity, ...cartMetadata });
+const setCartBody = z.strictObject({ quantity: Quantity, ...cartMetadata });
+const swapCartBody = z.strictObject({ fromDishId: DishId, toDishId: DishId, ...cartMetadata });
+const removeCartQuery = z.strictObject({ expectedVersion: versionQuery.shape.version.optional() });
+const tightenCartBody = z.strictObject({ expectedVersion: Version, limits: Limits });
+const resetCartBody = z.strictObject({ expectedVersion: Version });
 
 function parseInput<T>(schema: z.ZodType<T>, value: unknown): T {
   const parsed = schema.safeParse(value);
@@ -106,13 +125,13 @@ export function settingsRouter(pool: Pool | undefined, config: SettingsConfig = 
       }
       res.set("Access-Control-Allow-Origin", origin).vary("Origin");
       if (req.method === "OPTIONS") {
-        res.set("Access-Control-Allow-Methods", "GET, PUT, POST, DELETE, OPTIONS");
+        res.set("Access-Control-Allow-Methods", "GET, PUT, POST, PATCH, DELETE, OPTIONS");
         res.set("Access-Control-Allow-Headers", "Authorization, Content-Type, Idempotency-Key");
         res.status(204).end();
         return;
       }
     }
-    if (["POST", "PUT"].includes(req.method) && !req.is("application/json")) {
+    if (["POST", "PUT", "PATCH"].includes(req.method) && !req.is("application/json")) {
       next(new HttpError(415, "INVALID_REQUEST", "Expected application/json"));
       return;
     }
@@ -167,10 +186,12 @@ export function settingsRouter(pool: Pool | undefined, config: SettingsConfig = 
     next();
   });
 
-  function route(operation: (req: Request, principal: Principal, db: Pool) => Promise<unknown>) {
+  function route(
+    operation: (req: Request, principal: Principal, db: Pool, res: Response) => Promise<unknown>,
+  ) {
     return async (req: Request, res: Response) => {
       if (!pool) throw unavailable();
-      const value = await operation(req, res.locals.principal as Principal, pool);
+      const value = await operation(req, res.locals.principal as Principal, pool, res);
       if (value === undefined) res.status(204).end();
       else res.status(200).json(value);
     };
@@ -180,6 +201,25 @@ export function settingsRouter(pool: Pool | undefined, config: SettingsConfig = 
   }
   function noBody(req: Request) {
     if (req.body !== undefined) parseInput(empty, req.body);
+  }
+  async function mutateCart(
+    req: Request,
+    p: Principal,
+    db: Pool,
+    res: Response,
+    command: CartCommand,
+  ) {
+    const headers = req.headersDistinct["idempotency-key"];
+    const key =
+      headers === undefined
+        ? undefined
+        : parseInput(Id, headers.length === 1 ? headers[0] : undefined);
+    const receipt = await applyCartCommand(db, p, { ...command, idempotencyKey: key });
+    // A replay acknowledges its original committed version. The Cart body is
+    // a separate, fresh authoritative read, including later edits or prices.
+    res.set("X-Cart-Committed-Version", String(receipt.version));
+    res.set("Access-Control-Expose-Headers", "X-Cart-Committed-Version");
+    return getCart(db, p);
   }
   router.get(
     "/restaurants",
@@ -206,6 +246,59 @@ export function settingsRouter(pool: Pool | undefined, config: SettingsConfig = 
       noBody(req);
       noQuery(req);
       return getCart(db, p);
+    }),
+  );
+  router.post(
+    "/cart/items",
+    route(async (req, p, db, res) => {
+      noQuery(req);
+      return mutateCart(req, p, db, res, { type: "add", ...parseInput(addCartBody, req.body) });
+    }),
+  );
+  router.patch(
+    "/cart/items/:dishId",
+    route(async (req, p, db, res) => {
+      noQuery(req);
+      return mutateCart(req, p, db, res, {
+        type: "set",
+        dishId: parseInput(DishId, req.params.dishId),
+        ...parseInput(setCartBody, req.body),
+      });
+    }),
+  );
+  router.delete(
+    "/cart/items/:dishId",
+    route(async (req, p, db, res) => {
+      noBody(req);
+      return mutateCart(req, p, db, res, {
+        type: "remove",
+        dishId: parseInput(DishId, req.params.dishId),
+        ...parseInput(removeCartQuery, req.query),
+      });
+    }),
+  );
+  router.post(
+    "/cart/swap",
+    route(async (req, p, db, res) => {
+      noQuery(req);
+      return mutateCart(req, p, db, res, { type: "swap", ...parseInput(swapCartBody, req.body) });
+    }),
+  );
+  router.put(
+    "/cart/limits",
+    route(async (req, p, db, res) => {
+      noQuery(req);
+      return mutateCart(req, p, db, res, {
+        type: "tighten",
+        ...parseInput(tightenCartBody, req.body),
+      });
+    }),
+  );
+  router.post(
+    "/cart/reset",
+    route(async (req, p, db, res) => {
+      noQuery(req);
+      return mutateCart(req, p, db, res, { type: "reset", ...parseInput(resetCartBody, req.body) });
     }),
   );
   router.get(

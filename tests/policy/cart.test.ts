@@ -244,6 +244,77 @@ describe("whole candidate dietary and allergy policy", () => {
 });
 
 describe("whole candidate structural and constraint policy", () => {
+  it("sums exact line paise and rejects individually affordable dishes exceeding the combined budget", () => {
+    const lines = [line("D0001", 2), line("D0005")];
+    const result = evaluate(lines, { profile: profile("veg", [], 1000) });
+    expect(result.lines.map((item) => item.linePaise)).toEqual([68600, 28600]);
+    expect(result.totalPaise).toBe(97200);
+    expect(result.violations).toEqual([]);
+    const exceeded = evaluate(lines, { profile: profile("veg", [], 900) });
+    expect(exceeded.totalPaise).toBe(97200);
+    expect(exceeded.lines.every((item) => item.violations.length === 0)).toBe(true);
+    expect(exceeded.violations).toEqual(["BUDGET_EXCEEDED"]);
+  });
+
+  it("takes the tightest cap, treating strict-under as one paise below the inclusive maximum", () => {
+    const lines = [line("D0001"), line("D0005")];
+    expect(
+      evaluate(
+        lines,
+        { profile: profile("veg", [], 629), persisted: { maxTotal: 700 } },
+        { maxTotal: 900 },
+      ).violations,
+    ).toEqual([]);
+    for (const [settings, request] of [
+      [{ profile: profile("veg", [], 628.99) }, { maxTotal: 1000 }],
+      [{ profile: profile("veg", [], 1000), persisted: { maxTotal: 628.99 } }, {}],
+      [{ profile: profile("veg", [], 1000) }, { maxTotal: 628.99 }],
+    ] satisfies [Parameters<typeof context>[0], Limits][]) {
+      const result = evaluate(lines, settings, request);
+      expect(result.budgetPaise).toBe(62899);
+      expect(result.totalPaise).toBe(62900);
+      expect(result.violations).toEqual(["BUDGET_EXCEEDED"]);
+    }
+    expect(evaluate(lines, { profile: profile("veg", [], 0) }).violations).toEqual([
+      "BUDGET_EXCEEDED",
+    ]);
+    expect(evaluate(lines).budgetPaise).toBeNull();
+    expect(
+      evaluate([line("D0001", 6)], { profile: profile("veg", [], 2057.99) }).violations,
+    ).toEqual(["BUDGET_EXCEEDED"]);
+    expect(evaluate([line("D0001", 6)], { profile: profile("veg", [], 2058) }).violations).toEqual(
+      [],
+    );
+  });
+
+  it("preserves non-whole-rupee trusted unit prices without floating rounding and fails closed on invalid amounts", () => {
+    const changed = new Map(dishes);
+    changed.set("D0001", { ...dish("D0001"), pricePaise: 10101 });
+    const exact = evaluateCandidate(
+      context({ profile: profile("veg", [], 303.03) }),
+      [line("D0001", 3)],
+      { restaurants, dishes: changed },
+    );
+    expect(exact.lines[0]?.linePaise).toBe(30303);
+    expect(exact.totalPaise).toBe(30303);
+    expect(exact.violations).toEqual([]);
+    expect(
+      evaluateCandidate(context({ profile: profile("veg", [], 303.02) }), [line("D0001", 3)], {
+        restaurants,
+        dishes: changed,
+      }).violations,
+    ).toEqual(["BUDGET_EXCEEDED"]);
+    for (const pricePaise of [0, -1, 1.5, 100001, NaN, Infinity]) {
+      changed.set("D0001", { ...dish("D0001"), pricePaise });
+      const invalid = evaluateCandidate(context(), [line("D0001")], {
+        restaurants,
+        dishes: changed,
+      });
+      expect(invalid.totalPaise).toBeNull();
+      expect(invalid.lines[0]?.linePaise).toBeNull();
+      expect(invalid.violations).toEqual(["UNAVAILABLE"]);
+    }
+  });
   it("retains stricter limits under omission, relaxation attempts and conflicting spice bounds", () => {
     const settings = {
       profile: profile("veg", ["peanut"], 500),
@@ -358,6 +429,7 @@ describe("whole candidate structural and constraint policy", () => {
       restaurantId: null,
       etaMinutes: null,
       totalQuantity: 0,
+      totalPaise: 0,
       budgetPaise: null,
       violations: [],
     });
@@ -480,7 +552,7 @@ describe("trusted catalogue facts and deterministic assessment", () => {
       expect(result.lines).toHaveLength(25);
       expect(JSON.stringify(result)).not.toContain(raw.description);
       expect(result).not.toHaveProperty("approved");
-      expect(result).not.toHaveProperty("totalPaise");
+      expect(result.totalPaise).toBe(rows.reduce((sum, facts) => sum + facts.pricePaise, 0));
       for (const item of result.lines) {
         const facts = dish(item.dishId);
         expect(item.dish?.pricePaise).toBe(facts.pricePaise);

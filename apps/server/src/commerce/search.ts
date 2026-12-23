@@ -1,7 +1,7 @@
 import type { Principal } from "../auth/principal.ts";
 import { requireScope, withOwner } from "../auth/principal.ts";
 import type { Pool, PoolClient } from "../db/pool.ts";
-import { Cart, Menu, Search } from "../http/contracts.ts";
+import { Menu, Search } from "../http/contracts.ts";
 import type { Dish, Filter, Restaurant } from "../http/contracts.ts";
 import { HttpError, notFound } from "../http/errors.ts";
 import { effectiveLimits, evaluateDish, toPaise } from "./eligibility.ts";
@@ -19,28 +19,6 @@ async function discoveryContext(client: PoolClient, userId: string, filter: Filt
     limits: effectiveLimits(profile, limits, filter),
     quantity: filter.quantity ?? 1,
   };
-}
-
-export function getCart(pool: Pool, principal: Principal) {
-  requireScope(principal, "commerce");
-  return withOwner(pool, principal, async (client) => {
-    const { row, limits, profile } = await ownerState(client, principal.userId);
-    return Cart.parse({
-      id: row.cart_id,
-      version: Number(row.cart_version),
-      restaurantId: row.restaurant_id,
-      items: [],
-      totalPaise: 0,
-      etaMinutes: null,
-      limits,
-      budgetPaise: profile
-        ? effectiveLimits(profile, limits).budgetPaise
-        : limits.maxTotal === undefined
-          ? null
-          : toPaise(limits.maxTotal),
-      violations: [],
-    });
-  });
 }
 
 async function matchingRestaurants(

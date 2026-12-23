@@ -5,7 +5,7 @@ import type { EvalProfile } from "../../apps/server/src/auth/eval.ts";
 import { issueGrant } from "../../apps/server/src/auth/grants.ts";
 import { resolvePrincipal } from "../../apps/server/src/auth/principal.ts";
 import type { Principal } from "../../apps/server/src/auth/principal.ts";
-import { applyCartCommand, readCartPolicy } from "../../apps/server/src/commerce/cart.ts";
+import { applyCartCommand, getCart, readCartPolicy } from "../../apps/server/src/commerce/cart.ts";
 import type { CartCommand } from "../../apps/server/src/commerce/cart.ts";
 import { createPool, transaction } from "../../apps/server/src/db/pool.ts";
 import { migrate } from "../../apps/server/src/db/migrate.ts";
@@ -349,7 +349,6 @@ describe("transactional internal cart commands", () => {
       allergens: ["gluten", "soy"],
     });
     await expect(add(p, "D0003")).rejects.toMatchObject({ code: "ALLERGEN_CONFLICT" });
-    // C09 will enforce accumulated budget; each retained item is within the C07 per-line cap.
     expect((await state(p)).evaluation.budgetPaise).toBe(30000);
   });
 
@@ -724,6 +723,151 @@ describe("transactional internal cart commands", () => {
     await saveProfile(runtime, p, { ...changed, addressId: other.id });
     expect(await invalidated(fourth)).toBeInstanceOf(Date);
     expect((await state(p)).version).toBe(5);
+  });
+
+  it("rejects accumulated overspend for add, increment, absolute set and merged swap without state changes", async () => {
+    const p = await owner({ budget: 650 });
+    await add(p, "D0001");
+    await add(p, "D0005");
+    const cart = await getCart(runtime, p);
+    expect(cart).toMatchObject({ totalPaise: 62900, budgetPaise: 65000, version: 2 });
+    const review = await confirmation(p);
+    const before = await snapshot(p);
+    for (const command of [
+      { type: "add", dishId: "D0013", quantity: 1 },
+      { type: "add", dishId: "D0001", quantity: 1 },
+      { type: "set", dishId: "D0005", quantity: 2 },
+      { type: "swap", fromDishId: "D0005", toDishId: "D0001" },
+    ] satisfies CartCommand[]) {
+      await expect(
+        applyCartCommand(runtime, p, {
+          ...command,
+          expectedVersion: 2,
+          idempotencyKey: randomUUID(),
+        }),
+      ).rejects.toMatchObject({ status: 422, code: "BUDGET_EXCEEDED" });
+      expect(await snapshot(p)).toEqual(before);
+      expect(await invalidated(review)).toBeNull();
+    }
+    await applyCartCommand(runtime, p, {
+      type: "swap",
+      fromDishId: "D0001",
+      toDishId: "D0005",
+      expectedVersion: 2,
+    });
+    expect(await getCart(runtime, p)).toMatchObject({
+      items: [{ quantity: 2, linePaise: 57200, dish: { id: "D0005", pricePaise: 28600 } }],
+      totalPaise: 57200,
+      version: 3,
+    });
+    expect(await invalidated(review)).toBeInstanceOf(Date);
+  });
+
+  it("serializes individually affordable concurrent additions against the combined budget", async () => {
+    const p = await owner({ budget: 500 });
+    const outcomes = await race(
+      p,
+      { type: "add", dishId: "D0001", quantity: 1, idempotencyKey: randomUUID() },
+      { type: "add", dishId: "D0005", quantity: 1, idempotencyKey: randomUUID() },
+    );
+    expect(outcomes.filter((result) => result.status === "fulfilled")).toHaveLength(1);
+    expect(outcomes.filter((result) => result.status === "rejected")).toEqual([
+      expect.objectContaining({ reason: expect.objectContaining({ code: "BUDGET_EXCEEDED" }) }),
+    ]);
+    const cart = await getCart(runtime, p);
+    expect(cart.version).toBe(1);
+    expect(cart.items).toHaveLength(1);
+    expect([34300, 28600]).toContain(cart.totalPaise);
+    expect((await snapshot(p)).receipts).toHaveLength(1);
+  });
+
+  it("waits on current catalogue prices and rejects a formerly affordable candidate after a committed price change", async () => {
+    const p = await owner({ budget: 343 });
+    const before = await snapshot(p);
+    const blocker = await migration.connect();
+    let outcome: Promise<unknown> | undefined;
+    try {
+      await blocker.query("BEGIN");
+      await blocker.query("UPDATE twiggy.dishes SET price_paise=34301 WHERE id='D0001'");
+      outcome = expect(add(p, "D0001", 1, { idempotencyKey: randomUUID() })).rejects.toMatchObject({
+        code: "BUDGET_EXCEEDED",
+      });
+      let waiting = false;
+      for (let i = 0; i < 50; i++) {
+        const { rows } = await admin.query(
+          "SELECT count(*)::int AS count FROM pg_stat_activity WHERE usename='twiggy_runtime' AND wait_event_type='Lock' AND query LIKE 'SELECT twiggy.lock_cart_catalogue%'",
+        );
+        if (rows[0]?.count >= 1) {
+          waiting = true;
+          break;
+        }
+        await new Promise((resolve) => setTimeout(resolve, 5));
+      }
+      expect(waiting).toBe(true);
+      await blocker.query("COMMIT");
+      await outcome;
+      expect(await snapshot(p)).toEqual(before);
+    } finally {
+      await blocker.query("ROLLBACK");
+      blocker.release();
+      await outcome;
+      await migration.query("UPDATE twiggy.dishes SET price_paise=34300 WHERE id='D0001'");
+    }
+    await add(p, "D0001");
+    expect((await getCart(runtime, p)).totalPaise).toBe(34300);
+  });
+
+  it("holds actual shared catalogue row locks on dishes and restaurants without granting catalogue writes", async () => {
+    const grant = (
+      await migration.query(
+        `SELECT p.prosecdef AS definer,p.proconfig AS settings,
+        has_function_privilege('twiggy_runtime',p.oid,'EXECUTE') AS runtime_execute,
+        EXISTS (SELECT 1 FROM aclexplode(p.proacl) a WHERE a.grantee=0 AND a.privilege_type='EXECUTE') AS public_execute
+       FROM pg_proc p WHERE p.oid='twiggy.lock_cart_catalogue(text[])'::regprocedure`,
+      )
+    ).rows[0];
+    expect(grant).toEqual({
+      definer: true,
+      settings: ["search_path=pg_catalog"],
+      runtime_execute: true,
+      public_execute: false,
+    });
+    const reader = await runtime.connect();
+    const writer = await migration.connect();
+    try {
+      await reader.query("BEGIN");
+      await reader.query("SELECT twiggy.lock_cart_catalogue($1::text[])", [["D0001"]]);
+      await writer.query("BEGIN");
+      await writer.query("SET LOCAL lock_timeout='100ms'");
+      await expect(
+        writer.query("UPDATE twiggy.dishes SET price_paise=34301 WHERE id='D0001'"),
+      ).rejects.toMatchObject({ code: "55P03" });
+      await writer.query("ROLLBACK");
+      await writer.query("BEGIN");
+      await writer.query("SET LOCAL lock_timeout='100ms'");
+      await expect(
+        writer.query("UPDATE twiggy.restaurants SET is_open=false WHERE id='R001'"),
+      ).rejects.toMatchObject({ code: "55P03" });
+      await writer.query("ROLLBACK");
+      await reader.query("COMMIT");
+      await writer.query("BEGIN");
+      await writer.query("UPDATE twiggy.dishes SET price_paise=34301 WHERE id='D0001'");
+      await writer.query("ROLLBACK");
+    } finally {
+      await reader.query("ROLLBACK");
+      await writer.query("ROLLBACK");
+      reader.release();
+      writer.release();
+    }
+    await expect(
+      runtime.query("SELECT id FROM twiggy.serving_dishes WHERE id='D0001' FOR SHARE"),
+    ).rejects.toMatchObject({ code: "42501" });
+    await expect(
+      runtime.query("UPDATE twiggy.dishes SET price_paise=1 WHERE id='D0001'"),
+    ).rejects.toMatchObject({ code: "42501" });
+    await expect(
+      runtime.query("SELECT twiggy.lock_cart_catalogue($1::text[])", [["not-an-id"]]),
+    ).rejects.toMatchObject({ code: "22023" });
   });
 });
 

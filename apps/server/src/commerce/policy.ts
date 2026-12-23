@@ -13,9 +13,10 @@ import {
 } from "../http/contracts.ts";
 import { HttpError } from "../http/errors.ts";
 import { loadCartFacts } from "./catalogue.ts";
-import { assessDish, effectiveLimits, validQuantity } from "./eligibility.ts";
+import { assessDish, budgetCapPaise, effectiveLimits, validQuantity } from "./eligibility.ts";
 import type { DishFacts, Location, RestaurantFacts } from "./eligibility.ts";
 import { ownerState } from "./owner-state.ts";
+import { lockCart } from "./cart-state.ts";
 
 const candidateSchema = z.array(z.strictObject({ dishId: DishId, quantity: z.unknown() }));
 const locationSchema = z.strictObject({
@@ -42,6 +43,7 @@ type EvaluatedLine = {
   dishId: string;
   quantity: number | null;
   dish: DishFacts | null;
+  linePaise: number | null;
   etaMinutes: number | null;
   violations: string[];
 };
@@ -105,6 +107,7 @@ export function evaluateCandidate(
   const address =
     context.address && profile?.addressId ? locationSchema.parse(context.address) : null;
   const limits = profile ? effectiveLimits(profile, persisted, requested) : null;
+  const budgetPaise = budgetCapPaise(profile?.budget, persisted.maxTotal, requested.maxTotal);
   const violations = new Set<string>();
   if (lines.length && (!profile || !address)) violations.add("PROFILE_REQUIRED");
   if (new Set(lines.map((line) => line.dishId)).size !== lines.length)
@@ -120,6 +123,7 @@ export function evaluateCandidate(
       dishId: line.dishId,
       quantity,
       dish: null,
+      linePaise: null,
       etaMinutes: null,
       violations: [],
     };
@@ -144,6 +148,7 @@ export function evaluateCandidate(
         merchantIds.add(restaurant.data.id);
         const assessed = assessDish(dish, restaurant.data, address, limits, line.quantity);
         item.dish = dish;
+        if (quantity !== null) item.linePaise = dish.pricePaise * quantity;
         item.etaMinutes = assessed.etaMinutes;
         // The shared rule also reports invalid quantity in its established reason order.
         item.violations = assessed.reasons;
@@ -155,6 +160,14 @@ export function evaluateCandidate(
   }
   if (merchantIds.size > 1) violations.add("MIXED_RESTAURANT");
   if (totalQuantity > 50) violations.add("INVALID_QUANTITY");
+  const amounts = evaluated.map((item) => item.linePaise);
+  const sumPaise = amounts.every((amount): amount is number => amount !== null)
+    ? amounts.reduce((sum, amount) => sum + amount, 0)
+    : null;
+  const totalPaise = sumPaise !== null && Number.isSafeInteger(sumPaise) ? sumPaise : null;
+  if (sumPaise !== null && totalPaise === null) violations.add("UNAVAILABLE");
+  if (totalPaise !== null && budgetPaise !== null && totalPaise > budgetPaise)
+    violations.add("BUDGET_EXCEEDED");
 
   // A combined ETA is meaningful only for a complete, single-restaurant candidate.
   // Maximum line ETA is maximum preparation time plus the shared travel time.
@@ -164,7 +177,8 @@ export function evaluateCandidate(
     restaurantId: singleMerchant ? ([...merchantIds][0] ?? null) : null,
     etaMinutes: singleMerchant && address ? maxEta : null,
     totalQuantity: evaluated.every((item) => item.quantity !== null) ? totalQuantity : null,
-    budgetPaise: limits?.budgetPaise ?? null,
+    totalPaise,
+    budgetPaise,
     violations: [
       ...violationOrder.filter((reason) => violations.has(reason)),
       ...[...violations].filter((reason) => !violationOrder.includes(reason)).sort(),
@@ -174,7 +188,7 @@ export function evaluateCandidate(
 
 // Transaction-compatible entry for future cart/checkout services. The caller
 // must already hold the authenticated owner's lock and supply every retained
-// and proposed line. Cart-line persistence is introduced in C08.
+// and proposed line. Mutation callers also lock the applicable confirmations first.
 export async function evaluateCartUnderOwnerLock(
   client: PoolClient,
   principal: Principal,
@@ -184,6 +198,7 @@ export async function evaluateCartUnderOwnerLock(
   requireScope(principal, "commerce");
   const lines = parseCandidate(candidate);
   const requested = parseRequest(request);
+  await lockCart(client, principal.userId);
   const { profile, address, limits } = await ownerState(client, principal.userId);
   const facts = await loadCartFacts(
     client,

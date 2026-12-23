@@ -285,7 +285,10 @@ describe("actual PostgreSQL migration ledger", () => {
         return records;
       };
       const before = await identity();
-      expect(await migrate(migration)).toEqual(["003_commerce.sql"]);
+      const commerce = loadMigrations()[2];
+      if (!commerce) throw new Error("Missing migration 003");
+      writeFileSync(join(directory, commerce.name), commerce.sql);
+      expect(await migrate(migration, directory)).toEqual(["003_commerce.sql"]);
       expect((await ledger()).slice(0, 2)).toEqual(oldLedger);
       expect(await identity()).toEqual(before);
       expect(await snapshot()).toEqual(oldCatalogue);
@@ -293,6 +296,9 @@ describe("actual PostgreSQL migration ledger", () => {
         (await runtime.query("SELECT count(*)::int AS count FROM twiggy.cart_items")).rows[0]
           ?.count,
       ).toBe(0);
+      expect(await migrate(migration)).toEqual(["004_catalogue_locks.sql"]);
+      expect(await identity()).toEqual(before);
+      expect(await snapshot()).toEqual(oldCatalogue);
       expect(await migrate(migration)).toEqual([]);
       expect(await httpStatus(runtime, "/readyz")).toEqual(ready);
       expect(await resolvePrincipal(runtime, undefined, token, "rest")).toEqual(owner);

@@ -21,6 +21,15 @@ export async function lockCart(client: PoolClient, userId: string) {
   };
 }
 
+// Mutations lock applicable confirmations before taking catalogue share locks.
+export async function lockConfirmations(client: PoolClient, userId: string, cartId: string) {
+  await client.query(
+    `SELECT id FROM twiggy.confirmations WHERE user_id=$1 AND cart_id=$2
+     AND invalidated_at IS NULL AND consumed_at IS NULL ORDER BY id FOR UPDATE`,
+    [userId, cartId],
+  );
+}
+
 // Caller holds the owner and cart locks. Consumed history is never invalidated.
 export async function invalidateConfirmations(client: PoolClient, userId: string, cartId: string) {
   await client.query(

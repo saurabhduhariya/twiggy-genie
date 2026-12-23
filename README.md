@@ -1,6 +1,6 @@
 # Twiggy Genie
 
-India AI Open, Round 2. Runnable development fixture shell, shared browser contracts, audited PostgreSQL catalogue, registered authentication, evaluation token mint and read-only commerce discovery. Cart mutations, checkout, MCP serving, live Genie, deployment and evaluation results are pending. See the [phase gate record](docs/PROGRESS.md) for verification status.
+India AI Open, Round 2. Runnable development fixture shell, shared browser contracts, audited PostgreSQL catalogue, registered authentication, evaluation token mint, commerce discovery and transactional priced carts. Checkout, MCP serving, live Genie, deployment and evaluation results are pending. See the [phase gate record](docs/PROGRESS.md) for verification status.
 
 Start with [architecture](ARCHITECTURE.md), [brief](docs/problem_breif.md), [catalogue audit](docs/01-DATASET-ANALYSIS.md), [coverage](docs/REQUIREMENTS-TRACEABILITY.md) and [phase gates](docs/13-IMPLEMENTATION-PLAN.md). [Progress](docs/PROGRESS.md) tracks blockers. The preliminary research is background.
 
@@ -93,6 +93,19 @@ curl -fsS "$BASE/api/cart" -H "Authorization: Bearer $TOKEN"
 ```
 
 An unfiltered menu includes all 25 source dishes with eligibility and reason codes. Searches return up to three matching dishes per restaurant. Explicit `openOnly=false` permits closed restaurant browsing with blocked eligibility. All discovery operations respect the saved profile and selected address.
+
+### Priced cart commands (C09)
+
+For a fresh Bengaluru vegetarian evaluation profile with a ₹500 budget, the following adds D0001 at the audited ₹343 unit price. Set `KEY` to a fresh UUID for the action and retain it for an identical retry.
+
+```sh
+curl -fsS "$BASE/api/cart/items" -H "Authorization: Bearer $TOKEN" \
+  -H 'Content-Type: application/json' -H "Idempotency-Key: $KEY" \
+  -d '{"dishId":"D0001","quantity":1,"expectedVersion":0}'
+curl -fsS "$BASE/api/cart" -H "Authorization: Bearer $TOKEN"
+```
+
+Mutation responses carry `X-Cart-Committed-Version` for the committed action receipt and a fresh Cart body with its current version and prices. The same key and canonical command return the original committed version and refresh current cart state. See the [HTTP contract](docs/04-COMMERCE-API.md) for all command paths and constraints.
 
 ## Planned reproduction
 
