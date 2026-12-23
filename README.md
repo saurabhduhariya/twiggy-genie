@@ -1,6 +1,6 @@
 # Twiggy Genie
 
-India AI Open, Round 2. Runnable development fixture shell, shared browser contracts, audited PostgreSQL catalogue, registered authentication, evaluation token mint, commerce discovery and transactional priced carts. Checkout, MCP serving, live Genie, deployment and evaluation results are pending. See the [phase gate record](docs/PROGRESS.md) for verification status.
+India AI Open, Round 2. Runnable development fixture shell, shared browser contracts, audited PostgreSQL catalogue, registered authentication, evaluation token mint, commerce discovery, transactional priced carts, secure checkout, order history and cancellation. The periodic simulator worker, order streams, MCP serving, live Genie, deployment and evaluation results are pending. See the [phase gate record](docs/PROGRESS.md) for verification status.
 
 Start with [architecture](ARCHITECTURE.md), [brief](docs/problem_breif.md), [catalogue audit](docs/01-DATASET-ANALYSIS.md), [coverage](docs/REQUIREMENTS-TRACEABILITY.md) and [phase gates](docs/13-IMPLEMENTATION-PLAN.md). [Progress](docs/PROGRESS.md) tracks blockers. The preliminary research is background.
 
@@ -55,6 +55,8 @@ pnpm db:seed
 pnpm db:seed
 pnpm test:db
 pnpm test:api
+pnpm test:checkout
+pnpm test:race
 pnpm check:mcp
 node packages/catalogue/src/audit.ts
 ```

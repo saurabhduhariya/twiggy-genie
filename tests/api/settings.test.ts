@@ -1709,7 +1709,7 @@ describe("commerce discovery with the audited PostgreSQL catalogue", () => {
     ).rejects.toMatchObject({ code: "42501" });
   });
 
-  it("keeps placement unexposed and rejects empty previews", async () => {
+  it("rejects forged placement and empty previews", async () => {
     const token = await mint();
     const before = Cart.parse((await get("/cart", token)).body);
     for (const [path, method, body, status] of [

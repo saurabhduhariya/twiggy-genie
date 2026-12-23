@@ -40,6 +40,10 @@ if (import.meta.main) {
   if (process.env.ENABLE_EVAL !== undefined && !["true", "false"].includes(process.env.ENABLE_EVAL))
     throw new Error("Invalid ENABLE_EVAL");
   settings.enableEval = process.env.ENABLE_EVAL === "true";
+  if (process.env.DEMO_CLOCK !== undefined && !["true", "false"].includes(process.env.DEMO_CLOCK))
+    throw new Error("Invalid DEMO_CLOCK");
+  settings.demoClock = process.env.DEMO_CLOCK === "true";
+  if (settings.demoClock) console.log("Demo simulator mode: 60-second lifecycle");
   if (process.env.TRUST_PROXY_HOPS !== undefined) {
     if (!/^\d+$/.test(process.env.TRUST_PROXY_HOPS)) throw new Error("Invalid TRUST_PROXY_HOPS");
     settings.trustProxyHops = Number(process.env.TRUST_PROXY_HOPS);

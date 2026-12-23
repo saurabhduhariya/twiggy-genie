@@ -12,6 +12,9 @@ import { evaluationRateLimit } from "./eval-rate.ts";
 import { getMenu, search } from "../commerce/search.ts";
 import { applyCartCommand, getCart } from "../commerce/cart.ts";
 import type { CartCommand } from "../commerce/cart.ts";
+import { placeOrder } from "../orders/checkout.ts";
+import { cancelOrder, getOrder, listOrders } from "../orders/history.ts";
+import type { Clock } from "../orders/history.ts";
 import { approveOrder } from "../orders/approval.ts";
 import { previewOrder } from "../orders/preview.ts";
 import { DiscoveryQuery } from "./discovery-query.ts";
@@ -30,6 +33,7 @@ import {
   Id,
   Limits,
   Profile,
+  OrderQuery,
   Quantity,
   RestaurantId,
   Version,
@@ -61,6 +65,8 @@ function parseInput<T>(schema: z.ZodType<T>, value: unknown): T {
 export interface SettingsConfig {
   verify?: VerifyAccessToken;
   enableEval?: boolean;
+  demoClock?: boolean;
+  clock?: Clock;
   trustProxyHops?: number;
   publicOrigin?: string;
   allowedOrigins?: readonly string[];
@@ -317,6 +323,57 @@ export function settingsRouter(pool: Pool | undefined, config: SettingsConfig = 
       noQuery(req);
       const body = parseInput(z.strictObject({ expectedVersion: Version.optional() }), req.body);
       return previewOrder(db, p, body.expectedVersion);
+    }),
+  );
+  router.post(
+    "/orders",
+    route(async (req, p, db) => {
+      noQuery(req);
+      const body = parseInput(
+        z.strictObject({ confirmationId: Id, highValueConfirmed: z.literal(true).optional() }),
+        req.body,
+      );
+      return placeOrder(db, p, body.confirmationId, body.highValueConfirmed, config.demoClock);
+    }),
+  );
+  router.get(
+    "/orders",
+    route(async (req, p, db) => {
+      noBody(req);
+      const query = parseInput(
+        z.strictObject({
+          limit: z
+            .string()
+            .regex(/^[1-9][0-9]*$/)
+            .transform(Number)
+            .pipe(OrderQuery.shape.limit.unwrap())
+            .optional(),
+          cursor: z
+            .string()
+            .min(1)
+            .max(200)
+            .regex(/^[A-Za-z0-9_-]+$/)
+            .optional(),
+        }),
+        req.query,
+      );
+      return listOrders(db, p, query);
+    }),
+  );
+  router.get(
+    "/orders/:id",
+    route(async (req, p, db) => {
+      noQuery(req);
+      noBody(req);
+      return getOrder(db, p, parseInput(Id, req.params.id));
+    }),
+  );
+  router.post(
+    "/orders/:id/cancel",
+    route(async (req, p, db) => {
+      noQuery(req);
+      parseInput(empty, req.body);
+      return cancelOrder(db, p, parseInput(Id, req.params.id), config.clock);
     }),
   );
   router.get(

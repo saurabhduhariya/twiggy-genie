@@ -75,6 +75,12 @@ export async function validateConfirmation(client: PoolClient, principal: Princi
     confirmation.total_paise !== current.cart.totalPaise
   )
     throw cartChanged();
+  // A catalogue lock can delay validation across the expiry boundary.
+  const active = await client.query(
+    "SELECT id FROM twiggy.confirmations WHERE user_id=$1 AND id=$2 AND expires_at>clock_timestamp()",
+    [principal.userId, id],
+  );
+  if (active.rowCount !== 1) throw confirmationExpired();
   return { confirmation, current, cart };
 }
 
