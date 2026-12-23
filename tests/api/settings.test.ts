@@ -1709,12 +1709,12 @@ describe("commerce discovery with the audited PostgreSQL catalogue", () => {
     ).rejects.toMatchObject({ code: "42501" });
   });
 
-  it("keeps checkout surfaces unexposed", async () => {
+  it("keeps placement unexposed and rejects empty previews", async () => {
     const token = await mint();
     const before = Cart.parse((await get("/cart", token)).body);
-    for (const [path, method, body] of [
-      ["/orders/preview", "POST", { expectedVersion: 0 }],
-      ["/orders", "POST", { confirmationId: randomUUID() }],
+    for (const [path, method, body, status] of [
+      ["/orders/preview", "POST", { expectedVersion: 0 }, 409],
+      ["/orders", "POST", { confirmationId: randomUUID() }, 404],
     ] as const) {
       expect(
         (
@@ -1728,7 +1728,7 @@ describe("commerce discovery with the audited PostgreSQL catalogue", () => {
             discoveryBase,
           )
         ).status,
-      ).toBe(404);
+      ).toBe(status);
     }
     expect(Cart.parse((await get("/cart", token)).body)).toEqual(before);
   });

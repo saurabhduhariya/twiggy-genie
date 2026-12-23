@@ -12,6 +12,7 @@ import { evaluationRateLimit } from "./eval-rate.ts";
 import { getMenu, search } from "../commerce/search.ts";
 import { applyCartCommand, getCart } from "../commerce/cart.ts";
 import type { CartCommand } from "../commerce/cart.ts";
+import { previewOrder } from "../orders/preview.ts";
 import { DiscoveryQuery } from "./discovery-query.ts";
 import {
   addAddress,
@@ -299,6 +300,14 @@ export function settingsRouter(pool: Pool | undefined, config: SettingsConfig = 
     route(async (req, p, db, res) => {
       noQuery(req);
       return mutateCart(req, p, db, res, { type: "reset", ...parseInput(resetCartBody, req.body) });
+    }),
+  );
+  router.post(
+    "/orders/preview",
+    route(async (req, p, db) => {
+      noQuery(req);
+      const body = parseInput(z.strictObject({ expectedVersion: Version.optional() }), req.body);
+      return previewOrder(db, p, body.expectedVersion);
     }),
   );
   router.get(

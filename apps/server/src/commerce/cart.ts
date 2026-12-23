@@ -75,7 +75,7 @@ function tightenLimits(persisted: Limits, request: Limits): Limits {
   return parsed.data;
 }
 
-function canonicalJson(value: unknown): string {
+export function canonicalJson(value: unknown): string {
   return JSON.stringify(value, (_key, item: unknown) => {
     if (item && typeof item === "object" && !Array.isArray(item))
       return Object.fromEntries(
@@ -93,7 +93,11 @@ function requestHash(command: CartCommand) {
 }
 
 type CartLine = { dishId: string; quantity: number };
-async function loadLines(client: PoolClient, userId: string, cartId: string): Promise<CartLine[]> {
+export async function loadLines(
+  client: PoolClient,
+  userId: string,
+  cartId: string,
+): Promise<CartLine[]> {
   return (
     await client.query<CartLine>(
       `SELECT i.dish_id AS "dishId",i.qty AS quantity FROM twiggy.cart_items i
@@ -134,7 +138,7 @@ function proposedLines(current: CartLine[], command: CartCommand) {
     .map(([dishId, quantity]) => ({ dishId, quantity }));
 }
 
-function assertPolicy(violations: string[], recovery: boolean) {
+export function assertPolicy(violations: string[], recovery: boolean) {
   const structural = [
     "INVALID_REQUEST",
     "NOT_FOUND",
@@ -163,7 +167,16 @@ export function readCartPolicy(pool: Pool, principal: Principal) {
 }
 
 export async function getCart(pool: Pool, principal: Principal) {
-  const { id, version, restaurantId, limits, evaluation } = await readCartPolicy(pool, principal);
+  return projectCart(await readCartPolicy(pool, principal));
+}
+
+export function projectCart({
+  id,
+  version,
+  restaurantId,
+  limits,
+  evaluation,
+}: Awaited<ReturnType<typeof readCartPolicy>>) {
   if (evaluation.totalPaise === null || evaluation.restaurantId !== restaurantId)
     throw unavailable();
   if (evaluation.lines.length && evaluation.etaMinutes === null)

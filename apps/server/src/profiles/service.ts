@@ -45,7 +45,7 @@ function projectProfile(row: ProfileRow): Profile {
     version: Number(row.version),
   });
 }
-async function activeAddress(client: PoolClient, userId: string, id: string) {
+export async function activeAddress(client: PoolClient, userId: string, id: string) {
   const { rows } = await client.query<AddressRow>(
     `SELECT ${addressColumns} FROM twiggy.addresses WHERE user_id=$1 AND id=$2 AND archived_at IS NULL`,
     [userId, id],

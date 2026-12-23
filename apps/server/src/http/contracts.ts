@@ -40,6 +40,12 @@ export const {
 } = common;
 export const {
   Cart,
+  Preview,
+  Order,
+  OrderQuery,
+  OrderPage,
+  Status,
+  StatusEvent,
   Dish,
   DishId,
   Filter,
@@ -61,3 +67,6 @@ export type Limits = ReturnType<typeof Limits.parse>;
 export type Restaurant = ReturnType<typeof Restaurant.parse>;
 export type Diet = ReturnType<typeof Diet.parse>;
 export type Allergen = ReturnType<typeof Allergens.parse>[number];
+
+export type Order = ReturnType<typeof Order.parse>;
+export type Status = ReturnType<typeof Status.parse>;
