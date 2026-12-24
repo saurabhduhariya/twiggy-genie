@@ -1,35 +1,94 @@
 @import "tailwindcss";
+@import "./styles/tokens.css";
 
-body {
-  background: #faf7ee;
-  color: #152f2b;
-  font-family: system-ui, sans-serif;
+@layer base {
+  html {
+    background-color: var(--color-canvas);
+    color: var(--color-ink);
+    font-family: var(--font-sans);
+    font-size: 100%;
+    line-height: 1.5;
+    -webkit-text-size-adjust: 100%;
+  }
+
+  body {
+    margin: 0;
+    min-height: 100dvh;
+    background-color: var(--color-canvas);
+    color: var(--color-ink);
+    overflow-x: clip;
+  }
+
+  h1,
+  h2,
+  h3 {
+    font-family: var(--font-display);
+    color: var(--color-ink);
+    letter-spacing: -0.02em;
+  }
+
+  :where(a, button, input, textarea, select, [tabindex]):focus-visible {
+    outline: var(--focus-ring-width) solid var(--focus-ring-color);
+    outline-offset: var(--focus-ring-offset);
+  }
 }
-main {
-  max-width: 42rem;
-  margin: 10vh auto;
-  padding: 1.5rem;
+
+.tabular-price {
+  font-variant-numeric: tabular-nums;
 }
-h1 {
-  font:
-    bold clamp(2.5rem, 8vw, 4rem) / 1.15 Georgia,
-    serif;
-  margin-bottom: 2rem;
-  letter-spacing: -0.05em;
-}
-button {
-  cursor: pointer;
-  background: #075b4e;
-  color: white;
-  border-radius: 0.6rem;
-  padding: 0.8rem 1.15rem;
+
+.skip-link {
+  position: absolute;
+  left: -9999px;
+  top: 0.75rem;
+  z-index: 60;
+  padding: 0.625rem 1rem;
+  border-radius: var(--radius-md);
+  background: var(--color-teal);
+  color: var(--color-on-teal);
   font-weight: 600;
+  text-decoration: none;
 }
-button:disabled {
-  opacity: 0.65;
-  cursor: wait;
+
+.skip-link:focus {
+  left: 0.75rem;
 }
-button:focus-visible {
-  outline: 3px solid #b34809;
-  outline-offset: 4px;
+
+.notebook-rule {
+  border-color: var(--color-border);
+}
+
+@keyframes tg-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes tg-pulse {
+  0%,
+  100% {
+    opacity: 0.55;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
+.tg-spinner {
+  animation: tg-spin 700ms linear infinite;
+}
+
+.tg-skeleton {
+  animation: tg-pulse 1.6s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms;
+    animation-iteration-count: 1;
+    transition-duration: 0.01ms;
+    scroll-behavior: auto;
+  }
 }

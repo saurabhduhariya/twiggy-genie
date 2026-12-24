@@ -35,7 +35,9 @@
     "smoke:mcp:inspector": "node --env-file-if-exists=.env.db tests/smoke/inspector.ts",
     "eval:offline": "node --env-file-if-exists=.env.db packages/evals/src/cli.ts offline",
     "eval:live": "node packages/evals/src/cli.ts live",
-    "test:adversarial": "node --env-file-if-exists=.env.db node_modules/vitest/vitest.mjs run --no-file-parallelism tests/adversarial"
+    "test:adversarial": "node --env-file-if-exists=.env.db node_modules/vitest/vitest.mjs run --no-file-parallelism tests/adversarial",
+    "test:e2e": "node --env-file-if-exists=.env.db node_modules/@playwright/test/cli.js test --config playwright.e2e.config.ts",
+    "smoke:auth:live": "node --env-file-if-exists=.env --env-file-if-exists=.env.db --env-file-if-exists=.env.auth-live tests/smoke/supabase-auth.ts"
   },
   "devDependencies": {
     "@biomejs/biome": "2.6.11",

@@ -1,6 +1,6 @@
 # Twiggy Genie
 
-India AI Open, Round 2. Runnable development fixture shell, shared browser contracts, audited PostgreSQL catalogue, registered authentication, evaluation token mint, commerce discovery, transactional priced carts, secure checkout, order history, cancellation, durable lifecycle simulation and authenticated order streams. MCP serving, live Genie, deployment and evaluation results are pending. See the [phase gate record](docs/PROGRESS.md) for verification status.
+India AI Open, Round 2. Twiggy Genie combines a browser workspace, authenticated MCP, an audited PostgreSQL catalogue and simulated checkout and delivery. See the [phase gate record](docs/PROGRESS.md) for verification status.
 
 Start with [architecture](ARCHITECTURE.md), [brief](docs/problem_breif.md), [catalogue audit](docs/01-DATASET-ANALYSIS.md), [coverage](docs/REQUIREMENTS-TRACEABILITY.md) and [phase gates](docs/13-IMPLEMENTATION-PLAN.md). [Progress](docs/PROGRESS.md) tracks blockers. The preliminary research is background.
 
@@ -13,7 +13,7 @@ pnpm install --frozen-lockfile
 pnpm dev:web:mock
 ```
 
-Open the Vite preview (local default http://127.0.0.1:5173) and press **Suggest a vegetarian dish**. The development-only shell plays M02. No real order is possible. In a second terminal run `pnpm dev:server` for GET http://127.0.0.1:3000/healthz. A production build deliberately shows a connection-unavailable state until 05B.
+Open the Vite preview (local default http://127.0.0.1:5173) and press **Suggest a vegetarian dish**. The development-only shell plays M02. No real order is possible. In a second terminal run `pnpm dev:server` for GET http://127.0.0.1:3000/healthz. The production entry uses the real transport when public Auth configuration is present and reports a connection error when it is missing.
 
 ### Portable Linux x64 bootstrap
 
@@ -111,7 +111,7 @@ In Inspector select **Streamable HTTP**, enter the absolute `$BASE/mcp` URL, and
 
 ### Smoke against an explicit target
 
-Set `MCP_URL` to the authorized absolute `/mcp` URL, then run `pnpm smoke:remote` to exercise a full simulated order and cancellation. The smoke mints a fresh Bengaluru evaluation identity via the same origin unless `MCP_API_BASE_URL` specifies a separate API origin. You can supply an authorized `MCP_EVAL_TOKEN` with an empty cart and enough budget for the edit sequence. `MCP_SMOKE_PROTOCOL` defaults to `2026-07-28` and also accepts `2025-11-25`. Non-loopback targets require HTTPS. Public TLS and live registered Auth verification remain release checks.
+Set `MCP_URL` to the authorized absolute `/mcp` URL, then run `pnpm smoke:remote` to exercise a full simulated order and cancellation. The smoke mints a fresh Bengaluru evaluation identity via the same origin unless `MCP_API_BASE_URL` specifies a separate API origin. You can supply an authorized `MCP_EVAL_TOKEN` with an empty cart and enough budget for the edit sequence. `MCP_SMOKE_PROTOCOL` defaults to `2026-07-28` and also accepts `2025-11-25`. Non-loopback targets require HTTPS. Public TLS remains a release check. The Phase 05B review records separate live verification with a dedicated registered account.
 
 ### Run Genie chat locally
 
@@ -174,3 +174,19 @@ The runner mints a new evaluation identity for each original intent, sends the o
 `pnpm test:adversarial` runs the Phase 04 security regressions against the disposable database. The suite checks all eight seeded injection descriptions, hostile provider proposals, consent and quantity tampering, delegated lease and credential isolation, budget reservations, checkout replay, and recovery by receipt. Denials are checked against persisted state as well as wire responses.
 
 Live evaluation requires explicit spend authorization and a pinned, isolated HTTPS deployment with a configured server-side provider budget. Set `TWIGGY_ALLOW_LIVE_EVAL=1`, `EVAL_LIVE_ORIGIN`, `EVAL_LIVE_COMMIT`, `EVAL_LIVE_PROMPT_SHA256`, `EVAL_LIVE_MODEL`, `EVAL_LIVE_QUOTA` (in the form `N microUSD/day; N tokens/day`), `EVAL_LIVE_PRICING_SOURCE`, and the private `EVAL_RUNNER_SECRET` in the environment before running `pnpm eval:live -- --all`. The live HTTP runner records observed outcomes. A deployment without a scoped database evidence export yields inconclusive authoritative verdicts and unknown provider usage and cost. No live evaluation was executed.
+
+
+## Phase 05B browser integration
+
+Set `VITE_SUPABASE_URL` and `VITE_SUPABASE_PUBLISHABLE_KEY` in your build environment or in ignored `apps/web/.env.local`. Match the server-side `SUPABASE_URL` and `SUPABASE_PUBLISHABLE_KEY`. The build accepts a Supabase publishable key or legacy anon key. The browser uses the Supabase SDK in memory and automatically refreshes sessions. A full reload requires sign-in again, and an owned deep link can resume after sign-in.
+
+```sh
+pnpm build
+node --env-file-if-exists=.env.runtime apps/server/dist/main.js
+```
+
+The compiled Express process serves the SPA from `apps/web/dist`. Browser commerce goes through relative `/api` endpoints. Genie sends checkout and tool actions over authenticated MCP. The browser can issue and revoke grants in settings without invoking MCP. Use `pnpm dev:web:mock` for explicit fixture playback.
+
+For loopback integration, seed the marked disposable database and install Playwright Chromium, then run `pnpm test:e2e`. This suite starts its own Express process on port 3201, builds a separate production bundle in a temporary directory, and uses controlled Auth and model responses with the real MCP transport, database and simulator.
+
+A separate live Auth check uses the already-verified test account supplied by the operator. Set `SUPABASE_TEST_EMAIL` and `SUPABASE_TEST_PASSWORD` in an ignored local `.env.auth-live`, configure the authorized project in `.env`, and run `pnpm smoke:auth:live --authorized-account`. Commerce evidence stays in the disposable database. The check signs out and verifies revocation of the refresh token it created.

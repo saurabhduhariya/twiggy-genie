@@ -1,0 +1,447 @@
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import type { Action, Dish, TwiggyTransport } from "@twiggy/contracts";
+import { isAbortedError } from "../auth/errors";
+import { LoginScreen } from "../auth/LoginScreen";
+import { PasswordResetScreen } from "../auth/PasswordResetScreen";
+import { SessionProvider, useSession } from "../auth/SessionContext";
+import { SignupScreen } from "../auth/SignupScreen";
+import { VerificationPendingScreen } from "../auth/VerificationPendingScreen";
+import { CartPanel } from "../cart/CartPanel";
+import { formatPaiseInr } from "../cart/formatters";
+import { createChatController } from "../chat/chatController";
+import { ChatWorkspace, type ChatExamplePrompt } from "../chat/ChatWorkspace";
+import { McpSettingsScreen } from "../mcp/McpSettingsScreen";
+import {
+  Alert,
+  BrandWordmark,
+  Button,
+  Card,
+  Divider,
+  ErrorState,
+  LoadingState,
+  SectionHeading,
+} from "../components";
+import {
+  extractChatConversationId,
+  isProtectedPath,
+  normalizePathname,
+  resolveEffectiveRoute,
+} from "../navigation/router";
+import { R2_NAV_ITEMS, type AppPath } from "../navigation/routes";
+import { ProfileScreen } from "../profile/ProfileScreen";
+import { SetupScreen } from "../profile/SetupScreen";
+import { OrdersScreen } from "../orders/OrdersScreen";
+import { OrderDetailScreen } from "../orders/OrderDetailScreen";
+import { createOrderTrackerRegistry } from "../orders/orderTracker";
+import { extractOrderId } from "../navigation/router";
+import { AppShell } from "./AppShell";
+
+type GenieAppProps = {
+  transport: TwiggyTransport;
+  createId?: () => string;
+  modeBadge?: string;
+  initialPath?: AppPath;
+  syncHistory?: boolean;
+  chatExamples?: readonly ChatExamplePrompt[];
+  now?: () => number;
+};
+
+function ProtectedWorkspace({
+  path,
+  onNavigate,
+  modeBadge,
+  chatExamples,
+  now = Date.now,
+}: {
+  path:
+    | "/chat"
+    | `/chat/${string}`
+    | "/profile"
+    | "/orders"
+    | `/orders/${string}`
+    | "/settings/mcp";
+  onNavigate: (next: AppPath) => void;
+  modeBadge?: string;
+  chatExamples?: readonly ChatExamplePrompt[];
+  now?: () => number;
+}) {
+  const {
+    profile,
+    addresses,
+    cart: sessionCart,
+    loadCart,
+    signOut,
+    sessionGeneration,
+    transport,
+    createId,
+    previewInvalidationCount,
+    applyCartSnapshot,
+  } = useSession();
+
+  const [cartBusy, setCartBusy] = useState(false);
+  const [cartError, setCartError] = useState<string | null>(null);
+  const [signOutBusy, setSignOutBusy] = useState(false);
+
+  const pathRef = useRef(path);
+  pathRef.current = path;
+  const onNavigateRef = useRef(onNavigate);
+  onNavigateRef.current = onNavigate;
+
+  const orderTracker = useMemo(() => createOrderTrackerRegistry({ transport }), [transport]);
+
+  useEffect(() => () => orderTracker.dispose(), [orderTracker]);
+
+  const chatController = useMemo(
+    () =>
+      createChatController({
+        transport,
+        createId,
+        sessionGeneration,
+        onCartSnapshot: applyCartSnapshot,
+        onOrderSnapshot: (order, generation) => {
+          if (generation === sessionGeneration) {
+            orderTracker.applyAuthoritativeOrder(order);
+          }
+        },
+        onConversationId: (nextConvId) => {
+          const target: AppPath = `/chat/${nextConvId}`;
+          if (pathRef.current === "/chat" || pathRef.current.startsWith("/chat/")) {
+            if (pathRef.current !== target) {
+              onNavigateRef.current(target);
+            }
+          }
+        },
+      }),
+    [transport, createId, sessionGeneration, applyCartSnapshot, orderTracker],
+  );
+
+  const chat = useSyncExternalStore(
+    chatController.subscribe,
+    chatController.getSnapshot,
+    chatController.getSnapshot,
+  );
+
+  const prevInvalidationRef = useRef(previewInvalidationCount);
+  useEffect(() => {
+    if (previewInvalidationCount !== prevInvalidationRef.current) {
+      prevInvalidationRef.current = previewInvalidationCount;
+      chatController.invalidatePendingPrompt(
+        "Your profile or delivery address changed. Request a fresh review before approving.",
+      );
+    }
+  }, [previewInvalidationCount, chatController]);
+
+  useEffect(() => {
+    chatController.syncExternalCart(sessionCart);
+  }, [sessionCart, chatController]);
+
+  useEffect(() => {
+    return () => {
+      chatController.dispose();
+    };
+  }, [chatController]);
+
+  const activeAddress = addresses.find((a) => a.id === profile?.addressId) ?? null;
+  const locationLabel = activeAddress?.city ?? "Saved address";
+  const locationDetail = activeAddress?.label;
+  const conversationId = extractChatConversationId(path);
+  const orderId = extractOrderId(path);
+  const isChatPath = path === "/chat" || conversationId !== null;
+
+  const effectiveCart = chat.latestCart ?? sessionCart;
+  const itemCount = effectiveCart?.items.reduce((sum, item) => sum + item.quantity, 0) ?? 0;
+  const totalLabel = effectiveCart ? formatPaiseInr(effectiveCart.totalPaise) : "₹0";
+
+  const chatBusy =
+    chat.status === "streaming" || chat.status === "recovering" || chat.activeTurn !== null;
+  const chatUncertain = chat.status === "unknown";
+  const hasActiveReview =
+    (chat.chatState === "Review" && chat.prompt?.kind === "first") ||
+    (chat.chatState === "Extra" && chat.prompt?.kind === "extra");
+
+  const swapCandidates: Dish[] =
+    chat.prompt?.kind === "recommend"
+      ? chat.prompt.candidates.map((c) => c.dish)
+      : [];
+
+  async function handleLoadCart() {
+    if (cartBusy) return;
+    setCartBusy(true);
+    setCartError(null);
+    try {
+      await loadCart();
+    } catch (err) {
+      if (isAbortedError(err)) return;
+      setCartError("Could not load cart snapshot.");
+    } finally {
+      setCartBusy(false);
+    }
+  }
+
+  async function handleCartAction(action: Action, label: string) {
+    setCartError(null);
+    if (!isChatPath) {
+      onNavigate(chat.conversationId ? `/chat/${chat.conversationId}` : "/chat");
+    }
+    const result = await chatController.sendAction(action, { label });
+    if (!result.ok && result.error) {
+      setCartError(result.error);
+    }
+  }
+
+  async function handleSignOut() {
+    if (signOutBusy) return;
+    setSignOutBusy(true);
+    try {
+      await signOut();
+      onNavigate("/login");
+    } catch (err) {
+      if (isAbortedError(err)) return;
+      setSignOutBusy(false);
+    }
+  }
+
+  const cartPanel = (
+    <CartPanel
+      cart={effectiveCart}
+      profile={profile}
+      hasActiveConversation={chat.conversationId !== null && chat.version !== null}
+      chatBusy={chatBusy}
+      chatUncertain={chatUncertain}
+      hasActiveReview={hasActiveReview}
+      cartRefreshing={cartBusy}
+      cartError={cartError}
+      swapCandidates={swapCandidates}
+      onRefreshCart={() => void handleLoadCart()}
+      onAction={(action, label) => void handleCartAction(action, label)}
+    />
+  );
+
+  const activeRoute =
+    path === "/profile"
+      ? "profile"
+      : path === "/orders" || path.startsWith("/orders/")
+        ? "orders"
+        : path === "/settings/mcp"
+          ? "mcp"
+          : "chat";
+
+  return (
+    <AppShell
+      activeRoute={activeRoute}
+      navItems={R2_NAV_ITEMS}
+      onNavigate={onNavigate}
+      locationLabel={locationLabel}
+      {...(locationDetail ? { locationDetail } : {})}
+      {...(modeBadge ? { modeBadge } : {})}
+      headerActions={
+        <Button
+          variant="ghost"
+          size="sm"
+          loading={signOutBusy}
+          loadingLabel="Signing out…"
+          onClick={handleSignOut}
+        >
+          Sign out
+        </Button>
+      }
+      cartSummary={{ itemCount, totalLabel }}
+      cartPanel={cartPanel}
+    >
+      {path === "/profile" ? (
+        <ProfileScreen />
+      ) : isChatPath ? (
+        <ChatWorkspace
+          controller={chatController}
+          orderTracker={orderTracker}
+          onNavigate={onNavigate}
+          initialConversationId={conversationId}
+          now={now}
+          {...(chatExamples ? { examples: chatExamples } : {})}
+        />
+      ) : path === "/orders" ? (
+        <OrdersScreen onNavigate={onNavigate} />
+      ) : orderId ? (
+        <OrderDetailScreen
+          orderId={orderId}
+          tracker={orderTracker}
+          chatController={chatController}
+          onNavigate={onNavigate}
+        />
+      ) : path === "/settings/mcp" ? (
+        <McpSettingsScreen now={now} />
+      ) : (
+        <Card as="section">
+          <SectionHeading
+            title="Page not found"
+            subtitle="This protected page is unavailable."
+          />
+          <Divider />
+          <Alert tone="info">
+            Return to Genie or your orders to continue.
+          </Alert>
+        </Card>
+      )}
+    </AppShell>
+  );
+}
+
+function GenieRouter({
+  initialPath,
+  syncHistory,
+  modeBadge,
+  chatExamples,
+  now,
+}: {
+  initialPath?: AppPath;
+  syncHistory: boolean;
+  modeBadge?: string;
+  chatExamples?: readonly ChatExamplePrompt[];
+  now?: () => number;
+}) {
+  const {
+    session,
+    sessionGeneration,
+    profile,
+    profileStatus,
+    profileError,
+    reloadProfile,
+    signOut,
+  } = useSession();
+  const [requestedPath, setRequestedPath] = useState<AppPath>(() => {
+    if (initialPath) return initialPath;
+    if (syncHistory && typeof window !== "undefined") {
+      return normalizePathname(window.location.pathname);
+    }
+    return "/chat";
+  });
+
+  const navigate = useCallback(
+    (next: AppPath) => {
+      setRequestedPath(next);
+      if (syncHistory && typeof window !== "undefined" && window.location.pathname !== next) {
+        const search = window.location.search;
+        window.history.pushState(null, "", `${next}${search}`);
+      }
+    },
+    [syncHistory],
+  );
+
+  useEffect(() => {
+    if (!syncHistory || typeof window === "undefined") return;
+    function handlePopState() {
+      setRequestedPath(normalizePathname(window.location.pathname));
+    }
+    window.addEventListener("popstate", handlePopState);
+    return () => window.removeEventListener("popstate", handlePopState);
+  }, [syncHistory]);
+
+  const resolved = resolveEffectiveRoute(requestedPath, session, profileStatus, profile);
+
+  if (resolved.kind === "loading") {
+    return (
+      <main className="mx-auto my-[12vh] max-w-md px-5">
+        <div className="mb-5">
+          <BrandWordmark />
+        </div>
+        <LoadingState label={resolved.label} lines={3} />
+      </main>
+    );
+  }
+
+  if (resolved.kind === "profileError") {
+    return (
+      <main className="mx-auto my-[12vh] max-w-lg px-5">
+        <div className="mb-5">
+          <BrandWordmark />
+        </div>
+        <ErrorState
+          title="Could not load your profile"
+          description={
+            profileError?.message ??
+            "Twiggy Genie cannot open ordering without verifying your dietary and delivery profile."
+          }
+          action={
+            <div className="flex flex-wrap gap-2">
+              <Button variant="primary" size="sm" onClick={() => void reloadProfile()}>
+                Retry loading profile
+              </Button>
+              <Button variant="secondary" size="sm" onClick={() => void signOut()}>
+                Sign out
+              </Button>
+            </div>
+          }
+        />
+      </main>
+    );
+  }
+
+  switch (resolved.path) {
+    case "/login":
+      return (
+        <LoginScreen
+          onNavigate={(path) =>
+            navigate(path === "/chat" && isProtectedPath(requestedPath) ? requestedPath : path)
+          }
+          {...(modeBadge ? { modeBadge } : {})}
+        />
+      );
+    case "/signup":
+      return <SignupScreen onNavigate={navigate} {...(modeBadge ? { modeBadge } : {})} />;
+    case "/reset":
+      return <PasswordResetScreen onNavigate={navigate} {...(modeBadge ? { modeBadge } : {})} />;
+    case "/verify":
+      return (
+        <VerificationPendingScreen
+          email={
+            session !== "loading" && session.state === "verificationPending" ? session.email : ""
+          }
+          onNavigate={navigate}
+          {...(modeBadge ? { modeBadge } : {})}
+        />
+      );
+    case "/setup":
+      return <SetupScreen key={sessionGeneration} {...(modeBadge ? { modeBadge } : {})} />;
+    default:
+      return (
+        <ProtectedWorkspace
+          key={sessionGeneration}
+          path={
+            resolved.path as
+              | "/chat"
+              | `/chat/${string}`
+              | "/profile"
+              | "/orders"
+              | `/orders/${string}`
+              | "/settings/mcp"
+          }
+          onNavigate={navigate}
+          {...(modeBadge ? { modeBadge } : {})}
+          {...(chatExamples ? { chatExamples } : {})}
+          {...(now ? { now } : {})}
+        />
+      );
+  }
+}
+
+export function GenieApp({
+  transport,
+  createId,
+  modeBadge,
+  initialPath,
+  syncHistory = true,
+  chatExamples,
+  now,
+}: GenieAppProps) {
+  return (
+    <SessionProvider transport={transport} {...(createId ? { createId } : {})}>
+      <GenieRouter
+        syncHistory={syncHistory}
+        {...(initialPath ? { initialPath } : {})}
+        {...(modeBadge ? { modeBadge } : {})}
+        {...(chatExamples ? { chatExamples } : {})}
+        {...(now ? { now } : {})}
+      />
+    </SessionProvider>
+  );
+}
