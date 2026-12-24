@@ -1,7 +1,12 @@
 /// <reference types="vite/client" />
 import { createRoot } from "react-dom/client";
+import { GenieApp } from "./app/GenieApp";
+import { createRealTransport } from "./transport/real";
+import type { PublicAuthConfig } from "./transport/auth";
 import { BrandWordmark } from "./components/BrandWordmark";
 import "./style.css";
+
+declare const __TWIGGY_PUBLIC_AUTH__: PublicAuthConfig | null;
 
 const el = document.getElementById("root");
 if (!el) throw new Error("Missing root");
@@ -9,6 +14,8 @@ const root = createRoot(el);
 
 if (import.meta.env.DEV && import.meta.env.MODE === "mock") {
   import("./dev/Demo").then(({ Demo }) => root.render(<Demo />));
+} else if (__TWIGGY_PUBLIC_AUTH__) {
+  root.render(<GenieApp transport={createRealTransport(__TWIGGY_PUBLIC_AUTH__)} />);
 } else {
   root.render(
     <main className="mx-auto my-[12vh] max-w-xl px-5">

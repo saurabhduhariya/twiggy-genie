@@ -23,6 +23,7 @@ import {
 } from "../components";
 import {
   extractChatConversationId,
+  isProtectedPath,
   normalizePathname,
   resolveEffectiveRoute,
 } from "../navigation/router";
@@ -86,10 +87,7 @@ function ProtectedWorkspace({
   const onNavigateRef = useRef(onNavigate);
   onNavigateRef.current = onNavigate;
 
-  const orderTracker = useMemo(
-    () => createOrderTrackerRegistry({ transport }),
-    [transport],
-  );
+  const orderTracker = useMemo(() => createOrderTrackerRegistry({ transport }), [transport]);
 
   useEffect(() => () => orderTracker.dispose(), [orderTracker]);
 
@@ -301,8 +299,15 @@ function GenieRouter({
   chatExamples?: readonly ChatExamplePrompt[];
   now?: () => number;
 }) {
-  const { session, sessionGeneration, profile, profileStatus, profileError, reloadProfile, signOut } =
-    useSession();
+  const {
+    session,
+    sessionGeneration,
+    profile,
+    profileStatus,
+    profileError,
+    reloadProfile,
+    signOut,
+  } = useSession();
   const [requestedPath, setRequestedPath] = useState<AppPath>(() => {
     if (initialPath) return initialPath;
     if (syncHistory && typeof window !== "undefined") {
@@ -373,7 +378,14 @@ function GenieRouter({
 
   switch (resolved.path) {
     case "/login":
-      return <LoginScreen onNavigate={navigate} {...(modeBadge ? { modeBadge } : {})} />;
+      return (
+        <LoginScreen
+          onNavigate={(path) =>
+            navigate(path === "/chat" && isProtectedPath(requestedPath) ? requestedPath : path)
+          }
+          {...(modeBadge ? { modeBadge } : {})}
+        />
+      );
     case "/signup":
       return <SignupScreen onNavigate={navigate} {...(modeBadge ? { modeBadge } : {})} />;
     case "/reset":

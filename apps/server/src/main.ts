@@ -1,4 +1,6 @@
 import express from "express";
+import { fileURLToPath } from "node:url";
+import { serveWeb } from "./http/web.ts";
 import { createGenie } from "./genie/controller.ts";
 import { providerFromEnv } from "./genie/provider.ts";
 import { createChatRoutes } from "./http/chat.ts";
@@ -87,7 +89,15 @@ if (import.meta.main) {
     );
   }
   const streams = createOrderStreams();
-  const server = createApp(pool, settings, streams).listen(port, "127.0.0.1", () =>
+  const service = createApp(pool, settings, streams);
+  // Development serves source via Vite. The compiled entry serves the built SPA.
+  if (import.meta.url.endsWith(".js"))
+    serveWeb(
+      service,
+      fileURLToPath(new URL("../../web/dist", import.meta.url)),
+      settings.verify ? process.env.SUPABASE_URL : undefined,
+    );
+  const server = service.listen(port, "127.0.0.1", () =>
     console.log(`Health endpoint listening on ${port}`),
   );
   const simulator = pool ? startSimulator(pool) : undefined;

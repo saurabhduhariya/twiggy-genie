@@ -25,6 +25,13 @@ const CART_RECONCILE_ERROR_CODES = new Set([
   "CONFIRMATION_EXPIRED",
 ]);
 
+const REJECTED_STALE_TURN_CODES = new Set([
+  "VERSION_CONFLICT",
+  "PROMPT_CHANGED",
+  "CART_CHANGED",
+  "CONFIRMATION_EXPIRED",
+]);
+
 const ORDER_RECONCILE_ERROR_CODES = new Set([
   "TOO_LATE",
   "ALREADY_CANCELLED",
@@ -72,9 +79,7 @@ export type ChatControllerOptions = {
   maxPendingPolls?: number;
 };
 
-export type SendTurnResult =
-  | { ok: true }
-  | { ok: false; preserveDraft: boolean; error: string };
+export type SendTurnResult = { ok: true } | { ok: false; preserveDraft: boolean; error: string };
 
 export type SendTextResult = SendTurnResult;
 
@@ -219,6 +224,7 @@ export function createChatController(options: ChatControllerOptions): ChatContro
       startEpoch: number;
       actionKind?: Action["kind"] | null;
       targetOrderId?: string | null;
+      refreshCart?: boolean;
     },
   ): Promise<void> {
     if (!isCurrent(opId)) return;
@@ -424,14 +430,13 @@ export function createChatController(options: ChatControllerOptions): ChatContro
         }
 
         const resolvedOrderId = matchedTurn?.orderId ?? expectedOrderId ?? null;
-        const isPlacement =
-          actionKind === "first" || actionKind === "extra";
+        const isPlacement = actionKind === "first" || actionKind === "extra";
         const placementMissingOrder =
           isPlacement && matchedTurn?.status === "done" && resolvedOrderId === null;
         const requiresCartRead =
-          actionKind !== null && CART_MUTATING_ACTIONS.has(actionKind);
-        const requiresOrderRead =
-          actionKind !== null && ORDER_MUTATING_ACTIONS.has(actionKind);
+          reconcileOptions.refreshCart ||
+          (actionKind !== null && CART_MUTATING_ACTIONS.has(actionKind));
+        const requiresOrderRead = actionKind !== null && ORDER_MUTATING_ACTIONS.has(actionKind);
         const requiresOrderId = requiresOrderRead && matchedTurn?.status === "done";
 
         setState({
@@ -488,11 +493,7 @@ export function createChatController(options: ChatControllerOptions): ChatContro
         }
 
         if (requiresOrderRead && resolvedOrderId) {
-          const orderResolved = await reconcileOrderById(
-            opId,
-            resolvedOrderId,
-            controller.signal,
-          );
+          const orderResolved = await reconcileOrderById(opId, resolvedOrderId, controller.signal);
           if (!isCurrent(opId)) return;
           if (!orderResolved) {
             keepRecoveryUnresolved(
@@ -591,7 +592,12 @@ export function createChatController(options: ChatControllerOptions): ChatContro
 
   async function submitValidatedTurn(
     validatedInput: TurnInput,
-    display: { userText: string; action: Action | null; actionLabel?: string; targetOrderId?: string | null },
+    display: {
+      userText: string;
+      action: Action | null;
+      actionLabel?: string;
+      targetOrderId?: string | null;
+    },
   ): Promise<SendTurnResult> {
     const opId = ++activeOpId;
     const startEpoch = invalidationEpoch;
@@ -694,10 +700,37 @@ export function createChatController(options: ChatControllerOptions): ChatContro
       const startedReceived = Boolean(cur.activeTurn?.startedReceived);
       const knownConvId = cur.activeTurn?.conversationId ?? cur.conversationId;
 
+      // The server rejected a stale version or prompt before reserving a turn.
+      // Refresh authoritative state without polling for a receipt that cannot exist.
+      if (
+        !startedReceived &&
+        knownConvId &&
+        norm.kind === "api" &&
+        !norm.retryable &&
+        REJECTED_STALE_TURN_CODES.has(norm.code)
+      ) {
+        setState({
+          ...cur,
+          activeTurn: null,
+          prompt: null,
+          lastUncertainRequestId: null,
+          lastUncertainTurnId: null,
+          lastUncertainOrderId: null,
+          lastUncertainActionKind: null,
+          lastSubmittedBeforeStarted: false,
+        });
+        await reconcileConversation(opId, knownConvId, null, {
+          lostBeforeStarted: false,
+          startEpoch,
+          refreshCart: true,
+        });
+        return { ok: false, preserveDraft: true, error: norm.message };
+      }
+
       // Definitive pre-stream rejection (before started): non-retryable client/auth API errors.
       const isDefinitePreStreamRejection =
         !startedReceived &&
-        ((norm.kind === "auth") ||
+        (norm.kind === "auth" ||
           (norm.kind === "api" &&
             !norm.retryable &&
             DEFINITE_PRE_STREAM_REJECTION_CODES.has(norm.code)));
@@ -823,10 +856,7 @@ export function createChatController(options: ChatControllerOptions): ChatContro
       return submitValidatedTurn(validated.data, { userText: trimmed, action: null });
     },
 
-    async sendAction(
-      action: Action,
-      actionOptions?: { label?: string },
-    ): Promise<SendTurnResult> {
+    async sendAction(action: Action, actionOptions?: { label?: string }): Promise<SendTurnResult> {
       const lockError = checkSubmissionLock();
       if (lockError) return lockError;
 

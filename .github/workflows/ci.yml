@@ -78,6 +78,8 @@ jobs:
       - run: pnpm test:agent
       - run: pnpm test:adversarial
       - run: pnpm eval:offline
+      - run: pnpm exec playwright install --with-deps chromium --only-shell
+      - run: pnpm test:e2e
       - run: pnpm check:mcp
       - run: node packages/catalogue/src/audit.ts
   compose-verification:

@@ -10,8 +10,7 @@ export function BrandWordmark({ compact = false }: BrandWordmarkProps) {
       <BrandMark size={compact ? 26 : 30} className="shrink-0" />
       <span className="flex flex-col leading-none">
         <span
-          className="whitespace-nowrap font-bold tracking-tight text-[var(--color-ink)]"
-          style={{ fontFamily: "var(--font-display)", fontSize: compact ? "1.05rem" : "1.175rem" }}
+          className={`whitespace-nowrap font-bold tracking-tight text-[var(--color-ink)] [font-family:var(--font-display)] ${compact ? "text-[1.05rem]" : "text-[1.175rem]"}`}
         >
           Twiggy Genie
         </span>
