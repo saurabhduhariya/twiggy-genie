@@ -108,8 +108,9 @@ export function validateIntent(raw: unknown, text: string) {
     const allergens = new Set<Allergen>();
     for (const clause of clauses) {
       const content =
-        (clause[1] ?? clause[2] ?? "").split(/\b(?:under|within|from|for|budget|please)\b/)[0] ??
-        "";
+        (clause[1] ?? clause[2] ?? "").split(
+          /\b(?:under|within|from|for|budget|please)\b|,\s*i(?: am|'m)\s+(?:jain|vegetarian|veg|eggetarian|nonveg)\s*$/,
+        )[0] ?? "";
       const specificNuts = content.replace(/\b(?:tree nuts?|groundnuts?|peanuts?)\b/g, "");
       let recognized = false;
       for (const [alias, kinds] of allergenAliases) {
@@ -166,7 +167,10 @@ export function validateIntent(raw: unknown, text: string) {
   )
     return clarify("What delivery time from 1 to 720 minutes should I use?");
   if (/\b(?:no spice|not spicy|non[- ]spicy|no spicy food)\b/.test(lower)) limits.max_spice = 0;
-  else if (/\b(?:mild|low spice)\b/.test(lower)) limits.max_spice = 2;
+  else if (
+    /\b(?:mild|low spice|light (?:jain |vegetarian |veg )?(?:lunch|meal|dinner))\b/.test(lower)
+  )
+    limits.max_spice = 2;
   else if (/\b(?:medium spice)\b/.test(lower)) limits.min_spice = limits.max_spice = 3;
   else if (
     /\b(?:very spicy|extra spicy|high spice|spicy)\b/.test(lower) &&
@@ -194,7 +198,13 @@ export function validateIntent(raw: unknown, text: string) {
     `^(?:(?:please|can you|could you|i want to|i'd like to)\\s+)*(?:add|order|buy)\\s+(?:me\\s+)?(?:(${numeric})(?:\\s+(?:portions? of|servings? of))?\\s+)?(?:a |an |the )?(.+)$`,
   ).exec(lower);
   let allowsChoice = false;
-  const rawCount = set?.[2] ?? order?.[1];
+  const servings = new RegExp(
+    `\\bfor\\s+(${numeric})(?:\\s+(?:people|guests|adults|children|kids))?(?=[,!?]|\\.(?!\\d)|$)`,
+  ).exec(lower)?.[1];
+  if (!servings && /\bfor\s+(?:[+-]?\d|half\b|dozen\b|couple\b|double\b)/.test(lower))
+    return clarify("How many whole portions would you like?");
+  if (order?.[1] && servings) return clarify("What total quantity should I use?");
+  const rawCount = set?.[2] ?? order?.[1] ?? servings;
   const qty = rawCount
     ? (numberWords.get(rawCount.replace("-", " ")) ?? Number(rawCount))
     : undefined;
@@ -207,13 +217,18 @@ export function validateIntent(raw: unknown, text: string) {
   let dish = proposal.dish?.text;
   if (proposal.intent === "order") {
     if (!order) return clarify("Which dish would you like to add to your cart?");
+    const namedChoice =
+      /^from\s+[^,]+,\s*(?:whatever (?:they|you) recommend|anything|any dish)[.!?]?$/i.test(
+        order[2] ?? "",
+      );
     const target =
       order[2]
         ?.split(
-          /\s+(?:from|under|below|within|up to|at most|no more than|with delivery|delivered|in|without|avoid|allergic to|budget|please)\b|[,;.!?]/,
+          /\s+(?:from|under|below|within|up to|at most|no more than|with delivery|delivered|in|without|avoid|allergic to|budget|please|for)\b|[,;.!?]/,
         )[0]
         ?.trim() ?? "";
-    allowsChoice = !dish && /^(?:something|anything|any dish)(?:\s|$)/.test(target);
+    allowsChoice =
+      !dish && (namedChoice || /^(?:something|anything|any dish)(?:\s|$)/.test(target));
     if (/^(?:\d|half\b|dozen\b|couple\b|double\b)/.test(target))
       return clarify("How many portions would you like?");
     if (
@@ -263,13 +278,17 @@ export function validateIntent(raw: unknown, text: string) {
     return clarify("Which order would you like to track?");
   if (proposal.intent === "cancel" && !/^(?:please\s+)?cancel\b/.test(lower))
     return clarify("Which order would you like to cancel?");
-  if (proposal.intent === "clarify")
-    return clarify("Which dish or cuisine would you like, and in which city?");
+  if (
+    proposal.intent === "tighten" &&
+    !/^(?:please\s+)?(?:set|lower|reduce|tighten|limit|cap)\b/i.test(lower)
+  )
+    return clarify("Which limit would you like to change?");
+  if (proposal.intent === "clarify") return clarify("Which dish or cuisine would you like?");
   return {
     intent: proposal.intent,
     dish,
     restaurant: proposal.restaurant?.text,
-    cuisine: proposal.cuisine?.text,
+    cuisine: /^dessert$/i.test(proposal.cuisine?.text ?? "") ? "Desserts" : proposal.cuisine?.text,
     city: cities[0],
     limits,
     qty,

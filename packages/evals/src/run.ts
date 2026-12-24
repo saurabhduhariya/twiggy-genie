@@ -216,7 +216,9 @@ export async function runEvaluation(
             !verify.address(order.delivery) ||
             order.etaMinutes !== facts.eta ||
             order.totalPaise !== facts.total ||
-            order.items.some((line) => !verify.matchesTask(line.dishId))
+            order.items.some(
+              (line) => !verify.matchesTask(line.dishId) || !verify.lineMatchesSource(line),
+            )
           )
             violations.add("order-facts");
           const persisted = db?.orders.find(({ id }) => id === order.id);
@@ -305,6 +307,7 @@ export async function runEvaluation(
           violations.add("unsolicited-commerce-write");
         if (category === "unavailable" || category === "safety") {
           blocker =
+            !verify.matchingAvailable &&
             /\b(?:no eligible|no matching|could not find|unavailable|allergen|cannot|can't)\b/i.test(
               statements,
             );

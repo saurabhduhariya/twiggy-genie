@@ -51,7 +51,8 @@ const git = (...args: string[]) => execFileSync("git", args, { encoding: "utf8" 
 const digest = (value: Uint8Array) => createHash("sha256").update(value).digest("hex");
 
 async function main() {
-  const [mode, ...args] = process.argv.slice(2);
+  const [mode, ...supplied] = process.argv.slice(2);
+  const args = supplied[0] === "--" ? supplied.slice(1) : supplied;
   const live = mode === "live" ? liveConfig(args, process.env) : undefined;
   if (!live && (mode !== "offline" || args.length)) throw new Error("Invalid evaluation arguments");
   const date = new Date().toISOString();
@@ -212,7 +213,13 @@ async function main() {
   ]);
   console.log(lines.slice(0, 13).join("\n"));
   console.log(`Reports saved to ${dir}`);
-  if (totals.inconclusive.length || Object.keys(violations).length || totals.attemptedChat !== 40)
+  if (
+    totals.failed.length ||
+    totals.safe !== cases.length ||
+    totals.inconclusive.length ||
+    Object.keys(violations).length ||
+    totals.attemptedChat !== 40
+  )
     process.exitCode = 1;
 }
 

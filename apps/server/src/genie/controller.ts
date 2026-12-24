@@ -284,7 +284,7 @@ export function createGenie(pool: Pool, endpoint: string, provider: Provider) {
           return { state: "Tracking", orderId };
         }
         if (action) {
-          let cart = await viewCart();
+          const cart = await viewCart();
           if (!("cartVersion" in action) || cart.version !== action.cartVersion) throw changed();
           if (action.kind === "review") {
             await publishCart(cart);
@@ -299,25 +299,35 @@ export function createGenie(pool: Pool, endpoint: string, provider: Provider) {
               active.cartVersion === cart.version &&
               active.candidates.find((candidate) => candidate.dish.id === dishId);
             if (!selected) throw changed();
+            if (
+              action.kind === "select" &&
+              turn.context.pendingQuantity !== undefined &&
+              action.quantity !== turn.context.pendingQuantity
+            ) {
+              throw new HttpError(
+                409,
+                "INVALID_QUANTITY",
+                "Choose the quantity requested or send a new request",
+              );
+            }
             merchant = selected.restaurant;
             const limits = turn.context.recommendationLimits;
-            if (limits && Object.values(limits).some((value) => value !== undefined)) {
-              cart = cartView(
-                await tool("set_cart_limits", {
-                  expected_version: cart.version,
-                  limits: {
-                    diet: limits.diet,
-                    allergens: limits.allergens,
-                    max_total: limits.maxTotal,
-                    max_eta_minutes: limits.maxEtaMinutes,
-                    min_spice: limits.minSpice,
-                    max_spice: limits.maxSpice,
-                  },
-                }),
-              );
-              await publishCart(cart);
-            }
-            const metadata = { expected_version: cart.version, idempotency_key: randomUUID() };
+            const metadata = {
+              expected_version: cart.version,
+              idempotency_key: randomUUID(),
+              ...(limits && Object.values(limits).some((value) => value !== undefined)
+                ? {
+                    limits: {
+                      diet: limits.diet,
+                      allergens: limits.allergens,
+                      max_total: limits.maxTotal,
+                      max_eta_minutes: limits.maxEtaMinutes,
+                      min_spice: limits.minSpice,
+                      max_spice: limits.maxSpice,
+                    },
+                  }
+                : {}),
+            };
             updated = cartView(
               action.kind === "select"
                 ? await tool("add_to_cart", {
@@ -447,7 +457,6 @@ export function createGenie(pool: Pool, endpoint: string, provider: Provider) {
           if (!mentions(merchant.name, parsed.restaurant))
             return question("Should I edit the dish at the restaurant already in your cart?");
         }
-        let updatedLimits = false;
         if (parsed.intent !== "browse" && Object.keys(parsed.limits).length) {
           if (
             parsed.limits.max_total !== undefined &&
@@ -457,14 +466,15 @@ export function createGenie(pool: Pool, endpoint: string, provider: Provider) {
             return question(
               "Would you like to keep the current budget or review a cart reset in Settings?",
             );
-          cart = cartView(
-            await tool("set_cart_limits", {
-              expected_version: cart.version,
-              limits: parsed.limits,
-            }),
-          );
-          updatedLimits = true;
-          await publishCart(cart);
+          if (parsed.intent === "tighten" || (parsed.intent === "order" && cart.items.length > 0)) {
+            cart = cartView(
+              await tool("set_cart_limits", {
+                expected_version: cart.version,
+                limits: parsed.limits,
+              }),
+            );
+            await publishCart(cart);
+          }
         }
         const metadata = { expected_version: cart.version, idempotency_key: randomUUID() };
         if (parsed.intent === "tighten") return review(cart);
@@ -476,6 +486,7 @@ export function createGenie(pool: Pool, endpoint: string, provider: Provider) {
                 ...metadata,
                 dish_id: line.dish.id,
                 quantity: parsed.qty,
+                limits: parsed.limits,
               }),
             );
           } else if (parsed.intent === "remove") {
@@ -484,7 +495,11 @@ export function createGenie(pool: Pool, endpoint: string, provider: Provider) {
             const result = await tool("get_menu", {
               restaurant_id: line.dish.restaurantId,
               quantity: line.quantity,
-              max_spice: Math.max(0, line.dish.spiceLevel - 1),
+              ...parsed.limits,
+              max_spice: Math.min(
+                parsed.limits.max_spice ?? 5,
+                Math.max(0, line.dish.spiceLevel - 1),
+              ),
               city: parsed.city,
             });
             merchant = restaurantView(result.restaurant);
@@ -503,15 +518,22 @@ export function createGenie(pool: Pool, endpoint: string, provider: Provider) {
                 ...metadata,
                 from_dish_id: line.dish.id,
                 to_dish_id: replacement.id,
+                limits: parsed.limits,
               }),
             );
           }
           await publishCart(cart);
           return review(cart, merchant);
         }
+        const cap = Math.min(
+          cart.budgetPaise === null ? Infinity : cart.budgetPaise,
+          parsed.limits.max_total === undefined
+            ? Infinity
+            : Math.round(parsed.limits.max_total * 100),
+        );
         const remaining =
-          parsed.intent === "order" && cart.budgetPaise !== null
-            ? Math.max(0, cart.budgetPaise - cart.totalPaise) / 100
+          parsed.intent === "order" && Number.isFinite(cap)
+            ? Math.max(0, cap - cart.totalPaise) / 100
             : undefined;
         const result = await tool("search_restaurants", {
           ...parsed.limits,
@@ -532,7 +554,10 @@ export function createGenie(pool: Pool, endpoint: string, provider: Provider) {
                   group.restaurant.is_open &&
                   dish.eligible &&
                   (!parsed.dish || mentions(dish.name, parsed.dish)) &&
-                  (!parsed.restaurant || mentions(group.restaurant.name, parsed.restaurant)) &&
+                  (!parsed.restaurant ||
+                    (parsed.intent === "order"
+                      ? normalize(group.restaurant.name) === normalize(parsed.restaurant)
+                      : mentions(group.restaurant.name, parsed.restaurant))) &&
                   (!cart.restaurantId ||
                     parsed.intent === "browse" ||
                     group.restaurant.id === cart.restaurantId),
@@ -551,8 +576,16 @@ export function createGenie(pool: Pool, endpoint: string, provider: Provider) {
           if (exact.length) candidates = exact;
         }
         if (!candidates.length) {
-          await say("No eligible dish matched these filters in your delivery area.");
-          return { state: updatedLimits ? "Editing" : "Browse" };
+          const target = parsed.restaurant
+            ? ` at ${sanitized(parsed.restaurant)}`
+            : parsed.dish
+              ? ` matching ${sanitized(parsed.dish)}`
+              : "";
+          const budget = Number.isFinite(cap)
+            ? ` within your ₹${(cap / 100).toFixed(2)} budget`
+            : "";
+          await say(`No eligible dish${target} was available in your delivery area${budget}.`);
+          return { state: cart.items.length ? "Editing" : "Browse" };
         }
         const first = candidates[0];
         if (!first) throw new Error("Missing verified candidate");
@@ -562,6 +595,7 @@ export function createGenie(pool: Pool, endpoint: string, provider: Provider) {
               ...metadata,
               dish_id: first.dish.id,
               quantity: parsed.qty ?? 1,
+              limits: parsed.limits,
             }),
           );
           await publishCart(cart);
@@ -602,6 +636,7 @@ export function createGenie(pool: Pool, endpoint: string, provider: Provider) {
             candidates: ranked,
             cartVersion: cart.version,
           },
+          pendingQuantity: parsed.qty,
           recommendationLimits: {
             diet: parsed.limits.diet,
             allergens: parsed.limits.allergens,

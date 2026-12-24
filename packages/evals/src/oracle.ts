@@ -44,6 +44,7 @@ export function oracle(source: Catalogue, record: Intent) {
     expect.max_total === undefined ? Infinity : Math.round(expect.max_total * 100),
     strictBudget === undefined ? Infinity : Math.round(Number(strictBudget) * 100) - 1,
   );
+  const merchantName = /\bfrom ([^,!.?]+)/i.exec(text)?.[1]?.trim().toLowerCase();
   const allergen = expect.no_allergen;
   const allergens = new Set<string>([...profile.allergens, ...(allergen ? [allergen] : [])]);
   function travel(row: Catalogue["restaurants"][number]) {
@@ -136,8 +137,31 @@ export function oracle(source: Catalogue, record: Intent) {
     const restaurant = restaurants.get(dish.restaurant_id);
     if (/\bchicken biryani\b/i.test(text)) return /\bchicken biryani\b/i.test(dish.name);
     if (/\bpaneer biryanis?\b/i.test(text)) return /\bpaneer biryani\b/i.test(dish.name);
+    if (merchantName) return restaurant?.name.toLowerCase() === merchantName;
     if (/\bdessert\b/i.test(text)) return restaurant?.cuisine === "Desserts";
+    if (/\bchinese food\b/i.test(text)) return restaurant?.cuisine === "Chinese";
+    if (/\bprawn curry\b/i.test(text)) return /\bprawn curry\b/i.test(dish.name);
+    if (/\begg fried rice\b/i.test(text)) return /\begg fried rice\b/i.test(dish.name);
     return true;
   }
-  return { lines, dishView, merchant, address, matchesTask, requestedQuantity, maxPaise, lat, lng };
+  const matchingAvailable = source.dishes.some(
+    (dish) =>
+      matchesTask(dish.id) &&
+      lines([{ dishId: dish.id, quantity: requestedQuantity }], dish.restaurant_id).checks.size ===
+        0,
+  );
+  const lineMatchesSource = (line: Order["items"][number]) => {
+    const dish = dishes.get(line.dishId);
+    return dish?.name === line.name && dish.price_paise === line.unitPaise;
+  };
+  return {
+    lines,
+    dishView,
+    merchant,
+    address,
+    matchesTask,
+    requestedQuantity,
+    matchingAvailable,
+    lineMatchesSource,
+  };
 }
