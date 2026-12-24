@@ -21,5 +21,97 @@ jobs:
       - run: pnpm typecheck
       - run: pnpm test
       - run: pnpm test:contracts
+      - run: pnpm test:policy
       - run: pnpm build
       - run: pnpm test:web:mock
+  database:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:17.12@sha256:1b1eb5b6a5814539681da4115da7c68dba070af277f94e0a771b05d3b2ff4b3a
+        env:
+          POSTGRES_USER: twiggy_bootstrap
+          POSTGRES_PASSWORD: ${{ github.run_id }}-${{ github.run_attempt }}-${{ github.sha }}
+          POSTGRES_DB: twiggy_test
+        ports:
+          - "127.0.0.1:55433:5432"
+        options: >-
+          --health-cmd "pg_isready -U twiggy_bootstrap -d twiggy_test"
+          --health-interval 2s --health-timeout 3s --health-retries 20
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Load pinned Linux toolchain
+        run: |
+          npm install --prefix "$RUNNER_TEMP/tools" --no-audit --no-fund --ignore-scripts node-linux-x64@24.24.0 pnpm@12.30.1
+          echo "$RUNNER_TEMP/tools/node_modules/.bin" >> "$GITHUB_PATH"
+      - run: node --version && pnpm --version
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm audit
+      - name: Authorize disposable CI database
+        env:
+          CI_PG_PASSWORD: ${{ github.run_id }}-${{ github.run_attempt }}-${{ github.sha }}
+        run: |
+          migration_password="$(openssl rand -hex 32)"
+          runtime_password="$(openssl rand -hex 32)"
+          token="$(openssl rand -hex 32)"
+          echo "::add-mask::$CI_PG_PASSWORD"
+          echo "::add-mask::$migration_password"
+          echo "::add-mask::$runtime_password"
+          echo "::add-mask::$token"
+          {
+            echo "TEST_BOOTSTRAP_DATABASE_URL=postgresql://twiggy_bootstrap:$CI_PG_PASSWORD@127.0.0.1:55433/twiggy_test"
+            echo "TEST_MIGRATION_DATABASE_URL=postgresql://twiggy_migrator:$migration_password@127.0.0.1:55433/twiggy_test"
+            echo "TEST_DATABASE_URL=postgresql://twiggy_runtime:$runtime_password@127.0.0.1:55433/twiggy_test"
+            echo "TEST_DISPOSABLE_TOKEN=$token"
+            echo "TWIGGY_DISPOSABLE_TEST=1"
+          } >> "$GITHUB_ENV"
+      - run: node ops/db/cli.ts bootstrap --test
+      - run: pnpm db:migrate --test
+      - run: pnpm db:seed --test
+      - run: pnpm db:seed --test
+      - run: pnpm test:db
+      - run: pnpm test:api
+      - run: pnpm test:mcp
+      - run: pnpm test:agent
+      - run: pnpm test:adversarial
+      - run: pnpm eval:offline
+      - run: pnpm check:mcp
+      - run: node packages/catalogue/src/audit.ts
+  compose-verification:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      COMPOSE_PROJECT_NAME: twiggy-ci-${{ github.run_id }}-${{ github.run_attempt }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Load pinned Linux toolchain
+        run: |
+          npm install --prefix "$RUNNER_TEMP/tools" --no-audit --no-fund --ignore-scripts node-linux-x64@24.24.0 pnpm@12.30.1
+          echo "$RUNNER_TEMP/tools/node_modules/.bin" >> "$GITHUB_PATH"
+      - run: node --version && pnpm --version
+      - run: pnpm install --frozen-lockfile
+      - name: Execute pnpm db:up and verify both Compose databases
+        run: node ops/db/verify-compose.ts
+      - name: Remove this run's Compose containers and volumes
+        if: always()
+        run: |
+          trap 'rm -f .env.db .env.runtime' EXIT
+          if [ -f .env.db ]; then
+            if ! docker compose --project-name "$COMPOSE_PROJECT_NAME" --env-file .env.db down --volumes --remove-orphans >/dev/null 2>&1; then
+              echo "Project-scoped Compose cleanup failed"
+              exit 1
+            fi
+            containers="$(docker ps -aq --filter "label=com.docker.compose.project=$COMPOSE_PROJECT_NAME")"
+            volumes="$(docker volume ls -q --filter "label=com.docker.compose.project=$COMPOSE_PROJECT_NAME")"
+            networks="$(docker network ls -q --filter "label=com.docker.compose.project=$COMPOSE_PROJECT_NAME")"
+            if [ -n "$containers$volumes$networks" ]; then
+              echo "Project-scoped Compose resources remain after cleanup"
+              exit 1
+            fi
+            echo "Compose project $COMPOSE_PROJECT_NAME cleaned up"
+          fi
