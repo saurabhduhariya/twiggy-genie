@@ -32,7 +32,9 @@
     "test:mcp": "node --env-file-if-exists=.env.db node_modules/vitest/vitest.mjs run --no-file-parallelism tests/mcp",
     "smoke:remote": "node tests/smoke/mcp.ts",
     "smoke:mcp:local": "node --env-file-if-exists=.env.db tests/smoke/mcp.ts --local",
-    "smoke:mcp:inspector": "node --env-file-if-exists=.env.db tests/smoke/inspector.ts"
+    "smoke:mcp:inspector": "node --env-file-if-exists=.env.db tests/smoke/inspector.ts",
+    "eval:offline": "node --env-file-if-exists=.env.db packages/evals/src/cli.ts offline",
+    "eval:live": "node packages/evals/src/cli.ts live"
   },
   "devDependencies": {
     "@biomejs/biome": "2.6.11",

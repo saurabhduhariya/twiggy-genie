@@ -158,3 +158,17 @@ pnpm smoke:phase02
 ```
 
 The smoke clears disposable identity/order data, launches the compiled server in explicit demo mode, observes the original ETA and durable lifecycle, stops the process across a scheduled milestone, restarts, reconnects with the last event cursor and verifies cancellation and shutdown. It takes about one minute. Normal simulation freezes each order's ETA-derived duration. DEMO_CLOCK=true freezes new orders at a 60-second duration independently of the original displayed ETA.
+
+## Original-intent evaluation
+
+Run the scripted suite against the marked disposable database. Use exclusive access to the test database while the runner observes committed cart versions.
+
+```sh
+pnpm db:migrate --test
+pnpm db:seed --test
+pnpm eval:offline
+```
+
+The runner mints a new evaluation identity for each original intent, sends the original text through chat SSE, and compares HTTP results with owner-scoped PostgreSQL state and authenticated MCP ingress. Full redacted JSON and Markdown go to `reports/eval/`. See the [C19 baseline](docs/evidence/phase04/c19-offline.md) for the measured 40-case result.
+
+Live evaluation requires explicit spend authorization and a pinned, isolated HTTPS deployment with a configured server-side provider budget. Set `TWIGGY_ALLOW_LIVE_EVAL=1`, `EVAL_LIVE_ORIGIN`, `EVAL_LIVE_COMMIT`, `EVAL_LIVE_PROMPT_SHA256`, `EVAL_LIVE_MODEL`, `EVAL_LIVE_QUOTA` (in the form `N microUSD/day; N tokens/day`), `EVAL_LIVE_PRICING_SOURCE`, and the private `EVAL_RUNNER_SECRET` in the environment before running `pnpm eval:live -- --all`. The live HTTP runner records observed outcomes. A deployment without a scoped database evidence export yields inconclusive authoritative verdicts and unknown provider usage and cost. No live evaluation was executed.
