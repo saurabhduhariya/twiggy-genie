@@ -1,0 +1,317 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`exercises every tool and reconciles with REST over 2025-11-25 1`] = `
+[
+  {
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": false,
+      "readOnlyHint": false,
+    },
+    "name": "add_to_cart",
+    "required": [
+      "dish_id",
+    ],
+    "schemaSha256": "f761e48d4b0fe4d0c088ab3fa616a5c0aa61dddb84e74be2ac6c4c0ac48c2f0b",
+  },
+  {
+    "annotations": {
+      "destructiveHint": true,
+      "idempotentHint": true,
+      "openWorldHint": false,
+      "readOnlyHint": false,
+    },
+    "name": "cancel_order",
+    "required": [
+      "order_id",
+    ],
+    "schemaSha256": "253ba1531f52193a50e6090a5f9b495b439c05f7ad5a1f27a6c2e81faa004f58",
+  },
+  {
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false,
+      "readOnlyHint": true,
+    },
+    "name": "get_menu",
+    "required": [
+      "restaurant_id",
+    ],
+    "schemaSha256": "a6dd121940a4024e9cc0aafa818ee520c62e200c99ac48c0744e9ef588ce4bdc",
+  },
+  {
+    "annotations": {
+      "destructiveHint": true,
+      "idempotentHint": false,
+      "openWorldHint": false,
+      "readOnlyHint": false,
+    },
+    "name": "place_order",
+    "required": [
+      "confirmation_id",
+    ],
+    "schemaSha256": "b158b308214ad5d9c6776f2271631ca95b4dd4404b0ef3c9836de7d165504df4",
+  },
+  {
+    "annotations": {
+      "destructiveHint": true,
+      "idempotentHint": false,
+      "openWorldHint": false,
+      "readOnlyHint": false,
+    },
+    "name": "preview_order",
+    "required": [],
+    "schemaSha256": "17f517b9959d0bef845df106db9069d7883506b3e62c1ce2f917e9cc8833e8a9",
+  },
+  {
+    "annotations": {
+      "destructiveHint": true,
+      "idempotentHint": false,
+      "openWorldHint": false,
+      "readOnlyHint": false,
+    },
+    "name": "remove_cart_item",
+    "required": [
+      "dish_id",
+    ],
+    "schemaSha256": "b09a533b638e261b3ded565fddcc898d6fd6f0b2081b579bc79f4669f52329ee",
+  },
+  {
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false,
+      "readOnlyHint": true,
+    },
+    "name": "search_restaurants",
+    "required": [],
+    "schemaSha256": "b0d4ec527123b296203f7d8e2778f66c389929dc16b00dc03a356793992bf510",
+  },
+  {
+    "annotations": {
+      "destructiveHint": true,
+      "idempotentHint": false,
+      "openWorldHint": false,
+      "readOnlyHint": false,
+    },
+    "name": "set_cart_limits",
+    "required": [
+      "expected_version",
+      "limits",
+    ],
+    "schemaSha256": "9bce6e0534754197d65c6c068555882f13ac7c753a9d95e788b5532411de04e8",
+  },
+  {
+    "annotations": {
+      "destructiveHint": true,
+      "idempotentHint": false,
+      "openWorldHint": false,
+      "readOnlyHint": false,
+    },
+    "name": "swap_cart_item",
+    "required": [
+      "from_dish_id",
+      "to_dish_id",
+    ],
+    "schemaSha256": "43ffed46dcb5426132b310190bd35999b2920a82b72351978c9478c500ff51d2",
+  },
+  {
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false,
+      "readOnlyHint": true,
+    },
+    "name": "track_order",
+    "required": [
+      "order_id",
+    ],
+    "schemaSha256": "98ad19bd240dc053843ffada0021ba251a37243cbe15b38d8e10f0e1f683389f",
+  },
+  {
+    "annotations": {
+      "destructiveHint": true,
+      "idempotentHint": false,
+      "openWorldHint": false,
+      "readOnlyHint": false,
+    },
+    "name": "update_cart_item",
+    "required": [
+      "dish_id",
+      "quantity",
+    ],
+    "schemaSha256": "8db7a86c0d1c8c15ccd7b1294dd9b07ca95187befff7d475353e846d40998c07",
+  },
+  {
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false,
+      "readOnlyHint": true,
+    },
+    "name": "view_cart",
+    "required": [],
+    "schemaSha256": "6c647a40f4fc9eb0e220ae2b507bc3f3899cd3b5bb6252db9d158cbc3461b0c5",
+  },
+]
+`;
+
+exports[`exercises every tool and reconciles with REST over 2026-07-28 1`] = `
+[
+  {
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": false,
+      "readOnlyHint": false,
+    },
+    "name": "add_to_cart",
+    "required": [
+      "dish_id",
+    ],
+    "schemaSha256": "7bcc9a7bd00b047eea820205b032ef237e267e2f91c8e8938ae4247dbb53898a",
+  },
+  {
+    "annotations": {
+      "destructiveHint": true,
+      "idempotentHint": true,
+      "openWorldHint": false,
+      "readOnlyHint": false,
+    },
+    "name": "cancel_order",
+    "required": [
+      "order_id",
+    ],
+    "schemaSha256": "7877d80cd05e434238fa3eadcfa40fd926aa27ed0b88933867a80c7b22ef88a8",
+  },
+  {
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false,
+      "readOnlyHint": true,
+    },
+    "name": "get_menu",
+    "required": [
+      "restaurant_id",
+    ],
+    "schemaSha256": "5ab2532cb6a8de46f74a327b4785264d7ecd2101d1c136974a30aa6e8e19a7c0",
+  },
+  {
+    "annotations": {
+      "destructiveHint": true,
+      "idempotentHint": false,
+      "openWorldHint": false,
+      "readOnlyHint": false,
+    },
+    "name": "place_order",
+    "required": [
+      "confirmation_id",
+    ],
+    "schemaSha256": "0161ed4aace7bc898c7c34d61fd5d856a81514b6f268f954259aeec5d7a9dbcc",
+  },
+  {
+    "annotations": {
+      "destructiveHint": true,
+      "idempotentHint": false,
+      "openWorldHint": false,
+      "readOnlyHint": false,
+    },
+    "name": "preview_order",
+    "required": [],
+    "schemaSha256": "92b75c9745b4a5637b0a9cc1be9dd4face7025497244d1ceccea89c46dc90cd5",
+  },
+  {
+    "annotations": {
+      "destructiveHint": true,
+      "idempotentHint": false,
+      "openWorldHint": false,
+      "readOnlyHint": false,
+    },
+    "name": "remove_cart_item",
+    "required": [
+      "dish_id",
+    ],
+    "schemaSha256": "75eb7792ea667a044128ba2e9f0908b91caa15d28f241551c37955f544595343",
+  },
+  {
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false,
+      "readOnlyHint": true,
+    },
+    "name": "search_restaurants",
+    "required": [],
+    "schemaSha256": "1025cb95248548074e2fcc5f47a44d28c97580bac7b1cb86a2ba770320d28b01",
+  },
+  {
+    "annotations": {
+      "destructiveHint": true,
+      "idempotentHint": false,
+      "openWorldHint": false,
+      "readOnlyHint": false,
+    },
+    "name": "set_cart_limits",
+    "required": [
+      "expected_version",
+      "limits",
+    ],
+    "schemaSha256": "e5ceafe94127e20e26085d04d706b06daac36dbf4d4cab8373ff91cc75bada4e",
+  },
+  {
+    "annotations": {
+      "destructiveHint": true,
+      "idempotentHint": false,
+      "openWorldHint": false,
+      "readOnlyHint": false,
+    },
+    "name": "swap_cart_item",
+    "required": [
+      "from_dish_id",
+      "to_dish_id",
+    ],
+    "schemaSha256": "b29b3ee6325f4f82204a21036b04055866431d3f7448dfee6e49dfca7451f8a2",
+  },
+  {
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false,
+      "readOnlyHint": true,
+    },
+    "name": "track_order",
+    "required": [
+      "order_id",
+    ],
+    "schemaSha256": "43f6f411a28cc55e56858ba012979a8e95567294aa31a22c4a4ef0b373b8a8e4",
+  },
+  {
+    "annotations": {
+      "destructiveHint": true,
+      "idempotentHint": false,
+      "openWorldHint": false,
+      "readOnlyHint": false,
+    },
+    "name": "update_cart_item",
+    "required": [
+      "dish_id",
+      "quantity",
+    ],
+    "schemaSha256": "c0179815277c8fcfbbdf4fc0c8b91b109e0c535123ed3f276985a9751316ab76",
+  },
+  {
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false,
+      "readOnlyHint": true,
+    },
+    "name": "view_cart",
+    "required": [],
+    "schemaSha256": "aab0919ebe1105c365edd60cfbbfb418f5a2bb72aa8411f814b24620bb394340",
+  },
+]
+`;

@@ -13,7 +13,7 @@ Use [AGENT-DESIGN](../07-AGENT-DESIGN.md), [MCP-CONTRACT](../05-MCP-CONTRACT.md)
 3. Connect official HTTP client using owner delegation. Enforce tool budgets and verify results before composing responses.
 4. Bind approval actions to displayed versions and unique stages. Test decline, edits, cancellation, reconnect and provider failure without granting model authority.
 
-**Expected paths** — apps/server/src/genie/{client,state,provider,approval,stream}, db/migrations/004, tests/agent.
+**Expected paths** — apps/server/src/genie/{client,state,provider,approval,stream}, db/migrations/005, tests/agent.
 
 **Public interfaces** — Provider.interpret and compose, runTurn, POST /api/chat/turns and GET /api/chat/:conversationId and owner-only GET /api/chat/requests/:requestId per the [handoff](../parallel/FRONTEND-HANDOFF-CONTRACT.md).
 

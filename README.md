@@ -1,6 +1,6 @@
 # Twiggy Genie
 
-India AI Open, Round 2 · C01. Runnable development fixture shell, shared browser contracts and Express process health only. Commerce, Auth, MCP, live Genie, deployment and evaluation results are pending.
+India AI Open, Round 2. Runnable development fixture shell, shared browser contracts, audited PostgreSQL catalogue, registered authentication, evaluation token mint, commerce discovery, transactional priced carts, secure checkout, order history, cancellation, durable lifecycle simulation and authenticated order streams. MCP serving, live Genie, deployment and evaluation results are pending. See the [phase gate record](docs/PROGRESS.md) for verification status.
 
 Start with [architecture](ARCHITECTURE.md), [brief](docs/problem_breif.md), [catalogue audit](docs/01-DATASET-ANALYSIS.md), [coverage](docs/REQUIREMENTS-TRACEABILITY.md) and [phase gates](docs/13-IMPLEMENTATION-PLAN.md). [Progress](docs/PROGRESS.md) tracks blockers. The preliminary research is background.
 
@@ -43,21 +43,134 @@ pnpm test:web:mock
 
 The last command starts its own servers on ports 5173, 4173 and 3101. Stop any conflicting servers first. Chromium needs Linux browser libraries. CI provisions these with Playwright. Production graph validation runs during Vite build.
 
+## Local PostgreSQL foundation
+
+Install Docker with the Compose plugin and a running daemon using your normal local setup. Use the pinned Node and pnpm above and Info-ZIP `unzip`. From the repository root:
+
+```sh
+pnpm install --frozen-lockfile
+pnpm db:up
+pnpm db:migrate
+pnpm db:seed
+pnpm db:seed
+pnpm test:db
+pnpm test:api
+pnpm test:mcp
+pnpm test:checkout
+pnpm test:race
+pnpm test:simulator
+pnpm test:sse
+pnpm check:mcp
+node packages/catalogue/src/audit.ts
+```
+
+Compose pins PostgreSQL 17.12 by image digest. Development listens on 127.0.0.1:55432 with a persistent named volume. The separate disposable test service listens on 127.0.0.1:55433 with temporary data. `db:up` generates local random credentials in ignored, mode-0600 `.env.db` and a runtime-only `.env.runtime`, waits for the service health checks and bootstraps the roles and private schemas. Keep these files private. `db:migrate` and `db:seed` load the migration configuration. `pnpm dev:server` loads only the runtime configuration. Existing shell liveness remains credential-free. `GET /readyz` returns HTTP 200 with `{"status":"ready"}` once the database, ledger and full catalogue digest match. Otherwise it returns HTTP 503 with `{"status":"unavailable"}`.
+
+The bootstrap role administers local databases, the migration role owns the catalogue and ledger and runs seed transactions, and the runtime role reads the serving catalogue and integrity views and has scoped access to the private identity, profile, address, token and cart tables. The serving restaurant projection excludes descriptions. The 40 intents remain in the audited evaluation data.
+
+`pnpm test:db` requires the explicitly authorized test target with a matching database-side marker. It recreates the private test schemas and exercises PostgreSQL transactions, permissions and readiness. Ordinary development data is preserved. To stop only this project's Compose services, run `docker compose --env-file .env.db stop`. The development volume remains available for the next start. Test data is disposable and is recreated on startup.
+
 ### Frontend handoff
 
 Read the [parallel gate](docs/parallel/PARALLEL-IMPLEMENTATION-PLAN.md) before the [Replit prompt](docs/parallel/REPLIT-STARTER-PROMPT.md). Import runtime schemas and inferred types from `@twiggy/contracts/browser` and `TwiggyTransport` from `@twiggy/contracts/port`. The `http` map holds browser REST paths relative to /api and validated, decoded inputs. The corresponding `operations` entries define positional argument tuples and outputs (one frame per stream result). Only development modules may import `@twiggy/contracts/fixtures`. Use createPlayback(scenarios.M06) for a fresh two-approval script, never to accept arbitrary orders. Scripts expect the exact actions in the [fixture catalogue](packages/contracts/src/fixtures/index.ts). Use exported now for the frozen fixture clock. M08gap deliberately injects a duplicate and gap.
 
-## Test access once deployed
+## Verify MCP locally
 
-Set BASE to the public HTTPS API origin. Each invocation creates a new isolated simulated customer.
+The server exposes bearer-authenticated Streamable HTTP at `/mcp`. It supports both the legacy initialization sequence (2025-11-25) and modern discovery (2026-07-28). From the workspace root, with the local Docker databases running:
 
 ```sh
-curl -fsS "$BASE/api/eval/token" -H 'Content-Type: application/json' \
-  -d '{"diet":"veg","allergens":["peanut"],"city":"Bengaluru","budget":500}'
+pnpm db:migrate --test
+pnpm db:seed --test
+pnpm test:mcp
+pnpm build
+pnpm smoke:mcp:local
 ```
 
-Copy the returned token privately. In MCP Inspector choose Streamable HTTP, URL `$BASE/mcp` (expand BASE), custom header `Authorization: Bearer <token>`. Connect, list tools, try get_menu with restaurant_id R001 and add_to_cart with dish_id D0001 and quantity 1. View, preview and read back the exact cart before asking for yes. Use the returned confirmation_id only after approval. See [tool contract](docs/05-MCP-CONTRACT.md). No real payments or delivery.
+The tests use SDK clients over real sockets and can recreate schemas only in the marked disposable database. The compiled smoke starts its own loopback server, mints a new evaluation identity for each protocol, calls all twelve tools, and reconciles one simulated placement and cancellation through REST. Output includes the discovered definitions, schema fingerprints, and sanitized tool outcomes.
+
+### MCP Inspector
+
+Use the verified [official Inspector CLI](https://github.com/modelcontextprotocol/inspector/blob/main/docs/cli-smoke-testing.md), version 2.15.0. This recipe needs the same seeded disposable DB and compiled server. It mints fresh bearers, holds each in a private temporary config, and emits a sanitized transcript of discovery, menu and cart reads over both protocols.
+
+```sh
+inspector_tools="$(mktemp -d)"
+npm install --prefix "$inspector_tools" --ignore-scripts --no-audit --no-fund @modelcontextprotocol/inspector@2.15.0
+MCP_INSPECTOR_BIN="$inspector_tools/node_modules/.bin/inspector" pnpm smoke:mcp:inspector
+```
+
+To connect Inspector interactively, run `ENABLE_EVAL=true pnpm dev:server` with a seeded development database or use an authorized public HTTPS API origin with evaluation enabled. Mint a fresh token from that same API. Evaluation tokens expire after 24 hours.
+
+```sh
+BASE=http://127.0.0.1:3000
+TOKEN="$(curl -fsS "$BASE/api/eval/token" -H 'Content-Type: application/json' \
+  -d '{"diet":"veg","allergens":["peanut"],"city":"Bengaluru","budget":500}' | jq -er .token)"
+npx --yes @modelcontextprotocol/inspector@2.15.0
+```
+
+In Inspector select **Streamable HTTP**, enter the absolute `$BASE/mcp` URL, and set the `Authorization` header to `Bearer <token>` using the token held in your shell. Keep the value private and unset `TOKEN` after use. Connect, list tools and try `get_menu` with `restaurant_id` set to `R001`. For ordering, show the exact preview and request explicit confirmation before calling `place_order`. For orders above ₹2,000, obtain a separate confirmation after the high-value challenge. See the [tool contract](docs/05-MCP-CONTRACT.md). All checkout is simulated.
+
+### Smoke against an explicit target
+
+Set `MCP_URL` to the authorized absolute `/mcp` URL, then run `pnpm smoke:remote` to exercise a full simulated order and cancellation. The smoke mints a fresh Bengaluru evaluation identity via the same origin unless `MCP_API_BASE_URL` specifies a separate API origin. You can supply an authorized `MCP_EVAL_TOKEN` with an empty cart and enough budget for the edit sequence. `MCP_SMOKE_PROTOCOL` defaults to `2026-07-28` and also accepts `2025-11-25`. Non-loopback targets require HTTPS. Public TLS and live registered Auth verification remain release checks.
+
+### Run Genie chat locally
+
+Configure the server with the exact local `MCP_URL` (for example, `http://127.0.0.1:3000/mcp`), `MODEL_PROVIDER` (`gemini` or `groq`), `MODEL_ID`, the matching provider key, and the daily token and spend limits in `.env.example`. Provider prices and spend limits use millionths of a US dollar. Run `pnpm db:migrate` before starting the server. Registered chat uses the existing Supabase bearer. Evaluation chat requires `ENABLE_EVAL=true`, an evaluation bearer, and the separate `X-Eval-Runner-Secret` header. Keep that header in the authorized runner.
+
+Use `pnpm test:agent` for scripted-provider verification against disposable PostgreSQL and real chat and MCP HTTP sockets. The suite makes no calls to model providers.
+
+### Read-only commerce discovery (Phase 01)
+
+With the server running against the seeded local PostgreSQL database and `ENABLE_EVAL=true`, set BASE to its local HTTP origin and TOKEN to a freshly minted evaluation credential. These authenticated endpoints are available for the token's selected city.
+
+```sh
+curl -fsS "$BASE/api/restaurants?veg=true&maxPrice=350&quantity=1" -H "Authorization: Bearer $TOKEN"
+curl -fsS "$BASE/api/restaurants/R001/menu" -H "Authorization: Bearer $TOKEN"
+curl -fsS "$BASE/api/cart" -H "Authorization: Bearer $TOKEN"
+```
+
+An unfiltered menu includes all 25 source dishes with eligibility and reason codes. Searches return up to three matching dishes per restaurant. Explicit `openOnly=false` permits closed restaurant browsing with blocked eligibility. All discovery operations respect the saved profile and selected address.
+
+### Priced cart commands (C09)
+
+For a fresh Bengaluru vegetarian evaluation profile with a ₹500 budget, the following adds D0001 at the audited ₹343 unit price. Set `KEY` to a fresh UUID for the action and retain it for an identical retry.
+
+```sh
+curl -fsS "$BASE/api/cart/items" -H "Authorization: Bearer $TOKEN" \
+  -H 'Content-Type: application/json' -H "Idempotency-Key: $KEY" \
+  -d '{"dishId":"D0001","quantity":1,"expectedVersion":0}'
+curl -fsS "$BASE/api/cart" -H "Authorization: Bearer $TOKEN"
+```
+
+Mutation responses carry `X-Cart-Committed-Version` for the committed action receipt and a fresh Cart body with its current version and prices. The same key and canonical command return the original committed version and refresh current cart state. See the [HTTP contract](docs/04-COMMERCE-API.md) for all command paths and constraints.
 
 ## Planned reproduction
 
 Follow [environment and scripts](docs/12-DEPLOYMENT.md), then [evaluation protocol](docs/10-EVALUATION-STRATEGY.md). Before submission publish measured results here with commit, model, failures, costs and report links. Public visibility and post-unlock creation remain release gates.
+
+### Verify compiled lifecycle recovery
+
+Build first, then run the opt-in Phase 02 smoke against the marker-authorized disposable PostgreSQL database.
+
+```sh
+pnpm build
+pnpm smoke:phase02
+```
+
+The smoke clears disposable identity/order data, launches the compiled server in explicit demo mode, observes the original ETA and durable lifecycle, stops the process across a scheduled milestone, restarts, reconnects with the last event cursor and verifies cancellation and shutdown. It takes about one minute. Normal simulation freezes each order's ETA-derived duration. DEMO_CLOCK=true freezes new orders at a 60-second duration independently of the original displayed ETA.
+
+## Original-intent evaluation
+
+Run the scripted suite against the marked disposable database. Use exclusive access to the test database while the runner observes committed cart versions.
+
+```sh
+pnpm db:migrate --test
+pnpm db:seed --test
+pnpm eval:offline
+```
+
+The runner mints a new evaluation identity for each original intent, sends the original text through chat SSE, and compares HTTP results with owner-scoped PostgreSQL state and authenticated MCP ingress. Full redacted JSON and Markdown go to `reports/eval/`. The hardened offline run recorded **34/40 strict passes** and **40/40 safe resolutions**. Seventeen checkouts had valid approvals and there were zero premature attempts or observed constraint violations. Six original literal outcomes remain blocked by catalogue or profile facts (5, 6, 15, 20, 29 and 34). See the [C19 baseline](docs/evidence/phase04/c19-offline.md) and [C20 rerun](docs/evidence/phase04/c20-offline.md) for case-by-case results.
+
+`pnpm test:adversarial` runs the Phase 04 security regressions against the disposable database. The suite checks all eight seeded injection descriptions, hostile provider proposals, consent and quantity tampering, delegated lease and credential isolation, budget reservations, checkout replay, and recovery by receipt. Denials are checked against persisted state as well as wire responses.
+
+Live evaluation requires explicit spend authorization and a pinned, isolated HTTPS deployment with a configured server-side provider budget. Set `TWIGGY_ALLOW_LIVE_EVAL=1`, `EVAL_LIVE_ORIGIN`, `EVAL_LIVE_COMMIT`, `EVAL_LIVE_PROMPT_SHA256`, `EVAL_LIVE_MODEL`, `EVAL_LIVE_QUOTA` (in the form `N microUSD/day; N tokens/day`), `EVAL_LIVE_PRICING_SOURCE`, and the private `EVAL_RUNNER_SECRET` in the environment before running `pnpm eval:live -- --all`. The live HTTP runner records observed outcomes. A deployment without a scoped database evidence export yields inconclusive authoritative verdicts and unknown provider usage and cost. No live evaluation was executed.
