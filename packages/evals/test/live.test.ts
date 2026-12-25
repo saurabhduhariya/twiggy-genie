@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { validateIntent } from "../../../apps/server/src/genie/intent.ts";
 import { providerUsage } from "../../../apps/server/src/genie/provider.ts";
 import { liveConfig, measureProvider } from "../src/live.ts";
 
@@ -71,6 +72,48 @@ describe("local evaluation admission", () => {
       liveConfig(["--local", "--matrix"], { ...env, EVAL_PROVIDER_INTERVAL_MS: "1" }),
     ).toThrow(/pacing/);
   });
+
+  it("allows targeted matrix diagnostics while protecting the full-run scope", () => {
+    expect(
+      liveConfig(["--local", "--matrix"], { ...env, EVAL_MATRIX_CASES: "2,102" }),
+    ).toMatchObject({ selectedMatrix: [2, 102] });
+    expect(() => liveConfig(["--local", "--all"], { ...env, EVAL_MATRIX_CASES: "2" })).toThrow(
+      /matrix/,
+    );
+  });
+});
+
+const proposal = {
+  intent: "browse",
+  dish: null,
+  restaurant: null,
+  cuisine: null,
+  preference: "none",
+};
+
+it("keeps an explicit diet out of the cuisine filter", () => {
+  expect(
+    validateIntent(
+      { ...proposal, cuisine: { start: 12, end: 22, text: "vegetarian" } },
+      "Find a mild vegetarian dinner",
+    ),
+  ).toMatchObject({ intent: "browse", cuisine: undefined, limits: { diet: "veg", max_spice: 2 } });
+});
+
+it("binds an omitted merchant from the typed order clause and refuses conflicting proposals", () => {
+  const request = "Order paneer from Saffron Kitchen, not Pine Cafe";
+  const proposed = { ...proposal, intent: "order", dish: { start: 6, end: 12, text: "paneer" } };
+  expect(validateIntent(proposed, request)).toMatchObject({
+    intent: "order",
+    restaurant: "saffron kitchen",
+  });
+  const start = request.indexOf("Pine Cafe");
+  expect(
+    validateIntent(
+      { ...proposed, restaurant: { start, end: start + 9, text: "Pine Cafe" } },
+      request,
+    ),
+  ).toHaveProperty("question");
 });
 
 describe("provider usage and cost", () => {

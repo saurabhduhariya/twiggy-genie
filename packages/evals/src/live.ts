@@ -63,6 +63,15 @@ export function liveConfig(args: string[], env: NodeJS.ProcessEnv) {
     providerRequestCap,
   } = config;
   const capability = stage.endsWith("capability");
+  const selectedMatrix = env.EVAL_MATRIX_CASES?.split(",");
+  if (
+    selectedMatrix &&
+    (!stage.endsWith("matrix") ||
+      selectedMatrix.some((id) => !/^[1-9]\d{0,2}$/.test(id)) ||
+      new Set(selectedMatrix).size !== selectedMatrix.length)
+  ) {
+    throw new Error("Use an explicit list of distinct matrix case IDs for targeted diagnostics");
+  }
   return {
     stage:
       stage === "--all"
@@ -71,6 +80,7 @@ export function liveConfig(args: string[], env: NodeJS.ProcessEnv) {
           ? ("capability" as const)
           : ("matrix" as const),
     fallback,
+    selectedMatrix: selectedMatrix?.map(Number),
     kind,
     model,
     tokenCap,

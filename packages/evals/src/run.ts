@@ -87,7 +87,12 @@ export async function runEvaluation(
   base: string,
   secret: string,
   evidence?: Pick<Evidence, "watch">,
-  options: { matrix?: boolean; signal?: AbortSignal; stopped?: () => string | null } = {},
+  options: {
+    matrix?: boolean;
+    selectedMatrix?: readonly number[];
+    signal?: AbortSignal;
+    stopped?: () => string | null;
+  } = {},
 ) {
   const cartIds = new Set<string>();
 
@@ -680,9 +685,15 @@ export async function runEvaluation(
   }
 
   const cases: Awaited<ReturnType<typeof runCase>>[] = [];
-  const selection = options.matrix
+  const fullSelection = options.matrix
     ? matrixCases(source)
     : source.intents.map((record) => ({ record }));
+  const selected = options.selectedMatrix;
+  const selection = selected
+    ? fullSelection.filter(({ record }) => selected.includes(record.id))
+    : fullSelection;
+  if (selected && selection.length !== selected.length)
+    throw new Error("Unknown selected matrix case");
   for (const record of selection) cases.push(await runCase(record));
   return cases;
 }

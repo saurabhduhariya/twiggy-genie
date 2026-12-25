@@ -215,6 +215,7 @@ export function validateIntent(raw: unknown, text: string) {
   )
     return clarify("Would you like recommendations, or would you like to change your cart?");
   let dish = proposal.dish?.text;
+  let restaurant = proposal.restaurant?.text;
   if (proposal.intent === "order") {
     if (!order) return clarify("Which dish would you like to add to your cart?");
     const namedChoice =
@@ -248,13 +249,20 @@ export function validateIntent(raw: unknown, text: string) {
       )
     )
       return clarify("Which supported delivery city should I use?");
-    if (/\bfrom\b/.test(order[2] ?? "") && !proposal.restaurant)
-      return clarify("Which restaurant should I order from?");
     const from = order[2]?.match(
       /\bfrom\s+([^,;.!?]+?)(?=\s+(?:under|within|in|without|please)\b|[,;.!?]|$)/,
     )?.[1];
-    if (from && normalize(from) !== normalize(proposal.restaurant?.text ?? ""))
-      return clarify("Which restaurant should I order from?");
+    if (/\bfrom\b/.test(order[2] ?? "")) {
+      if (
+        !from ||
+        /\b(?:and|or|instead of|but not)\b/.test(from) ||
+        (restaurant && normalize(from) !== normalize(restaurant))
+      )
+        return clarify("Which restaurant should I order from?");
+      // An explicit user-authored merchant clause remains an exact filter even
+      // when the proposal omits the redundant merchant reference.
+      restaurant ??= from;
+    }
   }
   if (proposal.intent === "quantity") {
     if (!set || !qty) return clarify("What total quantity should I set?");
@@ -284,11 +292,17 @@ export function validateIntent(raw: unknown, text: string) {
   )
     return clarify("Which limit would you like to change?");
   if (proposal.intent === "clarify") return clarify("Which dish or cuisine would you like?");
+  const cuisineRef = proposal.cuisine?.text;
+  const dietLabel =
+    limits.diet &&
+    /^(?:jain|veg|vegetarian|eggetarian|non veg|non vegetarian|nonveg)(?: (?:food|meal|lunch|dinner|breakfast))?$/.test(
+      normalize(cuisineRef ?? ""),
+    );
   return {
     intent: proposal.intent,
     dish,
-    restaurant: proposal.restaurant?.text,
-    cuisine: /^dessert$/i.test(proposal.cuisine?.text ?? "") ? "Desserts" : proposal.cuisine?.text,
+    restaurant,
+    cuisine: dietLabel ? undefined : /^dessert$/i.test(cuisineRef ?? "") ? "Desserts" : cuisineRef,
     city: cities[0],
     limits,
     qty,

@@ -93,6 +93,7 @@ export async function evaluateLocal(
     api = createApp(evidence.pool, { enableEval: true, chat: routes }).listen(0, "127.0.0.1");
     const cases = await runEvaluation(catalogue, await listening(api), secret, evidence, {
       matrix: live?.stage === "matrix",
+      ...(live?.selectedMatrix ? { selectedMatrix: live.selectedMatrix } : {}),
       signal,
       ...(monitor ? { stopped: monitor.stopped } : {}),
     });
