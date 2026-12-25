@@ -475,7 +475,7 @@ it("admits only one concurrent model budget reservation and leaves both carts un
     db.runtime,
     {
       MODEL_PROVIDER: "groq",
-      MODEL_ID: "openai/gpt-oss-20b",
+      MODEL_ID: "openai/gpt-oss-120b",
       GROQ_API_KEY: "fixture",
       CHAT_DAILY_TOKEN_CAP: "6000",
       CHAT_DAILY_SPEND_MICROUSD: "1",

@@ -117,6 +117,7 @@ export async function runEvaluation(
         approvalStages: string[];
       }[];
       questionCount: number;
+      questions: string[];
       codes: string[];
     }[] = [];
     let input: Input = { text: record.text };
@@ -394,6 +395,7 @@ export async function runEvaluation(
           versions,
           cart: cartState(state.cart),
           questionCount: questions.length,
+          questions: prompt?.kind === "clarify" ? [prompt.text] : [],
           codes,
           orders: state.orders.map((order) => ({
             totalPaise: order.totalPaise,

@@ -322,7 +322,7 @@ it("reserves durable daily model budget and sends the constrained Groq payload w
     db.runtime,
     {
       MODEL_PROVIDER: "groq",
-      MODEL_ID: "openai/gpt-oss-20b",
+      MODEL_ID: "openai/gpt-oss-120b",
       GROQ_API_KEY: "scripted-test-key",
       CHAT_DAILY_TOKEN_CAP: "5000",
       CHAT_DAILY_SPEND_MICROUSD: "1",
@@ -333,7 +333,7 @@ it("reserves durable daily model budget and sends the constrained Groq payload w
       requests++;
       expect(endpoint).toBe("https://api.groq.com/openai/v1/chat/completions");
       expect(JSON.parse(String(options?.body))).toMatchObject({
-        model: "openai/gpt-oss-20b",
+        model: "openai/gpt-oss-120b",
         max_completion_tokens: 800,
         response_format: { type: "json_schema", json_schema: { strict: true } },
       });

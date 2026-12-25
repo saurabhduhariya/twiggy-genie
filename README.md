@@ -115,7 +115,7 @@ Set `MCP_URL` to the authorized absolute `/mcp` URL, then run `pnpm smoke:remote
 
 ### Run Genie chat locally
 
-Configure the server with the exact local `MCP_URL` (for example, `http://127.0.0.1:3000/mcp`), `MODEL_PROVIDER` (`gemini` or `groq`), `MODEL_ID`, the matching provider key, and the daily token and spend limits in `.env.example`. Provider prices and spend limits use millionths of a US dollar. Run `pnpm db:migrate` before starting the server. Registered chat uses the existing Supabase bearer. Evaluation chat requires `ENABLE_EVAL=true`, an evaluation bearer, and the separate `X-Eval-Runner-Secret` header. Keep that header in the authorized runner.
+Configure the server with the exact `MCP_URL`, Gemini `gemini-3.5-flash-lite` as primary and Groq `openai/gpt-oss-120b` as fallback. Use the selectors, server-only keys and independent quota limits in `.env.example`. Shared spend uses millionths of a US dollar. Run `pnpm db:migrate` before starting the server. Fallback makes at most one second proposal attempt for a classified recoverable failure and uses the same turn inputs and schema. Registered chat uses the existing Supabase bearer. Evaluation chat requires `ENABLE_EVAL=true`, an evaluation bearer and the separate `X-Eval-Runner-Secret` header.
 
 Use `pnpm test:agent` for scripted-provider verification against disposable PostgreSQL and real chat and MCP HTTP sockets. The suite makes no calls to model providers.
 
@@ -173,7 +173,7 @@ The runner mints a new evaluation identity for each original intent, sends the o
 
 `pnpm test:adversarial` runs the Phase 04 security regressions against the disposable database. The suite checks all eight seeded injection descriptions, hostile provider proposals, consent and quantity tampering, delegated lease and credential isolation, budget reservations, checkout replay, and recovery by receipt. Denials are checked against persisted state as well as wire responses.
 
-For Phase 06, the [live evaluation runbook](docs/evidence/phase06/READINESS.md) covers the approved provider setup, the isolated loopback runner, the capability and matrix stages, and all 40 original intents. Genuine provider calls require separate authorization and an explicit per-command opt-in. Hosted evaluation requires HTTPS and a separately verified evidence source.
+The [Phase 06 runbook](docs/evidence/phase06/READINESS.md) describes the Gemini-only primary benchmark, the distinct Groq capability and matrix checks, and quota and report verification. Genuine provider calls require authorization for the available allowance and an explicit per-command opt-in. Hosted evaluation requires HTTPS and a separately verified evidence source.
 
 
 ## Phase 05B browser integration

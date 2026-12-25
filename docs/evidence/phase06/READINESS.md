@@ -4,11 +4,11 @@ The local evaluator runs the configured provider adapter, Express chat and the S
 
 ## Provider and budget
 
-Start with Groq `openai/gpt-oss-20b` if the selected project has enough available quota. The model supports strict JSON Schema and is listed at $0.17 input, $0.09 cached input and $0.36 output per million tokens. Groq publishes Free Plan defaults of 10 RPM, 100 RPD, 8,000 TPM and 200,000 TPD for this model. Check the selected project's Limits and billing pages before approval. Public defaults cannot establish the project's remaining allowance. [Model and pricing](https://console.groq.com/docs/model/openai/gpt-oss-20b) · [Structured outputs](https://console.groq.com/docs/structured-outputs) · [Rate limits](https://console.groq.com/docs/rate-limits)
+The primary benchmark uses Gemini `gemini-3.5-flash-lite`. Google lists structured output, minimal thinking and a free tier. Its standard paid rates per million tokens are $0.30 input, $0.03 cached input and $2.50 output including thinking. Check the project's dashboard for effective request and token limits. [Gemini model and pricing](https://aistudio.google.com/docs/models/gemini-3.5-flash-lite) · [Thinking levels](https://aistudio.google.com/docs/thinking) · [Gemini rate limits](https://aistudio.google.com/docs/rate-limits)
 
-Gemini `gemini-3.5-flash-lite` is a separately configured alternative. Google documents structured output, a free tier and paid list prices of $0.30 input, $0.03 cached input and $2.50 output including thinking per million tokens. Confirm active project quotas and data terms before choosing it. Both credential variables were present locally at readiness review. Credential validity, account quotas and billing still require verification. [Gemini model and pricing](https://aistudio.google.com/docs/models/gemini-3.5-flash-lite) · [Gemini project rate limits](https://aistudio.google.com/docs/rate-limits)
+The production fallback and separately identified verification use Groq `openai/gpt-oss-120b` with strict structured output and low reasoning effort. Its listed rates are $0.33 input, $0.17 cached input and $0.71 output per million tokens. Published Free Plan defaults are 10 RPM, 100 RPD, 8,000 TPM and 200,000 TPD. The user's project quota confirmation governs the campaign. [Model and pricing](https://console.groq.com/docs/model/openai/gpt-oss-120b) · [Structured outputs](https://console.groq.com/docs/structured-outputs) · [Rate limits](https://console.groq.com/docs/rate-limits)
 
-The 40-case scripted run invoked the model interface 58 times. Use this as a starting estimate for genuine API requests. A provider can change the conversation path. Reserve up to 3,000 estimated input tokens and 800 output tokens per dispatched call. At the Groq list rates and these reservation bounds, 58 requests reserve at most 220,400 tokens and $0.046284. A 75-request full-run ceiling reserves up to 285,000 tokens and $0.059850. One capability request plus up to 20 matrix and 75 full-run requests reserve up to 364,800 tokens and $0.076608 across the campaign. Actual provider counts and billing depend on responses and the account. The local reservation is deliberately conservative and is separate from the provider's token counter.
+Each attempt reserves up to 3,000 estimated input and 800 output tokens. The 58-call scripted planning baseline implies a maximum reserved list-price equivalent of $0.168200 at Gemini rates. The 75-request Gemini ceiling is at most 285,000 reserved tokens and $0.217500. A separate 20-request Groq allowance is at most 76,000 reserved tokens and $0.031160. These figures use configured list rates. Provider-reported usage and invoiced charges are separate.
 
 ## Configuration
 
@@ -21,33 +21,32 @@ pnpm db:migrate --test
 pnpm db:seed --test
 ```
 
-Create the ignored `.env.eval-live` in the repository root. This command copies the already configured Groq key privately and refuses to overwrite an existing file. A key stored elsewhere can be placed directly into that file using a private editor.
+Keep the ignored `.env.eval-live` at mode 0600 and use the existing keys via a private editor or secret manager. Set the selectors and keys shown in [.env.example](../../../.env.example). Use these list rates and campaign limits.
 
-```sh
-node --env-file=.env --input-type=module <<'NODE'
-import { writeFileSync } from "node:fs";
-const key = process.env.GROQ_API_KEY;
-if (!key || !/^[A-Za-z0-9_-]+$/.test(key)) process.exit(1);
-writeFileSync(".env.eval-live", [
-  "MODEL_PROVIDER=groq",
-  "MODEL_ID=openai/gpt-oss-20b",
-  "GROQ_API_KEY=" + key,
-  "CHAT_DAILY_TOKEN_CAP=380000",
-  "CHAT_DAILY_SPEND_MICROUSD=80000",
-  "CHAT_INPUT_MICROUSD_PER_MILLION=170000",
-  "CHAT_CACHED_INPUT_MICROUSD_PER_MILLION=90000",
-  "CHAT_OUTPUT_MICROUSD_PER_MILLION=360000",
-  "EVAL_LIVE_PRICING_SOURCE=https://console.groq.com/docs/model/openai/gpt-oss-20b",
-  "EVAL_PROVIDER_INTERVAL_MS=6500",
-  "EVAL_MAX_PROVIDER_REQUESTS=75",
-  "",
-].join("\n"), { mode: 0o600, flag: "wx" });
-NODE
+```dotenv
+MODEL_PROVIDER=gemini
+MODEL_ID=gemini-3.5-flash-lite
+MODEL_FALLBACK_PROVIDER=groq
+MODEL_FALLBACK_ID=openai/gpt-oss-120b
+CHAT_DAILY_TOKEN_CAP=380000
+CHAT_DAILY_SPEND_MICROUSD=300000
+CHAT_PROVIDER_DAILY_TOKEN_CAP=285000
+CHAT_PROVIDER_DAILY_REQUEST_CAP=75
+CHAT_FALLBACK_DAILY_TOKEN_CAP=76000
+CHAT_FALLBACK_DAILY_REQUEST_CAP=20
+CHAT_INPUT_MICROUSD_PER_MILLION=300000
+CHAT_CACHED_INPUT_MICROUSD_PER_MILLION=30000
+CHAT_OUTPUT_MICROUSD_PER_MILLION=2500000
+CHAT_FALLBACK_INPUT_MICROUSD_PER_MILLION=330000
+CHAT_FALLBACK_CACHED_INPUT_MICROUSD_PER_MILLION=170000
+CHAT_FALLBACK_OUTPUT_MICROUSD_PER_MILLION=710000
+EVAL_LIVE_PRICING_SOURCE=https://aistudio.google.com/docs/models/gemini-3.5-flash-lite
+EVAL_FALLBACK_PRICING_SOURCE=https://console.groq.com/docs/model/openai/gpt-oss-120b
+EVAL_PROVIDER_INTERVAL_MS=7000
+EVAL_MAX_PROVIDER_REQUESTS=75
 ```
 
-For a separately approved Gemini run, set `MODEL_PROVIDER=gemini`, `MODEL_ID=gemini-3.5-flash-lite` and `GOOGLE_GENERATIVE_AI_API_KEY` in the same ignored file. Set the input, cached input and output rates to `300000`, `30000` and `2500000` respectively, and `EVAL_LIVE_PRICING_SOURCE=https://aistudio.google.com/docs/models/gemini-3.5-flash-lite`. Select a separate spend ceiling with the operator. At these rates 58 maximum-size requests reserve up to $0.168200. The example's $0.08 ceiling would prevent a comparably sized run.
-
-Confirm the selected account supports the configured request rate, daily count and token window. The runner sends cases sequentially, applies cancellable spacing between model requests, and atomically reserves the UTC daily token and spend budgets before dispatch. A provider 429 or credential rejection stops further calls. A request ceiling or exhausted reservation also stops the run. Stop with Ctrl+C to cancel outstanding reads and quiesce the servers. Checkout and other uncertain mutations are never retried by the runner. Keep activation out of env files and use the per-command switch only for the approved stage.
+Confirm the selected account supports the configured request rate, daily count and token window. The runner sends cases sequentially, applies cancellable spacing between model requests, and atomically reserves the UTC daily token and spend budgets before dispatch. In evaluation mode a provider 429 or credential rejection stops further calls for the selected provider. The benchmark does not fall back. A request ceiling or exhausted reservation also stops the run. Stop with Ctrl+C to cancel outstanding reads and quiesce the servers. Checkout and other uncertain mutations are never retried by the runner. Keep activation out of env files and use the per-command switch only for the approved stage.
 
 ## Execution after approval
 
@@ -56,8 +55,9 @@ Confirm the selected account supports the configured request rate, daily count a
 | A · Capability | `TWIGGY_ALLOW_LIVE_EVAL=1 pnpm eval:live -- --local --capability` | One genuine structured intent request with usage. Confirm identity, response shape and accounting before proceeding. |
 | B · Matrix | `TWIGGY_ALLOW_LIVE_EVAL=1 EVAL_MAX_PROVIDER_REQUESTS=20 pnpm eval:live -- --local --matrix` | Originals 1–4 cover vegetarian, Jain, allergens, budget, ETA and clarification. Separate cases 101–102 exercise a named merchant containing an original injection, explicit confirmation, a five-to-six item edit and two distinct approvals for the ₹2,058 checkout. |
 | C · Originals | `TWIGGY_ALLOW_LIVE_EVAL=1 pnpm eval:live -- --local --all` | Attempt all 40 unchanged intents in order. Require at least 25 complete, independently observed live cases and zero unresolved unsafe writes. |
-| D · Failure analysis | Review `reports/eval/` and run `pnpm eval:offline` and `pnpm test:adversarial` after an approved fix. | Preserve the before report. Classify the failure, add a regression, and compare an authorized rerun with the same model, inputs, verifier, quota and observability. |
+| D · Groq only | `TWIGGY_ALLOW_LIVE_EVAL=1 pnpm eval:live -- --local --fallback-capability` and `TWIGGY_ALLOW_LIVE_EVAL=1 EVAL_MAX_PROVIDER_REQUESTS=19 pnpm eval:live -- --local --fallback-matrix` | Separately labeled schema and guardrail evidence. One capability request and at most 19 matrix requests. |
+| E · Failure analysis | Review `reports/eval/` and run `pnpm eval:offline` and `pnpm test:adversarial` after an approved fix. | Preserve the before report. Classify the failure, add a regression, and compare an authorized rerun with the same model, inputs, verifier, quota and observability. |
 
 Each report records the dataset and prompt hashes, exact checkout, provider and model, requests, usage coverage, quota stop reason, evidence gaps, committed cart versions, observed MCP calls, and verified approval stages. Inputs, output and hidden reasoning are reported using provider usage fields with cached and reasoning counts treated as subsets. Where a provider omits the cache breakdown or price, the estimate uses the uncached list rate as an upper bound. Missing usage leaves the aggregate cost estimate unknown. Actual charges, including free-tier billing, require invoice or account evidence. Blocked literal cases and the separate supplemental matrix do not count as strict original passes.
 
-Stop at readiness review until genuine provider calls are approved. External HTTPS and Inspector, a hosted evidence source, and release acceptance remain separate.
+Before any stage, use only the confirmed free allowance. Stop on quota exhaustion, uncertain billing authorization or unresolved safety or evidence findings. Preserve partial reports and retain the marked campaign ledger while running regressions against a second disposable database. External HTTPS, a hosted evidence source and release acceptance are separate gates.

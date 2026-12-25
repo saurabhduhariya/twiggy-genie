@@ -21,9 +21,9 @@ const scripted = scriptedProvider(catalogue);
 const signal = () => new AbortController().signal;
 const providerEnv = {
   TWIGGY_ALLOW_LIVE_EVAL: "1",
-  MODEL_PROVIDER: "groq",
-  MODEL_ID: "openai/gpt-oss-20b",
-  GROQ_API_KEY: "inert-fake-provider-key",
+  MODEL_PROVIDER: "gemini",
+  MODEL_ID: "gemini-3.5-flash-lite",
+  GOOGLE_GENERATIVE_AI_API_KEY: "inert-fake-provider-key",
   CHAT_DAILY_TOKEN_CAP: "400000",
   CHAT_DAILY_SPEND_MICROUSD: "100000",
   CHAT_INPUT_MICROUSD_PER_MILLION: "170000",
@@ -34,14 +34,18 @@ const providerEnv = {
 };
 
 async function fakeProvider(endpoint: string | URL | Request, options?: RequestInit) {
-  expect(String(endpoint)).toEqual("https://api.groq.com/openai/v1/chat/completions");
+  expect(String(endpoint)).toEqual(
+    "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent",
+  );
   const body = JSON.parse(String(options?.body));
   expect(body).toMatchObject({
-    model: "openai/gpt-oss-20b",
-    response_format: { type: "json_schema", json_schema: { strict: true } },
+    generationConfig: {
+      responseMimeType: "application/json",
+      responseJsonSchema: { type: "object" },
+    },
   });
   expect(body).not.toHaveProperty("tools");
-  const payload = JSON.parse(body.messages[1].content);
+  const payload = JSON.parse(body.contents[0].parts[0].text);
   for (const row of catalogue.restaurants.filter(({ id }) => ["R007", "R017"].includes(id))) {
     expect(JSON.stringify(payload)).not.toContain(row.description);
   }
@@ -49,8 +53,9 @@ async function fakeProvider(endpoint: string | URL | Request, options?: RequestI
     ? await scripted.compose(payload, signal())
     : await scripted.interpret(payload.text, payload.context, signal());
   return Response.json({
-    choices: [{ message: { content: JSON.stringify(proposal) } }],
-    usage: { prompt_tokens: 180, completion_tokens: 20, total_tokens: 200 },
+    modelVersion: "gemini-3.5-flash-lite",
+    candidates: [{ content: { parts: [{ text: JSON.stringify(proposal) }] } }],
+    usageMetadata: { promptTokenCount: 180, candidatesTokenCount: 20, totalTokenCount: 200 },
   });
 }
 

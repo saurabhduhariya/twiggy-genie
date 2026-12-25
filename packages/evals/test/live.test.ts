@@ -4,9 +4,9 @@ import { liveConfig, measureProvider } from "../src/live.ts";
 
 const env = {
   TWIGGY_ALLOW_LIVE_EVAL: "1",
-  MODEL_PROVIDER: "groq",
-  MODEL_ID: "openai/gpt-oss-20b",
-  GROQ_API_KEY: "test-placeholder",
+  MODEL_PROVIDER: "gemini",
+  MODEL_ID: "gemini-3.5-flash-lite",
+  GOOGLE_GENERATIVE_AI_API_KEY: "test-placeholder",
   CHAT_DAILY_TOKEN_CAP: "400000",
   CHAT_DAILY_SPEND_MICROUSD: "100000",
   CHAT_INPUT_MICROUSD_PER_MILLION: "170000",
@@ -23,8 +23,8 @@ describe("local evaluation admission", () => {
     expect(() =>
       liveConfig(["--local", "--all"], {
         ...env,
-        GROQ_API_KEY: "",
-        GOOGLE_GENERATIVE_AI_API_KEY: "unused",
+        GOOGLE_GENERATIVE_AI_API_KEY: "",
+        GROQ_API_KEY: "unused",
       }),
     ).toThrow(/provider configuration/);
     expect(() =>
@@ -45,7 +45,28 @@ describe("local evaluation admission", () => {
   });
 
   it("bounds pacing and the one-request capability stage", () => {
-    expect(liveConfig(["--local", "--capability"], env)).toMatchObject({ requests: 1 });
+    expect(liveConfig(["--local", "--capability"], env)).toMatchObject({
+      requests: 1,
+      fallback: false,
+    });
+    const both = {
+      ...env,
+      MODEL_FALLBACK_PROVIDER: "groq",
+      MODEL_FALLBACK_ID: "openai/gpt-oss-120b",
+      GROQ_API_KEY: "fallback-placeholder",
+      CHAT_FALLBACK_INPUT_MICROUSD_PER_MILLION: "330000",
+      CHAT_FALLBACK_OUTPUT_MICROUSD_PER_MILLION: "710000",
+      EVAL_FALLBACK_PRICING_SOURCE: "https://example.test/pricing",
+    };
+    expect(liveConfig(["--local", "--fallback-matrix"], both)).toMatchObject({
+      kind: "groq",
+      fallback: true,
+    });
+    expect(liveConfig(["--local", "--all"], both)).toMatchObject({
+      kind: "gemini",
+      fallback: false,
+    });
+    expect(() => liveConfig(["--local", "--fallback-all"], both)).toThrow(/stage/);
     expect(() =>
       liveConfig(["--local", "--matrix"], { ...env, EVAL_PROVIDER_INTERVAL_MS: "1" }),
     ).toThrow(/pacing/);

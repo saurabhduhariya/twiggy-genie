@@ -2,7 +2,7 @@ import express from "express";
 import { fileURLToPath } from "node:url";
 import { serveWeb } from "./http/web.ts";
 import { createGenie } from "./genie/controller.ts";
-import { providerFromEnv } from "./genie/provider.ts";
+import { productionProviderFromEnv } from "./genie/provider.ts";
 import { createChatRoutes } from "./http/chat.ts";
 import { mcpRouter } from "./mcp/transport.ts";
 import { createPool } from "./db/pool.ts";
@@ -76,8 +76,7 @@ if (import.meta.main) {
     settings.allowedOrigins = process.env.ALLOWED_ORIGINS.split(",").map((value) => value.trim());
   if (pool && process.env.MODEL_PROVIDER) {
     if (!process.env.MCP_URL) throw new Error("Genie requires MCP_URL");
-    const provider = providerFromEnv(pool, process.env);
-    if (!provider) throw new Error("Genie model provider is unavailable");
+    const provider = productionProviderFromEnv(pool, process.env);
     const runnerSecret = settings.enableEval
       ? process.env.EVAL_RUNNER_SECRET || undefined
       : undefined;

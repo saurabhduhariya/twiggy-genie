@@ -41,7 +41,7 @@ export async function evaluateLocal(
     if (!(await isReady(evidence.pool))) throw new Error("Disposable catalogue is not ready");
     let provider: Provider;
     if (monitor) {
-      const configured = providerFromEnv(evidence.pool, env, fetcher, monitor);
+      const configured = providerFromEnv(evidence.pool, env, fetcher, monitor, live?.fallback);
       if (!configured) throw new Error("Missing selected provider");
       provider = configured;
     } else {

@@ -114,6 +114,7 @@ async function main() {
     promptSha256,
     sdk,
     stage: live?.stage ?? "all",
+    evaluationRole: live ? (live.fallback ? "fallback-only" : "primary-only") : null,
     origin: "loopback",
     model: live?.model ?? "scripted",
     provider: live?.kind ?? null,
@@ -124,6 +125,8 @@ async function main() {
           tokenCap: live.tokenCap,
           spendMicroUsd: live.spendCap,
           providerIntervalMs: live.interval,
+          providerTokenCap: live.providerTokenCap,
+          providerRequestCap: live.providerRequestCap,
         }
       : null,
     ratesMicroUsdPerMillion: live

@@ -1,6 +1,8 @@
 import { setTimeout as delay } from "node:timers/promises";
 import {
   type ProviderRequest,
+  geminiModel,
+  groqModel,
   providerConfig,
   providerUnavailable,
 } from "../../../apps/server/src/genie/provider.ts";
@@ -15,13 +17,27 @@ export function liveConfig(args: string[], env: NodeJS.ProcessEnv) {
       throw new Error("Hosted evaluation requires a bare HTTPS origin");
     throw new Error("Hosted evaluation requires a verified evidence collector");
   }
-  if (extra || (stage !== "--capability" && stage !== "--matrix" && stage !== "--all"))
+  if (
+    extra ||
+    !stage ||
+    !["--capability", "--matrix", "--all", "--fallback-capability", "--fallback-matrix"].includes(
+      stage,
+    )
+  )
     throw new Error("Choose exactly one local evaluation stage");
   if (env.EVAL_LIVE_ORIGIN) throw new Error("Local evaluation owns both loopback listeners");
-  const config = providerConfig(env);
-  if (!config || config.inputPrice === 0 || config.outputPrice === 0)
+  const fallback = stage.startsWith("--fallback-");
+  const config = providerConfig(env, fallback);
+  if (
+    !config ||
+    config.model !== (fallback ? groqModel : geminiModel) ||
+    config.inputPrice === 0 ||
+    config.outputPrice === 0
+  )
     throw new Error("Configure the provider and positive list rates for spend reservations");
-  const price = new URL(env.EVAL_LIVE_PRICING_SOURCE ?? "");
+  const price = new URL(
+    (fallback ? env.EVAL_FALLBACK_PRICING_SOURCE : env.EVAL_LIVE_PRICING_SOURCE) ?? "",
+  );
   if (price.protocol !== "https:" || price.username || price.password || price.search || price.hash)
     throw new Error("Supply a public HTTPS model pricing reference");
   const requests = Number(env.EVAL_MAX_PROVIDER_REQUESTS);
@@ -35,14 +51,7 @@ export function liveConfig(args: string[], env: NodeJS.ProcessEnv) {
     interval > 7500
   )
     throw new Error("Configure request ceiling and bounded provider pacing");
-  const { kind, model, tokenCap, spendCap, inputPrice, outputPrice, cachedPrice } = config;
-  return {
-    stage:
-      stage === "--all"
-        ? ("all" as const)
-        : stage === "--matrix"
-          ? ("matrix" as const)
-          : ("capability" as const),
+  const {
     kind,
     model,
     tokenCap,
@@ -50,7 +59,28 @@ export function liveConfig(args: string[], env: NodeJS.ProcessEnv) {
     inputPrice,
     outputPrice,
     cachedPrice,
-    requests: stage === "--capability" ? 1 : requests,
+    providerTokenCap,
+    providerRequestCap,
+  } = config;
+  const capability = stage.endsWith("capability");
+  return {
+    stage:
+      stage === "--all"
+        ? ("all" as const)
+        : capability
+          ? ("capability" as const)
+          : ("matrix" as const),
+    fallback,
+    kind,
+    model,
+    tokenCap,
+    spendCap,
+    inputPrice,
+    outputPrice,
+    cachedPrice,
+    providerTokenCap,
+    providerRequestCap,
+    requests: capability ? 1 : requests,
     interval,
     pricingSource: price.href,
   };
