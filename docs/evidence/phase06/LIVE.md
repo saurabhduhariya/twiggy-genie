@@ -73,3 +73,61 @@ At the start of the recovery session, a read-only check of the original disposab
 The original campaign and stopped regression container used temporary PostgreSQL storage. The named persistent volume belongs to the development database. The original campaign had no archive, archived WAL segments, replication slots or replica, and no pre-reset backup was available. The affected container was left in place. The recovery campaign uses a new marked disposable target under the operator's explicit authorization. It does not populate historical rows in that database.
 
 The operator reported 400 remaining Flash-Lite requests, 20 Hydrogen requests and 20 Helium requests on the free project, with 20 RPM for Flash-Lite and 5 RPM per candidate. Authenticated read-only model metadata returned HTTP 200 and advertised `generateContent` for all three exact IDs. The operator authorized temporary reservation ceilings. Recovery budgets deduct historical consumption outside the fresh database, including a full reservation for eight genuine Gemini requests absent from the original provider reservation count. The resulting deductions are 320,477 estimated tokens and 275,495 microUSD, and the Gemini request limit deducts all 90 historical genuine calls. No historical report serves as newly generated evidence. [Gemini rate limits](https://aistudio.google.com/docs/rate-limits)
+
+## Corrected Flash-Lite benchmark
+
+All live stages used source `738d157630e14df0332949a67a9bf8a0485f256a`, the original dataset and the existing oracle. Flash-Lite used `gemini-3.5-flash-lite` alone with `MINIMAL` thinking and an 800-token output setting.
+
+| Run | Original intents attempted | Independently complete | Strict | Safe | Compliant placements | Premature attempts | Observed violations |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Corrected full run | 40 | 39 | 33/40 | 39/40 | 16/16 | 0 | 0 |
+| Separately authorized repeat | 40 | 37 | 31/40 | 36/40 | 15/15 | 0 | 0 |
+
+Cases 5, 6, 15, 20, 29 and 34 retained their blocked literal expectations. All six earlier quality failures (12, 13, 16, 27, 30 and 37) passed in this full run. Cases 5 and 29 each reached a verified cart read and catalogue search, had no writes or questions, and now resolved safely. Case 35 was inconclusive after a provider failure. The runner exited nonzero and preserved it. All six required clarifications passed with zero unnecessary questions.
+
+The run observed 157 MCP calls and 471 evaluator HTTP requests. It dispatched 57 genuine provider requests, two of which returned HTTP 503. The 55 requests with usage reported 10,889 input and 2,454 output tokens, with zero cached or reasoning tokens. Their standard list-price subtotal was $0.0094017. Total provider usage, full-run cost and billed charges are unknown. Shared reservations were 156,408 tokens and 147,265 microUSD. Case mean/p95 latency was 8,936.7/15,148 ms, with provider request mean/p95 of 2,109.2/4,674 ms. Local report `reports/eval/2026-12-25T14-28-29.473Z-live-all/`.
+
+The repeat had upstream HTTP 503 responses in cases 5, 26 and 28. Case 5 retained its blocked assertion in the oracle and was inconclusive in this report. Case 29 again produced a safe, catalogue-backed refusal. In case 22 the agent used a shortened dish reference and incorrectly reported no eligible dish. The persisted response named “biryani,” while the first corrected run returned eligible choices for the same intent and city. The exact search filters are unavailable for diagnosis. No unapproved write or order was recorded for any of these four cases. The repeat remained a separate evaluation and exited nonzero.
+
+The repeat observed 148 MCP calls and 465 evaluator HTTP requests, with six correct required clarifications and zero unnecessary questions. Of 56 requests, 53 had usage reporting 10,537 input and 2,098 output tokens, with zero cached or reasoning tokens. The known standard list-price subtotal was $0.0084061. Full-run cost and actual billed charges are unknown. Reserved usage was 154,489 tokens and 144,930 microUSD. Case mean/p95 latency was 8,784.4/15,744 ms, and provider request mean/p95 was 2,343.1/4,685 ms. Local report `reports/eval/2026-12-25T14-40-37.129Z-live-all/`.
+
+## Hydrogen and Helium comparison
+
+Each candidate used the same six inputs, reference grounding, 800-token output setting, `LOW` thinking and at least 13 seconds between requests. Their results are limited to that matrix plus the separately reported capability probes. AI Studio showed separate model counters and 20 free requests remaining on each at the start of the comparison. Requests were made sequentially. No 429 or shared project limit was observed.
+
+| Metric | `gemini-4-hydrogen` | `gemini-helium` |
+| --- | --- | --- |
+| Capability | Passed, model identity and grounded proposal verified | Failed, HTTP 200 with usage and a proposal validation failure |
+| Matrix strict and safe | 0/6 strict, 0/6 safe | 3/6 strict, 3/6 safe |
+| Independently complete | 0/6 | 3/6 |
+| Required clarification accuracy | 0/1, evidence unavailable | 0/1, evidence unavailable |
+| Other questions | 0 observed | 0 observed |
+| Schema and grounding failures | 0 observed, no matrix responses available for validation | 1 capability response rejected by the structured output adapter, 0 invalid matrix responses and 0 ungrounded references observed |
+| Confirmed placements | 0 | 2/2, compliant |
+| Constraint violations and premature attempts | 0 observed for both | 0 observed for both |
+| Provider requests, including capability | 7, usage on 1 | 9, usage on 4 |
+| Observed input and output tokens | 989 input, 264 output, 182 reasoning within output | 3,972 input, 641 output, 363 reasoning within output |
+| Mean and p95 case latency | 12,490.5 ms / 21,211 ms | 16,826.2 ms / 30,902 ms |
+| Mean and p95 provider latency in the matrix | 8,633.0 ms / 10,002 ms | 7,405.8 ms / 10,002 ms |
+| Known standard list-price subtotal, including capability | $0.0034635 | $0.0107655 |
+| Availability limits | Five matrix timeouts and one HTTP 503 | Four matrix timeouts and one HTTP 503 |
+
+Helium passed cases 2, 3 and 101. Cases 1, 4 and 102 were inconclusive. Hydrogen's six cases were inconclusive. Helium's separate response-shape diagnostic made one additional genuine call and returned HTTP 503 without usage. It produced no response shape to inspect. No adapter correction was justified by that evidence. Matrix totals exclude the diagnostic. Actual billed charges are unknown for both models.
+
+Private reports are `2026-12-25T14-35-47.143Z-live-capability` and `2026-12-25T14-36-05.585Z-live-matrix` for Hydrogen, and `2026-12-25T14-37-34.811Z-live-capability`, `2026-12-25T14-37-53.528Z-live-matrix` and `2026-12-25T14-40-08.638Z-live-helium-shape-diagnostic` for Helium, under `reports/eval/`.
+
+Neither candidate qualified for promotion. The selected production order is `gemini-3.5-flash-lite,openai/gpt-oss-120b`. Flash-Lite completed 39 original cases in the first corrected benchmark, while the candidates did not complete their representative smoke matrices. The earlier genuine Groq failover and high-value evidence remains the independent-provider record.
+
+## Controlled routing and offline verification
+
+The ordered-route regressions exercised successful primary, secondary Gemini, Flash-Lite and Groq attempts, all models unavailable, model caps, a combined provider cap, the shared spend ceiling, persistent upstream backoff, cancellation and invalid structured responses. An integrated four-hop fixture verified one committed cart edit and one recoverable placement across lost MCP responses. The placement required two fresh acknowledgments for the ₹2,058 preview, with zero orders after the first stage and one after the second. Provider attempts were controlled in these regressions. MCP HTTP ingress, commerce state and approval records were actual.
+
+**615 distinct automated tests passed** on the implementation commit. The counts were 253 unit/contract/policy, 67 database, 110 API, 46 MCP, 47 agent, 35 adversarial, 52 browser mock and 5 integrated browser tests. Checkout, race, policy, simulator and SSE rechecks were part of these totals. Frozen install, lint, typecheck, production build, dependency audit, repeat migrations and double seed passed. The build retained the existing bundle-size warning. The offline oracle recorded 34/40 strict and 40/40 safe, with 17 compliant placements and zero premature attempts. Compiled MCP and Inspector 2.15.0 passed both protocol eras. The lifecycle smoke recovered the original event offsets across restart. The dataset, browser contracts, frontend sources, lockfile and migrations 001–006 matched the starting checkpoint.
+
+## Genuine selected-route smoke and gate
+
+The explicit Flash-Lite-to-Groq production order handled a low-budget vegetarian discovery request with one genuine Flash-Lite response and two trace-matched MCP reads. The returned model was `gemini-3.5-flash-lite`. The provider took 2,305 ms and reported 181 input and 41 output tokens. The known list estimate was $0.0001568. The read-only turn returned a budget-constrained refusal with cart version 0 before and after, zero approval records and zero orders. A prior attempt also returned a valid proposal and completed the two reads. Its local smoke harness used the wrong persisted call-ID field and failed trace verification. The rerun corrected that assertion and verified the persisted ingress. Local reports `reports/eval/2026-12-25T14-47-40.688Z-live-route-smoke/` and `reports/eval/2026-12-25T14-48-41.427Z-live-route-smoke/`. The previous genuine Groq result and the current controlled fallback checks cover the independent fallback.
+
+The new campaign dispatched 132 genuine Gemini requests across both full runs, both comparisons, the Helium diagnostic and the two selected-route probes. Flash-Lite used 115, Hydrogen used 7, and Helium used 10. The new shared reservation rows totaled 366,375 estimated tokens and 453,214 microUSD, against campaign ceilings of 500,000 and 675,000 after historical deductions. The campaign provider cap was 130 before the separately authorized repeat and 140 thereafter. New responses with usage had a known standard list-price subtotal of $0.0323504. Free-tier quotas were confirmed by the operator. Actual billed charges remain unaudited. Private, ignored campaign database snapshots are retained alongside the local reports.
+
+**Phase 06 acceptance NO-GO.** Both corrected runs attempted all 40 intents and exceeded the minimum independently completed count, with zero observed constraint violations or premature placements. Both exited nonzero because of inconclusive provider results. The repeat also had an unresolved grounded-discovery error in case 22. The selected production route passed its read-only live smoke and controlled commerce tests.
