@@ -175,6 +175,8 @@ The runner mints a new evaluation identity for each original intent, sends the o
 
 The [Phase 06 runbook](docs/evidence/phase06/READINESS.md) describes the Gemini-only primary benchmark, the distinct Groq capability and matrix checks, and quota and report verification. Genuine provider calls require authorization for the available allowance and an explicit per-command opt-in. Hosted evaluation requires HTTPS and a separately verified evidence source.
 
+The genuine Gemini benchmark attempted all 40 originals and independently completed 38. It recorded **26 strict passes, 30 safe resolutions, 11 compliant placements and zero premature placements**. The six quality failures later passed a targeted Gemini rerun. Groq passed a controlled production fallback and the targeted high-value checkout recheck. Phase 06 acceptance remains open pending a complete run on the corrected implementation. [Measured results and failure analysis](docs/evidence/phase06/LIVE.md)
+
 
 ## Phase 05B browser integration
 
