@@ -31,7 +31,7 @@ async function main() {
   const cancel = () => controller.abort();
   process.once("SIGINT", cancel);
   process.once("SIGTERM", cancel);
-  const { cases, telemetry, capability, scriptedCalls } = await evaluateLocal(
+  const { cases, telemetry, capability, capabilityEvidence, scriptedCalls } = await evaluateLocal(
     catalogue,
     controller.signal,
     live,
@@ -187,7 +187,7 @@ async function main() {
   await Promise.all([
     writeFile(
       join(dir, "results.json"),
-      `${JSON.stringify({ metadata, totals, provider: telemetry, cases }, null, 2)}\n`,
+      `${JSON.stringify({ metadata, totals, capabilityEvidence, provider: telemetry, cases }, null, 2)}\n`,
       { mode: 0o600, flag: "wx" },
     ),
     writeFile(join(dir, "summary.md"), lines.join("\n"), { mode: 0o600, flag: "wx" }),

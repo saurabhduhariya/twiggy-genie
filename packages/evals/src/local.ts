@@ -58,24 +58,31 @@ export async function evaluateLocal(
       };
     }
     if (live?.stage === "capability") {
-      let capability = false;
+      const text = "Find Margherita pizza";
+      let intent: Proposal["intent"] | null = null;
+      let grounded = false;
       try {
         const result = Proposal.parse(
           await provider.interpret(
-            "Find vegetarian food",
+            text,
             { state: "Ready", dishes: [], question: null },
             AbortSignal.any([signal, AbortSignal.timeout(10000)]),
           ),
         );
-        capability =
-          result.intent === "browse" &&
-          [result.dish, result.restaurant, result.cuisine].every(
-            (span) => !span || "Find vegetarian food".slice(span.start, span.end) === span.text,
-          );
+        intent = result.intent;
+        grounded = [result.dish, result.restaurant, result.cuisine].every(
+          (span) => !span || text.slice(span.start, span.end) === span.text,
+        );
       } catch {
         // The monitor retains only status, usage and timing from the attempted request.
       }
-      return { cases: [], telemetry: monitor?.report(), capability, scriptedCalls };
+      return {
+        cases: [],
+        telemetry: monitor?.report(),
+        capability: intent === "browse" && grounded,
+        capabilityEvidence: { text, intent, grounded },
+        scriptedCalls,
+      };
     }
     const secret = randomBytes(32).toString("hex");
     mcp = createApp(evidence.pool).listen(0, "127.0.0.1");
@@ -89,7 +96,13 @@ export async function evaluateLocal(
       signal,
       ...(monitor ? { stopped: monitor.stopped } : {}),
     });
-    return { cases, telemetry: monitor?.report(), capability: null, scriptedCalls };
+    return {
+      cases,
+      telemetry: monitor?.report(),
+      capability: null,
+      capabilityEvidence: null,
+      scriptedCalls,
+    };
   } finally {
     try {
       await routes?.stop();
