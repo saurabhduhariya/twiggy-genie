@@ -173,7 +173,7 @@ The runner mints a new evaluation identity for each original intent, sends the o
 
 `pnpm test:adversarial` runs the Phase 04 security regressions against the disposable database. The suite checks all eight seeded injection descriptions, hostile provider proposals, consent and quantity tampering, delegated lease and credential isolation, budget reservations, checkout replay, and recovery by receipt. Denials are checked against persisted state as well as wire responses.
 
-Live evaluation requires explicit spend authorization and a pinned, isolated HTTPS deployment with a configured server-side provider budget. Set `TWIGGY_ALLOW_LIVE_EVAL=1`, `EVAL_LIVE_ORIGIN`, `EVAL_LIVE_COMMIT`, `EVAL_LIVE_PROMPT_SHA256`, `EVAL_LIVE_MODEL`, `EVAL_LIVE_QUOTA` (in the form `N microUSD/day; N tokens/day`), `EVAL_LIVE_PRICING_SOURCE`, and the private `EVAL_RUNNER_SECRET` in the environment before running `pnpm eval:live -- --all`. The live HTTP runner records observed outcomes. A deployment without a scoped database evidence export yields inconclusive authoritative verdicts and unknown provider usage and cost. No live evaluation was executed.
+For Phase 06, the [live evaluation runbook](docs/evidence/phase06/READINESS.md) covers the approved provider setup, the isolated loopback runner, the capability and matrix stages, and all 40 original intents. Genuine provider calls require separate authorization and an explicit per-command opt-in. Hosted evaluation requires HTTPS and a separately verified evidence source.
 
 
 ## Phase 05B browser integration

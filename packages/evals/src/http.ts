@@ -6,8 +6,11 @@ export class HttpFailure extends Error {
     super(`${phase} HTTP ${status}`);
   }
 }
-export function wire(base: string, runner: string) {
+export function wire(base: string, runner: string, signal?: AbortSignal, observe?: () => void) {
   return async (path: string, token?: string, body?: unknown, timeout = 5000) => {
+    signal?.throwIfAborted();
+    observe?.();
+    const deadline = AbortSignal.timeout(timeout);
     const response = await fetch(new URL(`/api${path}`, base), {
       method: body === undefined ? "GET" : "POST",
       redirect: "error",
@@ -18,7 +21,7 @@ export function wire(base: string, runner: string) {
         ...(body === undefined ? {} : { "Content-Type": "application/json" }),
       },
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-      signal: AbortSignal.timeout(timeout),
+      signal: signal ? AbortSignal.any([signal, deadline]) : deadline,
     });
     if (!response.ok) {
       await response.body?.cancel();

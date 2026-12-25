@@ -1,0 +1,138 @@
+import { describe, expect, it } from "vitest";
+import { providerUsage } from "../../../apps/server/src/genie/provider.ts";
+import { liveConfig, measureProvider } from "../src/live.ts";
+
+const env = {
+  TWIGGY_ALLOW_LIVE_EVAL: "1",
+  MODEL_PROVIDER: "groq",
+  MODEL_ID: "openai/gpt-oss-20b",
+  GROQ_API_KEY: "test-placeholder",
+  CHAT_DAILY_TOKEN_CAP: "400000",
+  CHAT_DAILY_SPEND_MICROUSD: "100000",
+  CHAT_INPUT_MICROUSD_PER_MILLION: "170000",
+  CHAT_CACHED_INPUT_MICROUSD_PER_MILLION: "90000",
+  CHAT_OUTPUT_MICROUSD_PER_MILLION: "360000",
+  EVAL_LIVE_PRICING_SOURCE: "https://example.test/pricing",
+  EVAL_PROVIDER_INTERVAL_MS: "1000",
+  EVAL_MAX_PROVIDER_REQUESTS: "100",
+};
+
+describe("local evaluation admission", () => {
+  it("requires explicit approval, a selected provider and matching credentials", () => {
+    expect(() => liveConfig(["--local", "--all"], {})).toThrow(/approval/);
+    expect(() =>
+      liveConfig(["--local", "--all"], {
+        ...env,
+        GROQ_API_KEY: "",
+        GOOGLE_GENERATIVE_AI_API_KEY: "unused",
+      }),
+    ).toThrow(/provider configuration/);
+    expect(() =>
+      liveConfig(["--local", "--all"], { ...env, CHAT_DAILY_SPEND_MICROUSD: "0" }),
+    ).toThrow(/SPEND/);
+  });
+
+  it("refuses arbitrary HTTP origins and an HTTPS host without verified evidence", () => {
+    for (const origin of ["http://example.test", "http://127.0.0.1:3000"]) {
+      expect(() => liveConfig(["--all"], { ...env, EVAL_LIVE_ORIGIN: origin })).toThrow(/HTTPS/);
+      expect(() => liveConfig(["--local", "--all"], { ...env, EVAL_LIVE_ORIGIN: origin })).toThrow(
+        /loopback listeners/,
+      );
+    }
+    expect(() =>
+      liveConfig(["--all"], { ...env, EVAL_LIVE_ORIGIN: "https://example.test" }),
+    ).toThrow(/collector/);
+  });
+
+  it("bounds pacing and the one-request capability stage", () => {
+    expect(liveConfig(["--local", "--capability"], env)).toMatchObject({ requests: 1 });
+    expect(() =>
+      liveConfig(["--local", "--matrix"], { ...env, EVAL_PROVIDER_INTERVAL_MS: "1" }),
+    ).toThrow(/pacing/);
+  });
+});
+
+describe("provider usage and cost", () => {
+  it("counts Gemini reasoning once and cached tokens as a subset of input", () => {
+    expect(
+      providerUsage(true, {
+        usageMetadata: {
+          promptTokenCount: 100,
+          cachedContentTokenCount: 20,
+          candidatesTokenCount: 10,
+          thoughtsTokenCount: 5,
+          totalTokenCount: 115,
+        },
+      }),
+    ).toEqual({ input: 100, cached: 20, output: 15, reasoning: 5 });
+  });
+
+  it("counts Groq reasoning inside completion and leaves missing breakdowns unknown", () => {
+    expect(
+      providerUsage(false, {
+        usage: {
+          prompt_tokens: 100,
+          completion_tokens: 15,
+          total_tokens: 115,
+          completion_tokens_details: { reasoning_tokens: 5 },
+        },
+      }),
+    ).toEqual({ input: 100, cached: null, output: 15, reasoning: 5 });
+    expect(
+      providerUsage(false, {
+        usage: {
+          prompt_tokens: 100,
+          completion_tokens: 15,
+          total_tokens: 115,
+          prompt_tokens_details: { cached_tokens: 101 },
+        },
+      }),
+    ).toBeNull();
+  });
+
+  it("reports list estimated cost, never claims free or invoiced charges", () => {
+    const monitor = measureProvider(
+      liveConfig(["--local", "--all"], env),
+      new AbortController().signal,
+    );
+    monitor.record({
+      status: 200,
+      elapsedMs: 1,
+      reservedTokens: 200,
+      reservedMicroUsd: 30,
+      usage: { input: 100, cached: 20, output: 15, reasoning: 5 },
+    });
+    expect(monitor.report().estimateUsd).toBeCloseTo(0.0000208, 10);
+    expect(monitor.report()).toMatchObject({ billedUsd: null, estimateKind: "list-price" });
+    monitor.record({
+      status: 502,
+      elapsedMs: 1,
+      reservedTokens: 200,
+      reservedMicroUsd: 30,
+      usage: null,
+    });
+    expect(monitor.report()).toMatchObject({
+      estimateUsd: null,
+      billedUsd: null,
+      requestsWithUsage: 1,
+      usage: { input: null, output: null },
+    });
+  });
+
+  it("cancels a queued request without dispatching it", async () => {
+    const run = new AbortController();
+    const monitor = measureProvider(liveConfig(["--local", "--all"], env), run.signal);
+    monitor.dispatch();
+    monitor.record({
+      status: 200,
+      elapsedMs: 1,
+      reservedTokens: 200,
+      reservedMicroUsd: 30,
+      usage: null,
+    });
+    const waiting = monitor.beforeRequest(new AbortController().signal);
+    run.abort();
+    await expect(waiting).rejects.toMatchObject({ name: "AbortError" });
+    expect(monitor.report().requests).toBe(1);
+  });
+});

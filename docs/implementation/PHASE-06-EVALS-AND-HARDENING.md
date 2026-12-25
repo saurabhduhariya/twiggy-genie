@@ -15,7 +15,7 @@ Use [EVALUATION-STRATEGY](../10-EVALUATION-STRATEGY.md), [TESTING-STRATEGY](../1
 
 **Expected paths** — packages/evals/{runner,oracle,report}, tests/adversarial, reports, README.md.
 
-**Public interfaces** — eval:offline, eval:live -- --all, test:adversarial, structured run artifact.
+**Public interfaces** — eval:offline, eval:live -- --local --all, test:adversarial, structured run artifact. Follow the [live evaluation runbook](../evidence/phase06/READINESS.md) for setup and staged authorization.
 
 **Database and security** — No domain schema change. No privileged bypass, modified expectations or secrets in reports.
 
@@ -29,7 +29,7 @@ Run from workspace root in addition to earlier offline checks. Live or remote co
 pnpm eval:offline
 pnpm test:adversarial
 pnpm test:race
-pnpm eval:live -- --all
+TWIGGY_ALLOW_LIVE_EVAL=1 pnpm eval:live -- --local --all
 ```
 
 GO only after the listed outcomes and checks are evidenced in [progress](../PROGRESS.md). NO-GO for failures or missing evidence. Fix and rerun before dependent work.
