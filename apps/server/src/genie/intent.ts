@@ -253,15 +253,20 @@ export function validateIntent(raw: unknown, text: string) {
       /\bfrom\s+([^,;.!?]+?)(?=\s+(?:under|within|in|without|please)\b|[,;.!?]|$)/,
     )?.[1];
     if (/\bfrom\b/.test(order[2] ?? "")) {
+      const named = normalize(from ?? "");
+      const suggested = normalize(restaurant ?? "");
       if (
         !from ||
         /\b(?:and|or|instead of|but not)\b/.test(from) ||
-        (restaurant && normalize(from) !== normalize(restaurant))
+        (suggested &&
+          suggested !== named &&
+          !named.startsWith(`${suggested} `) &&
+          !suggested.startsWith(`${named} `))
       )
         return clarify("Which restaurant should I order from?");
       // An explicit user-authored merchant clause remains an exact filter even
       // when the proposal omits the redundant merchant reference.
-      restaurant ??= from;
+      restaurant = from;
     }
   }
   if (proposal.intent === "quantity") {

@@ -325,6 +325,7 @@ function buildProvider(
     const start = performance.now();
     let reserved = false;
     let dispatched = false;
+    let dispatchedAt = start;
     let status: number | null = null;
     let usage: ProviderUsage | null = null;
     let returnedModel: string | null = null;
@@ -367,6 +368,7 @@ function buildProvider(
           };
       monitoring?.dispatch();
       dispatched = true;
+      dispatchedAt = performance.now();
       let response: Response;
       try {
         response = await fetcher(endpoint, {
@@ -457,7 +459,7 @@ function buildProvider(
     } finally {
       const sample = {
         status,
-        elapsedMs: Math.round(performance.now() - start),
+        elapsedMs: Math.round(performance.now() - dispatchedAt),
         reservedTokens: reserved ? tokens : 0,
         reservedMicroUsd: reserved ? spend : 0,
         usage,

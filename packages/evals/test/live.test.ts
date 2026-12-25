@@ -107,6 +107,13 @@ it("binds an omitted merchant from the typed order clause and refuses conflictin
     intent: "order",
     restaurant: "saffron kitchen",
   });
+  const partial = request.indexOf("Saffron");
+  expect(
+    validateIntent(
+      { ...proposed, restaurant: { start: partial, end: partial + 7, text: "Saffron" } },
+      request,
+    ),
+  ).toMatchObject({ restaurant: "saffron kitchen" });
   const start = request.indexOf("Pine Cafe");
   expect(
     validateIntent(

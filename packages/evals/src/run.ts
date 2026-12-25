@@ -92,6 +92,7 @@ export async function runEvaluation(
     selectedMatrix?: readonly number[];
     signal?: AbortSignal;
     stopped?: () => string | null;
+    waitForTurn?: () => Promise<void>;
   } = {},
 ) {
   const cartIds = new Set<string>();
@@ -208,6 +209,7 @@ export async function runEvaluation(
       for (let index = 0; index <= (edit ? 5 : 4); index++) {
         const blocked = stopped();
         if (blocked) throw new EvidenceGap(blocked);
+        if (input.text && input.text !== "yes") await options.waitForTurn?.();
         const requestId = randomUUID();
         const before = lastConversation?.prompt;
         const answer =
@@ -551,6 +553,7 @@ export async function runEvaluation(
           const replayStart = performance.now();
           const reply = record.text === "make it two" ? "the rice" : "vegetarian food";
           const continuationId = randomUUID();
+          await options.waitForTurn?.();
           const continuation = await frames(
             await request(
               "/chat/turns",

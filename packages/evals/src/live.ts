@@ -102,24 +102,28 @@ export function measureProvider(config: ReturnType<typeof liveConfig>, runSignal
   let waitMs = 0;
   let pauseUntil = 0;
   let stop: string | null = null;
+  async function pace(signal: AbortSignal) {
+    const wait = Math.max(0, Math.ceil(pauseUntil - performance.now()));
+    if (wait) {
+      const start = performance.now();
+      try {
+        await delay(wait, undefined, { signal: AbortSignal.any([signal, runSignal]) });
+      } finally {
+        waitMs += Math.round(performance.now() - start);
+      }
+    }
+    signal.throwIfAborted();
+    runSignal.throwIfAborted();
+  }
   return {
     stopped: () => stop,
+    waitForTurn: () => pace(runSignal),
     async beforeRequest(signal: AbortSignal) {
       if (active || stop || samples.length >= config.requests || runSignal.aborted) {
         if (samples.length >= config.requests) stop ??= "provider-request-ceiling";
         throw providerUnavailable();
       }
-      const wait = Math.max(0, Math.ceil(pauseUntil - performance.now()));
-      if (wait) {
-        const start = performance.now();
-        try {
-          await delay(wait, undefined, { signal: AbortSignal.any([signal, runSignal]) });
-        } finally {
-          waitMs += Math.round(performance.now() - start);
-        }
-      }
-      signal.throwIfAborted();
-      runSignal.throwIfAborted();
+      await pace(signal);
     },
     // Called at dispatch, after PostgreSQL atomically reserves the daily budget.
     dispatch() {

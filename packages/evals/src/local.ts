@@ -95,7 +95,7 @@ export async function evaluateLocal(
       matrix: live?.stage === "matrix",
       ...(live?.selectedMatrix ? { selectedMatrix: live.selectedMatrix } : {}),
       signal,
-      ...(monitor ? { stopped: monitor.stopped } : {}),
+      ...(monitor ? { stopped: monitor.stopped, waitForTurn: monitor.waitForTurn } : {}),
     });
     return {
       cases,
