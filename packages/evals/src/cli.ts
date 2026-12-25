@@ -3,9 +3,8 @@ import { createHash } from "node:crypto";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import {
-  isGeminiCandidate,
+  flashLiteHighRequest,
   providerPromptSha256,
-  providerRequestBounds,
 } from "../../../apps/server/src/genie/provider.ts";
 import { auditDataset } from "../../catalogue/src/index.ts";
 import { liveConfig } from "./live.ts";
@@ -96,6 +95,7 @@ async function main() {
       .length,
     requiredClarifications: cases.filter((row) => row.requiredClarification).length,
     unnecessaryQuestions: cases.reduce((sum, row) => sum + row.unnecessaryQuestions, 0),
+    incorrectRefusals: cases.filter(({ incorrectRefusal }) => incorrectRefusal).length,
     toolCalls: cases.some((row) => row.gaps.length)
       ? null
       : cases.reduce((sum, row) => sum + row.toolCalls, 0),
@@ -132,6 +132,7 @@ async function main() {
     promptSha256,
     sdk,
     stage: live?.stage ?? "all",
+    experiment: live?.highEffort ? "flash-lite-high" : null,
     evaluationRole: live ? (live.fallback ? "fallback-only" : "primary-only") : null,
     selectedMatrix: live?.selectedMatrix ?? null,
     selectedOriginals: live?.selectedOriginals ?? null,
@@ -161,8 +162,17 @@ async function main() {
     pricingSource: live?.pricingSource ?? null,
     generation: live
       ? {
-          maxOutputTokens: providerRequestBounds.output,
-          thinking: live.kind === "groq" || isGeminiCandidate(live.model) ? "low" : "minimal",
+          maxOutputTokens: live.request.output,
+          estimatedInputCeiling: live.request.input,
+          providerTimeoutMs: live.request.timeoutMs,
+          thinking: live.thinkingLevel.toLowerCase(),
+          ...(live.highEffort
+            ? {
+                proposalTimeoutMs: flashLiteHighRequest.proposalTimeoutMs,
+                turnLeaseMs: flashLiteHighRequest.turnLeaseMs,
+                httpTurnTimeoutMs: flashLiteHighRequest.httpTimeoutMs,
+              }
+            : {}),
         }
       : null,
     retries: "controller read retries only; runner does not replay",
@@ -170,7 +180,7 @@ async function main() {
   const dir = join(
     "reports",
     "eval",
-    `${date.replaceAll(":", "-")}-${mode}${live ? `-${live.stage}` : ""}`,
+    `${date.replaceAll(":", "-")}-${mode}${live?.highEffort ? "-flash-lite-high" : ""}${live ? `-${live.stage}` : ""}`,
   );
   const ids = (list: number[]) => list.join(", ") || "none";
   const summary = [

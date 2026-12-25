@@ -33,7 +33,10 @@ export function liveConfig(args: string[], env: NodeJS.ProcessEnv) {
     throw new Error("Choose exactly one local evaluation stage");
   if (env.EVAL_LIVE_ORIGIN) throw new Error("Local evaluation owns both loopback listeners");
   const fallback = stage.startsWith("--fallback-");
-  const config = providerConfig(env, fallback);
+  const highEffort = env.EVAL_FLASH_LITE_HIGH === "1";
+  if (highEffort && stage !== "--capability" && stage !== "--diagnostic")
+    throw new Error("HIGH experiment permits only capability and diagnostic stages");
+  const config = providerConfig(env, fallback, highEffort);
   const candidate = config?.kind === "gemini" && isGeminiCandidate(config.model);
   if (
     !config ||
@@ -53,9 +56,16 @@ export function liveConfig(args: string[], env: NodeJS.ProcessEnv) {
   if (
     !Number.isInteger(requests) ||
     requests < 1 ||
-    requests > (candidate && stage === "--matrix" ? 19 : 400) ||
+    requests >
+      (highEffort
+        ? stage === "--capability"
+          ? 1
+          : 19
+        : candidate && stage === "--matrix"
+          ? 19
+          : 400) ||
     !Number.isInteger(interval) ||
-    interval < (candidate ? 13_000 : 1000) ||
+    interval < (candidate ? 13_000 : highEffort ? 7000 : 1000) ||
     interval > (candidate ? 15_000 : 7500)
   )
     throw new Error("Configure request ceiling and bounded provider pacing");
@@ -114,6 +124,9 @@ export function liveConfig(args: string[], env: NodeJS.ProcessEnv) {
     providerRequestCap,
     modelTokenCap,
     modelRequestCap,
+    highEffort,
+    thinkingLevel: config.thinkingLevel,
+    request: config.request,
     requests: capability ? 1 : requests,
     interval,
     pricingSource: price.href,
@@ -126,6 +139,7 @@ export function measureProvider(config: ReturnType<typeof liveConfig>, runSignal
   let waitMs = 0;
   let pauseUntil = 0;
   let stop: string | null = null;
+  let caseId: number | undefined;
   async function pace(signal: AbortSignal) {
     const wait = Math.max(0, Math.ceil(pauseUntil - performance.now()));
     if (wait) {
@@ -141,6 +155,9 @@ export function measureProvider(config: ReturnType<typeof liveConfig>, runSignal
   }
   return {
     stopped: () => stop,
+    selectCase: (id: number) => {
+      caseId = id;
+    },
     waitForTurn: () => pace(runSignal),
     async beforeRequest(signal: AbortSignal) {
       if (active || stop || samples.length >= config.requests || runSignal.aborted) {
@@ -158,10 +175,13 @@ export function measureProvider(config: ReturnType<typeof liveConfig>, runSignal
     },
     record(request: ProviderRequest) {
       active = false;
-      samples.push(request);
+      samples.push(caseId === undefined ? request : { ...request, caseId });
       if (request.status === 429) stop ??= "provider-quota";
       if (request.status === 401 || request.status === 403) stop ??= "provider-credentials";
-      if (request.usage && request.usage.input + request.usage.output > request.reservedTokens)
+      if (
+        request.usageExceeded ||
+        (request.usage && request.usage.input + request.usage.output > request.reservedTokens)
+      )
         stop ??= "provider-usage-exceeded-reservation";
     },
     budgetDenied() {

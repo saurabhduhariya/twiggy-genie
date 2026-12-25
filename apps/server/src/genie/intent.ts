@@ -222,18 +222,30 @@ export function validateIntent(raw: unknown, text: string) {
   const explicitMutation =
     /\b(?:add|order|buy|remove|delete|swap|replace|cancel|confirm|checkout|place)\b/.test(lower);
   const servingTarget =
-    servingPhrase && !explicitMutation && !set && normalize(lower.slice(0, servingPhrase.index));
+    servingPhrase &&
+    !explicitMutation &&
+    !set &&
+    normalize(lower.slice(0, servingPhrase.index)).replace(
+      /^(?:please )?(?:find|show me|suggest|recommend) /,
+      "",
+    );
+  const dishFragment = normalize(dish ?? "");
+  const repeatedCuisine = Boolean(dishFragment && normalize(cuisineRef ?? "") === dishFragment);
   if (
     servingTarget &&
     !restaurant &&
-    !cuisineRef &&
+    (!cuisineRef || repeatedCuisine) &&
     /^(?:[\p{L}]+ ){1,4}[\p{L}]+$/u.test(servingTarget) &&
+    !/^(?:i|we|can|could|would|want|need|please|find|show|suggest|recommend|get|bring)\b/.test(
+      servingTarget,
+    ) &&
     !/\b(?:and|or|not|no|with|without|from|anything|something|meal|food)\b/.test(servingTarget) &&
     (intent === "clarify" || intent === "order" || intent === "browse") &&
-    (!dish || normalize(dish) === servingTarget)
+    (!dish || dishFragment === servingTarget || servingTarget.endsWith(` ${dishFragment}`))
   ) {
     intent = "browse";
-    dish ??= servingTarget;
+    dish = servingTarget;
+    if (repeatedCuisine) cuisineRef = undefined;
   }
   // A proposal may overstate a craving as an order or ask redundantly about
   // established constraints. Only downgrade to read-only browsing.

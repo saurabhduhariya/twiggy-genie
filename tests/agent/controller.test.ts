@@ -375,3 +375,29 @@ it("reserves durable daily model budget and sends the constrained Groq payload w
   });
   expect(requests).toBe(1);
 });
+
+it("extends the experimental lease while retaining source expiry and request receipts", async () => {
+  const actor = await authorize(await mint(db.base));
+  const genie = createGenie(db.runtime, `${db.base}/mcp`, { ...scripted, turnLeaseMs: 68_000 });
+  const input = { text: "Find vegetarian food", requestId: randomUUID() };
+  const turn = await genie.store.reserve(actor, input);
+  const row = await db.runtime.query(
+    "SELECT extract(epoch FROM lease_until-created_at)::int AS seconds FROM twiggy.turns WHERE user_id=$1 AND id=$2",
+    [actor.userId, turn.id],
+  );
+  expect(row.rows).toEqual([{ seconds: 68 }]);
+  await expect(
+    db.migration.query(
+      "UPDATE twiggy.turns SET lease_until=created_at+interval '69 seconds' WHERE user_id=$1 AND id=$2",
+      [actor.userId, turn.id],
+    ),
+  ).rejects.toMatchObject({ constraint: "turns_lease_window" });
+  await expect(genie.store.reserve(actor, input)).rejects.toMatchObject({
+    code: "TURN_ALREADY_ACCEPTED",
+  });
+
+  const expiresAt = Date.now() + 60_000;
+  const shortActor = { ...actor, expiresAt };
+  const short = await genie.store.reserve(shortActor, { ...input, requestId: randomUUID() });
+  expect(short.deadline).toBe(expiresAt);
+});

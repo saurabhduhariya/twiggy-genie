@@ -317,3 +317,77 @@ it("uses a typed named serving request for grounded browse when the model asks a
   expect(validateIntent(clarify, "Something nice for two")).toHaveProperty("question");
   expect(validateIntent(clarify, "Tomato soup for 1.5")).toHaveProperty("question");
 });
+
+it("admits HIGH solely as a bounded primary capability or focused diagnostic", () => {
+  const experiment = {
+    ...env,
+    EVAL_FLASH_LITE_HIGH: "1",
+    EVAL_MAX_PROVIDER_REQUESTS: "1",
+    EVAL_PROVIDER_INTERVAL_MS: "7000",
+  };
+  expect(liveConfig(["--local", "--capability"], experiment)).toMatchObject({
+    highEffort: true,
+    thinkingLevel: "HIGH",
+    request: { input: 6000, output: 4096, timeoutMs: 22000 },
+  });
+  const diagnostic = {
+    ...experiment,
+    EVAL_ORIGINAL_CASES: "2,7",
+    EVAL_MAX_PROVIDER_REQUESTS: "19",
+  };
+  expect(liveConfig(["--local", "--diagnostic"], diagnostic)).toMatchObject({
+    selectedOriginals: [2, 7],
+    requests: 19,
+  });
+  expect(() => liveConfig(["--local", "--all"], experiment)).toThrow(/permits only/);
+  expect(() =>
+    liveConfig(["--local", "--diagnostic"], {
+      ...diagnostic,
+      EVAL_MAX_PROVIDER_REQUESTS: "20",
+    }),
+  ).toThrow(/ceiling/);
+  expect(() =>
+    liveConfig(["--local", "--capability"], {
+      ...experiment,
+      EVAL_PROVIDER_INTERVAL_MS: "6999",
+    }),
+  ).toThrow(/pacing/);
+  expect(() =>
+    liveConfig(["--local", "--capability"], {
+      ...experiment,
+      CHAT_MODEL_GEMINI_3_5_FLASH_LITE_THINKING_LEVEL: "LOW",
+    }),
+  ).toThrow(/thinking level/);
+});
+
+it("keeps a full typed dish target when a suffix was repeated as a cuisine", () => {
+  const text = "Tomato soup for two";
+  const soup = { start: 7, end: 11, text: "soup" };
+  expect(validateIntent({ ...proposal, dish: soup, cuisine: soup }, text)).toMatchObject({
+    intent: "browse",
+    dish: "tomato soup",
+    cuisine: undefined,
+    qty: 2,
+  });
+  expect(
+    validateIntent(
+      {
+        ...proposal,
+        dish: { start: 0, end: 4, text: "soup" },
+        cuisine: soup,
+      },
+      text,
+    ),
+  ).toHaveProperty("question");
+  const cuisine = { start: 0, end: 6, text: "French" };
+  expect(
+    validateIntent(
+      {
+        ...proposal,
+        dish: { start: 7, end: 11, text: "soup" },
+        cuisine,
+      },
+      "French soup for two",
+    ),
+  ).toMatchObject({ dish: "soup", cuisine: "French", qty: 2 });
+});

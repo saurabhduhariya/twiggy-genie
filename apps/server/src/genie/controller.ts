@@ -41,7 +41,7 @@ function mentions(name: string, fragment: string) {
 
 export function createGenie(pool: Pool, endpoint: string, provider: Provider) {
   const vault = createCredentialVault(pool);
-  const store = createTurnStore(pool, vault);
+  const store = createTurnStore(pool, vault, provider.turnLeaseMs);
   const mcp = createMcpClient(endpoint);
   const approve = approvalController(pool);
   const present = presentation(pool);

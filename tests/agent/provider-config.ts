@@ -42,5 +42,12 @@ export const routeEnv = {
     }),
   ),
 };
+export const productionModelOrder = orderedModels.slice(-2);
+export const productionRouteEnv = {
+  ...routeEnv,
+  CHAT_MODEL_ORDER: productionModelOrder.join(","),
+  CHAT_MODEL_GEMINI_3_5_FLASH_LITE_DAILY_REQUEST_CAP: "6",
+  CHAT_MODEL_OPENAI_GPT_OSS_120B_DAILY_REQUEST_CAP: "6",
+};
 export const requestedModel = (url: URL | Request | string) =>
   /\/models\/([^:]+):/.exec(String(url))?.[1] ?? "openai/gpt-oss-120b";

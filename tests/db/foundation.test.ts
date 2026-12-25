@@ -310,6 +310,7 @@ describe("actual PostgreSQL migration ledger", () => {
         "005_genie.sql",
         "006_genie_provider_quota.sql",
         "007_genie_model_quota.sql",
+        "008_genie_turn_lease.sql",
       ]);
       expect((await ledger()).slice(0, 4)).toEqual(beforeGenie);
       expect(await identity()).toEqual(before);

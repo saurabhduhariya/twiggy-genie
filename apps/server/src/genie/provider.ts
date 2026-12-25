@@ -49,6 +49,7 @@ export type ComposeFacts = readonly Readonly<{
 
 export interface Provider {
   readonly proposalTimeoutMs?: number;
+  readonly turnLeaseMs?: number;
   interpret(text: string, boundedContext: ProviderContext, signal: AbortSignal): Promise<unknown>;
   compose(facts: ComposeFacts, signal: AbortSignal): Promise<unknown>;
 }
@@ -90,6 +91,19 @@ const knownModel = (model: string | undefined): model is Model =>
   models.some((value) => value === model);
 export const isGeminiCandidate = (model: string) =>
   geminiCandidates.some((value) => value === model);
+const modelEnvPrefix = (model: Model) =>
+  `CHAT_MODEL_${model.toUpperCase().replace(/[^A-Z0-9]+/g, "_")}_`;
+const thinkingLevels = z.enum(["MINIMAL", "LOW", "MEDIUM", "HIGH"]);
+
+const standardRequest = { input: 3000, output: 800, timeoutMs: 10_000 };
+export const flashLiteHighRequest = {
+  input: 6000,
+  output: 4096,
+  timeoutMs: 22_000,
+  proposalTimeoutMs: 32_000,
+  turnLeaseMs: 68_000,
+  httpTimeoutMs: 75_000,
+};
 
 function amount(env: NodeJS.ProcessEnv, field: string, zeroAllowed = false) {
   const value = env[field];
@@ -98,16 +112,18 @@ function amount(env: NodeJS.ProcessEnv, field: string, zeroAllowed = false) {
   return Number(value);
 }
 
-export function providerConfig(env: NodeJS.ProcessEnv, fallback = false) {
+export function providerConfig(env: NodeJS.ProcessEnv, fallback = false, highEffort = false) {
   const kind = fallback ? env.MODEL_FALLBACK_PROVIDER : env.MODEL_PROVIDER;
   if (!kind) return undefined;
   if (kind !== "gemini" && kind !== "groq") throw new Error("Invalid provider selection");
   const model = fallback ? env.MODEL_FALLBACK_ID : env.MODEL_ID;
   if (!knownModel(model) || (kind === "groq") !== (model === groqModel))
     throw new Error("Invalid Genie provider configuration");
+  if (highEffort && (fallback || model !== geminiModel))
+    throw new Error("HIGH experiment requires primary Flash-Lite");
   const prefix = fallback ? "CHAT_FALLBACK_" : "CHAT_PROVIDER_";
   const pricePrefix = fallback ? "CHAT_FALLBACK_" : "CHAT_";
-  return modelConfig(env, model, prefix, prefix, pricePrefix, false);
+  return modelConfig(env, model, prefix, prefix, pricePrefix, false, highEffort);
 }
 
 function modelConfig(
@@ -117,6 +133,7 @@ function modelConfig(
   modelPrefix: string,
   pricePrefix: string,
   explicitCaps: boolean,
+  highEffort = false,
 ) {
   const kind: "gemini" | "groq" = model === groqModel ? "groq" : "gemini";
   const key = kind === "gemini" ? env.GOOGLE_GENERATIVE_AI_API_KEY : env.GROQ_API_KEY;
@@ -137,6 +154,18 @@ function modelConfig(
   const cachedPrice = env[cacheField] === undefined ? undefined : amount(env, cacheField, true);
   if (cachedPrice !== undefined && cachedPrice > inputPrice)
     throw new Error("Cached pricing exceeds budget reservation rate");
+  const level = env[`${modelEnvPrefix(model)}THINKING_LEVEL`];
+  const thinking = thinkingLevels.safeParse(
+    level ?? (highEffort ? "HIGH" : model === geminiModel ? "MINIMAL" : "LOW"),
+  );
+  if (
+    !thinking.success ||
+    (model === groqModel && thinking.data !== "LOW") ||
+    (model === "gemini-4-hydrogen" && thinking.data === "MINIMAL") ||
+    (highEffort && thinking.data !== "HIGH") ||
+    (model === geminiModel && !highEffort && thinking.data !== "MINIMAL")
+  )
+    throw new Error("Invalid thinking level for the selected model and request profile");
   return {
     kind,
     key,
@@ -150,6 +179,9 @@ function modelConfig(
     inputPrice,
     outputPrice,
     cachedPrice,
+    thinkingLevel: thinking.data,
+    request: highEffort ? flashLiteHighRequest : standardRequest,
+    highEffort,
   };
 }
 
@@ -173,6 +205,11 @@ export type ProviderRequest = {
   failure?: string | null;
   fallbackReason?: string | null;
   invalidReference?: boolean;
+  operation?: "interpret" | "compose";
+  caseId?: number;
+  usageExceeded?: boolean;
+  finishReason?: string | null;
+  rejectedThinkingLevel?: boolean;
 };
 
 const count = z.int().nonnegative();
@@ -216,8 +253,6 @@ export function providerUsage(gemini: boolean, result: unknown): ProviderUsage |
   return { input, cached, output, reasoning };
 }
 
-export const providerRequestBounds = { input: 3000, output: 800 };
-
 type Monitoring = {
   beforeRequest: (signal: AbortSignal) => Promise<void>;
   dispatch: () => void;
@@ -238,6 +273,7 @@ type FailureReason =
   | "credentials"
   | "model-unavailable"
   | "request-rejected"
+  | "usage-limit"
   | "provider-refusal"
   | "invalid-output";
 
@@ -343,7 +379,7 @@ function buildProvider(
   ) {
     const { kind, key, model, inputPrice, outputPrice } = config;
     const gemini = kind === "gemini";
-    const generated = providerRequestBounds.output;
+    const generated = config.request.output;
     const endpoint = gemini
       ? `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`
       : "https://api.groq.com/openai/v1/chat/completions";
@@ -353,8 +389,9 @@ function buildProvider(
     const wireSchema = responseSchema(schema);
     // Charge an upper bound based on UTF-8 bytes, with fixed room for chat framing.
     const inputTokens = Buffer.byteLength(prompt + instruction + JSON.stringify(wireSchema)) + 128;
-    const tokens = inputTokens + generated;
-    const spend = Math.ceil((inputTokens * inputPrice + generated * outputPrice) / 1_000_000);
+    const reservedInput = config.highEffort ? config.request.input : inputTokens;
+    const tokens = reservedInput + generated;
+    const spend = Math.ceil((reservedInput * inputPrice + generated * outputPrice) / 1_000_000);
     const start = performance.now();
     let reserved = false;
     let dispatched = false;
@@ -364,10 +401,13 @@ function buildProvider(
     let returnedModel: string | null = null;
     let failure: FailureReason | null = null;
     let invalidReference = false;
+    let usageExceeded = false;
+    let finishReason: string | null = null;
+    let rejectedThinkingLevel = false;
     let timeout: AbortSignal | undefined;
 
     try {
-      if (inputTokens > providerRequestBounds.input) throw new ProviderFailure("request-rejected");
+      if (inputTokens > config.request.input) throw new ProviderFailure("request-rejected");
       await monitoring?.beforeRequest(signal);
       signal.throwIfAborted();
       await reserveProviderBudget(pool, kind, tokens, spend, config);
@@ -379,7 +419,7 @@ function buildProvider(
             contents: [{ role: "user", parts: [{ text: prompt }] }],
             generationConfig: {
               maxOutputTokens: generated,
-              thinkingConfig: { thinkingLevel: isGeminiCandidate(model) ? "LOW" : "MINIMAL" },
+              thinkingConfig: { thinkingLevel: config.thinkingLevel },
               responseMimeType: "application/json",
               responseJsonSchema: wireSchema,
             },
@@ -402,7 +442,7 @@ function buildProvider(
       monitoring?.dispatch();
       dispatched = true;
       dispatchedAt = performance.now();
-      timeout = AbortSignal.timeout(log ? 4300 : 10000);
+      timeout = AbortSignal.timeout(log ? 4300 : config.request.timeoutMs);
       const deadline = AbortSignal.any([signal, timeout]);
       let response: Response;
       try {
@@ -423,7 +463,18 @@ function buildProvider(
       }
       status = response.status;
       if (!response.ok) {
-        await response.body?.cancel().catch(() => {});
+        if (config.highEffort && status === 400) {
+          try {
+            const error = await (await boundedResponse(response, 16 * 1024)).json();
+            rejectedThinkingLevel =
+              typeof error?.error?.message === "string" &&
+              /thinking[ _-]?level|thinking_config/i.test(error.error.message);
+          } catch {
+            // Preserve the HTTP rejection even if its error envelope is unavailable.
+          }
+        } else {
+          await response.body?.cancel().catch(() => {});
+        }
         if (status === 429) {
           await deferModel(pool, model, response.headers.get("retry-after")).catch(() => {
             console.error("Could not persist model quota backoff");
@@ -446,6 +497,9 @@ function buildProvider(
       const result = await (await boundedResponse(response, 64 * 1024)).json();
       deadline.throwIfAborted();
       if (monitoring || log) usage = providerUsage(gemini, result);
+      usageExceeded =
+        config.highEffort &&
+        Boolean(usage && (usage.input > reservedInput || usage.output > generated));
       const identity: unknown = gemini ? result?.modelVersion : result?.model;
       if (typeof identity === "string" && /^[a-zA-Z0-9][a-zA-Z0-9._/-]{0,79}$/.test(identity))
         returnedModel = identity;
@@ -458,6 +512,8 @@ function buildProvider(
       const reason = gemini
         ? result?.candidates?.[0]?.finishReason
         : result?.choices?.[0]?.finish_reason;
+      if (typeof reason === "string" && /^[A-Za-z_]{1,32}$/.test(reason)) finishReason = reason;
+      if (usageExceeded) throw new ProviderFailure("usage-limit");
       if (
         result?.promptFeedback?.blockReason ||
         result?.choices?.[0]?.message?.refusal ||
@@ -471,6 +527,8 @@ function buildProvider(
         ].includes(reason)
       )
         throw new ProviderFailure("provider-refusal");
+      if (reason === "MAX_TOKENS" || reason === "length")
+        throw new ProviderFailure("invalid-output");
       const value: unknown = gemini
         ? result?.candidates?.[0]?.content?.parts?.find(
             (part: { thought?: boolean }) => !part.thought,
@@ -513,6 +571,10 @@ function buildProvider(
         failure,
         fallbackReason,
         invalidReference,
+        operation,
+        usageExceeded,
+        finishReason,
+        rejectedThinkingLevel,
       };
       if (dispatched) monitoring?.record(sample);
       log?.({ ...sample, requestId, operation });
@@ -546,7 +608,12 @@ function buildProvider(
   }
 
   return {
-    proposalTimeoutMs: monitoring ? 26_000 : Math.max(10_000, route.length * 4_800),
+    ...(route[0]?.highEffort
+      ? {
+          proposalTimeoutMs: flashLiteHighRequest.proposalTimeoutMs,
+          turnLeaseMs: flashLiteHighRequest.turnLeaseMs,
+        }
+      : { proposalTimeoutMs: monitoring ? 26_000 : Math.max(10_000, route.length * 4_800) }),
     interpret: (text, context, signal) => propose("interpret", { text, context }, signal),
     compose: (facts, signal) => propose("compose", facts, signal),
   };
@@ -558,8 +625,9 @@ export function providerFromEnv(
   fetcher: typeof fetch = fetch,
   monitoring?: Monitoring,
   fallback = false,
+  highEffort = false,
 ): Provider | undefined {
-  const config = providerConfig(env, fallback);
+  const config = providerConfig(env, fallback, highEffort);
   return config && buildProvider(pool, [config], fetcher, monitoring);
 }
 
@@ -568,6 +636,22 @@ export function productionProviderFromEnv(
   env: NodeJS.ProcessEnv,
   fetcher: typeof fetch = fetch,
   log: (event: ProviderLog) => void = logProvider,
+): Provider {
+  if (
+    env.CHAT_MODEL_ORDER !== undefined &&
+    env.CHAT_MODEL_ORDER.split(",")
+      .map((model) => model.trim())
+      .join(",") !== `${geminiModel},${groqModel}`
+  )
+    throw new Error("Production Genie requires Flash-Lite followed by Groq GPT-OSS 120B");
+  return orderedProviderFromEnv(pool, env, fetcher, log);
+}
+
+export function orderedProviderFromEnv(
+  pool: Pool,
+  env: NodeJS.ProcessEnv,
+  fetcher: typeof fetch,
+  log: (event: ProviderLog) => void,
 ): Provider {
   if (env.CHAT_MODEL_ORDER !== undefined) {
     const order = env.CHAT_MODEL_ORDER.split(",").map((model) => model.trim());
@@ -580,8 +664,8 @@ export function productionProviderFromEnv(
       throw new Error("Invalid CHAT_MODEL_ORDER");
     const route = order.map((model) => {
       const providerPrefix = model === groqModel ? "CHAT_GROQ_" : "CHAT_GEMINI_";
-      const modelPrefix = `CHAT_MODEL_${model.toUpperCase().replace(/[^A-Z0-9]+/g, "_")}_`;
-      return modelConfig(env, model, providerPrefix, modelPrefix, modelPrefix, true);
+      const prefix = modelEnvPrefix(model);
+      return modelConfig(env, model, providerPrefix, prefix, prefix, true);
     });
     if (route.some(({ inputPrice, outputPrice }) => inputPrice === 0 || outputPrice === 0))
       throw new Error("Genie requires positive rates for spend reservations");

@@ -1,6 +1,10 @@
-import { beforeEach, expect, it } from "vitest";
+import { beforeEach, expect, it, vi } from "vitest";
 import { validateIntent } from "../../apps/server/src/genie/intent.ts";
-import { productionProviderFromEnv } from "../../apps/server/src/genie/provider.ts";
+import {
+  orderedProviderFromEnv,
+  productionProviderFromEnv,
+  providerFromEnv,
+} from "../../apps/server/src/genie/provider.ts";
 import { fixture } from "../mcp/fixture.ts";
 import { orderedModels, providerEnv, requestedModel, routeEnv } from "./provider-config.ts";
 
@@ -253,7 +257,7 @@ it.each([0, 1, 2, 3, 4])(
   async (unavailable) => {
     const traced: { model?: string; fallbackReason?: string | null }[] = [];
     const payloads: unknown[] = [];
-    const provider = productionProviderFromEnv(
+    const provider = orderedProviderFromEnv(
       db.runtime,
       routeEnv,
       async (url, options) => {
@@ -286,7 +290,7 @@ it.each([0, 1, 2, 3, 4])(
 
 it("rolls back denied model reservations and honors the combined Gemini provider cap", async () => {
   const called: string[] = [];
-  const provider = productionProviderFromEnv(
+  const provider = orderedProviderFromEnv(
     db.runtime,
     {
       ...routeEnv,
@@ -325,7 +329,7 @@ it("persists an upstream cooldown across provider instances and skips the blocke
       : google(browse, model);
   };
   for (let i = 0; i < 2; i++) {
-    const provider = productionProviderFromEnv(db.runtime, routeEnv, fetcher, () => {});
+    const provider = orderedProviderFromEnv(db.runtime, routeEnv, fetcher, () => {});
     await provider.interpret("Find noodles", context, signal());
   }
   expect(called).toEqual([orderedModels[0], orderedModels[1], orderedModels[1]]);
@@ -333,7 +337,7 @@ it("persists an upstream cooldown across provider instances and skips the blocke
 
 it("moves past a model returned as unavailable by the endpoint", async () => {
   const called: string[] = [];
-  const provider = productionProviderFromEnv(
+  const provider = orderedProviderFromEnv(
     db.runtime,
     routeEnv,
     async (url) => {
@@ -346,3 +350,73 @@ it("moves past a model returned as unavailable by the endpoint", async () => {
   await expect(provider.interpret("Find noodles", context, signal())).resolves.toEqual(browse);
   expect(called).toEqual(orderedModels.slice(0, 2));
 });
+
+it("restricts the production order and keeps the HIGH profile out of the production adapter", () => {
+  expect(() => productionProviderFromEnv(db.runtime, routeEnv)).toThrow(
+    /Flash-Lite followed by Groq/,
+  );
+  expect(() =>
+    productionProviderFromEnv(db.runtime, {
+      ...providerEnv,
+      CHAT_MODEL_GEMINI_3_5_FLASH_LITE_THINKING_LEVEL: "HIGH",
+    }),
+  ).toThrow(/thinking level/);
+});
+
+it.each([false, true])(
+  "reserves HIGH token bounds and rejects usage above a bound (%s)",
+  async (overrun) => {
+    const record = vi.fn();
+    const provider = providerFromEnv(
+      db.runtime,
+      providerEnv,
+      async (url, options) => {
+        expect(requestedModel(url)).toBe("gemini-3.5-flash-lite");
+        const body = JSON.parse(String(options?.body));
+        expect(body.generationConfig).toMatchObject({
+          maxOutputTokens: 4096,
+          thinkingConfig: { thinkingLevel: "HIGH" },
+          responseMimeType: "application/json",
+          responseJsonSchema: { additionalProperties: false },
+        });
+        expect(body.generationConfig.thinkingConfig).not.toHaveProperty("thinkingBudget");
+        const response = await google().json();
+        return Response.json({
+          ...response,
+          usageMetadata: {
+            promptTokenCount: 180,
+            candidatesTokenCount: 80,
+            thoughtsTokenCount: overrun ? 4050 : 300,
+            totalTokenCount: overrun ? 4310 : 560,
+          },
+        });
+      },
+      {
+        beforeRequest: async () => {},
+        dispatch: () => {},
+        record,
+        budgetDenied: () => {},
+      },
+      false,
+      true,
+    );
+    expect(provider).toMatchObject({ proposalTimeoutMs: 32000, turnLeaseMs: 68000 });
+    const result = provider?.interpret("Find noodles", context, signal());
+    if (overrun) await expect(result).rejects.toMatchObject({ reason: "usage-limit" });
+    else await expect(result).resolves.toEqual(browse);
+    expect(record).toHaveBeenCalledWith(
+      expect.objectContaining({
+        operation: "interpret",
+        reservedTokens: 10096,
+        reservedMicroUsd: 12040,
+        usageExceeded: overrun,
+        usage: {
+          input: 180,
+          cached: 0,
+          output: overrun ? 4130 : 380,
+          reasoning: overrun ? 4050 : 300,
+        },
+      }),
+    );
+  },
+);

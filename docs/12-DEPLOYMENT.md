@@ -23,7 +23,7 @@ Exact planning pins from public npm package metadata and [Node LTS](https://node
 
 ## Model and platform checks
 
-The selected order is Gemini `gemini-3.5-flash-lite` followed by Groq `openai/gpt-oss-120b`. Hydrogen and Helium fell short on the representative matrix and remain available for separately authorized comparisons. Both candidates use `LOW` thinking with the same proposal schema. Flash-Lite uses `MINIMAL` and Groq uses low reasoning effort. Each listed model gets at most one attempt per proposal. Transport failures, timeouts, endpoint 404s, rate limits, quota exhaustion for one model or provider, and upstream 5xx can advance the route. Refusal, invalid output, credential rejection, exhausted shared budgets and cancellation end the proposal. The existing agent turn runs validation and uses authenticated MCP for tool calls. [Model comparison](evidence/phase06/LIVE.md#hydrogen-and-helium-comparison)
+Production accepts Gemini `gemini-3.5-flash-lite` followed by Groq `openai/gpt-oss-120b`. Flash-Lite uses `MINIMAL` and Groq uses low reasoning effort. Each listed model gets at most one attempt per proposal. Transport failures, timeouts, endpoint 404s, rate limits, quota exhaustion for one model or provider, and upstream 5xx can advance the route. Refusal, invalid output, credential rejection, exhausted shared budgets and cancellation end the proposal. The existing agent turn runs validation and uses authenticated MCP for tool calls. [Model comparison](evidence/phase06/LIVE.md#hydrogen-and-helium-comparison)
 
 Each request atomically reserves model and provider requests and tokens, plus shared spend and tokens. A quota denial rolls back the whole reservation. Shared and aggregate provider limits use UTC. Model limits use Pacific days for Gemini and UTC for Groq. An upstream 429 pauses the affected model across server processes using Retry-After when present and a 60-second default otherwise. Set the aggregate provider caps from known project-wide limits, including other clients on the account. Provider logs include requested and returned model, status, usage when available and the fallback reason. Compare provider-reported usage with billing separately. [Phase 06 runbook](evidence/phase06/READINESS.md#provider-and-budget)
 
@@ -38,6 +38,8 @@ Expose only `VITE_SUPABASE_URL` and `VITE_SUPABASE_PUBLISHABLE_KEY` to the brows
 To configure the ordered form, set `CHAT_MODEL_ORDER=gemini-3.5-flash-lite,openai/gpt-oss-120b`, the shared `CHAT_DAILY_*` ceilings, the aggregate `CHAT_GEMINI_DAILY_*` and `CHAT_GROQ_DAILY_*` caps, and the per-model caps and list rates shown in [.env.example](../.env.example). Migration 007 adds model reservations and 429 backoff state. Existing provider and shared ledger rows continue to enforce their original windows. Model rows count only reservations made after the migration, so consult provider quotas for prior or external usage.
 
 Keep `EVAL_RUNNER_SECRET` scoped to the server and authorized evaluator. Use `MIGRATION_DATABASE_URL` for migrations and `TEST_DATABASE_URL` only for marked disposable tests. Local live evaluation selects one model through `MODEL_ID` and bypasses `CHAT_MODEL_ORDER`. The `--all` stage pins Flash-Lite. Candidate comparisons use `--capability` and `--matrix`.
+
+Migration 008 expands the database maximum turn lease from 35 to 68 seconds for the explicitly selected local HIGH experiment. The production turn lease remains 35 seconds. Existing turn deadlines and receipt, approval and credential expiry rules retain their original values.
 
 ## Runbook
 

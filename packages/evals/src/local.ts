@@ -5,7 +5,11 @@ import type { AddressInfo } from "node:net";
 import { isReady } from "../../../apps/server/src/db/readiness.ts";
 import { createGenie } from "../../../apps/server/src/genie/controller.ts";
 import type { Provider } from "../../../apps/server/src/genie/provider.ts";
-import { Proposal, providerFromEnv } from "../../../apps/server/src/genie/provider.ts";
+import {
+  flashLiteHighRequest,
+  Proposal,
+  providerFromEnv,
+} from "../../../apps/server/src/genie/provider.ts";
 import { createChatRoutes } from "../../../apps/server/src/http/chat.ts";
 import { createApp } from "../../../apps/server/src/main.ts";
 import type { Catalogue } from "../../catalogue/src/index.ts";
@@ -42,7 +46,14 @@ export async function evaluateLocal(
     if (!(await isReady(evidence.pool))) throw new Error("Disposable catalogue is not ready");
     let provider: Provider;
     if (monitor) {
-      const configured = providerFromEnv(evidence.pool, env, fetcher, monitor, live?.fallback);
+      const configured = providerFromEnv(
+        evidence.pool,
+        env,
+        fetcher,
+        monitor,
+        live?.fallback,
+        live?.highEffort,
+      );
       if (!configured) throw new Error("Missing selected provider");
       provider = configured;
     } else {
@@ -67,7 +78,10 @@ export async function evaluateLocal(
           await provider.interpret(
             text,
             { state: "Ready", dishes: [], question: null },
-            AbortSignal.any([signal, AbortSignal.timeout(10000)]),
+            AbortSignal.any([
+              signal,
+              AbortSignal.timeout(live.request.timeoutMs + (live.highEffort ? 2000 : 0)),
+            ]),
           ),
         );
         intent = result.intent;
@@ -102,7 +116,14 @@ export async function evaluateLocal(
       ...(live?.selectedMatrix ? { selectedCases: live.selectedMatrix } : {}),
       ...(live?.selectedOriginals ? { selectedCases: live.selectedOriginals } : {}),
       signal,
-      ...(monitor ? { stopped: monitor.stopped, waitForTurn: monitor.waitForTurn } : {}),
+      ...(live?.highEffort ? { httpTurnTimeoutMs: flashLiteHighRequest.httpTimeoutMs } : {}),
+      ...(monitor
+        ? {
+            stopped: monitor.stopped,
+            waitForTurn: monitor.waitForTurn,
+            selectCase: monitor.selectCase,
+          }
+        : {}),
     });
     return {
       cases,
