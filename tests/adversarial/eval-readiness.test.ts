@@ -116,11 +116,17 @@ it.each([
 });
 
 it("reports a provider credential rejection without treating its usage as zero", async () => {
+  // The preceding Flash-Lite 429 leaves a durable backoff for that model.
+  const env = {
+    ...providerEnv,
+    MODEL_ID: "gemini-helium",
+    EVAL_PROVIDER_INTERVAL_MS: "13000",
+  };
   const result = await evaluateLocal(
     catalogue,
     signal(),
-    liveConfig(["--local", "--capability"], providerEnv),
-    { ...process.env, ...providerEnv },
+    liveConfig(["--local", "--capability"], env),
+    { ...process.env, ...env },
     async () => new Response(null, { status: 401 }),
   );
   expect(result.capability).toBe(false);

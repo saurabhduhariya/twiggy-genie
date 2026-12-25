@@ -14,7 +14,7 @@ import {
   tokenPrefixes,
   withOwner,
 } from "../../apps/server/src/auth/principal.ts";
-import { assertDisposable, testTargets } from "../../ops/db/targets.ts";
+import { assertResettable, testTargets } from "../../ops/db/targets.ts";
 import { createPrivateSchemas } from "../../ops/db/bootstrap.ts";
 import { Address, ApiError, IssuedGrant, Profile } from "../../packages/contracts/src/common.ts";
 import { cityCentres } from "../../apps/server/src/profiles/geo.ts";
@@ -64,7 +64,7 @@ let a: ReturnType<typeof credential>;
 let b: ReturnType<typeof credential>;
 beforeAll(async () => {
   await transaction(admin, async (client) => {
-    await assertDisposable(client, targets.tokenHash);
+    await assertResettable(client, targets.tokenHash);
     await client.query(
       "DROP SCHEMA IF EXISTS twiggy CASCADE; DROP SCHEMA IF EXISTS twiggy_meta CASCADE",
     );

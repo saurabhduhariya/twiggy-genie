@@ -174,13 +174,11 @@ export function measureProvider(config: ReturnType<typeof liveConfig>, runSignal
         complete && usage.every((row) => row[key] !== null)
           ? usage.reduce((sum, row) => sum + (row[key] ?? 0), 0)
           : null;
-      const exactEstimate =
-        complete &&
-        usage.every(
-          ({ cached }) => cached === 0 || (cached !== null && config.cachedPrice !== undefined),
-        );
+      const exactEstimate = usage.every(
+        ({ cached }) => cached === 0 || (cached !== null && config.cachedPrice !== undefined),
+      );
       // Where cache data or its rate is absent, the uncached price gives a list-price upper estimate.
-      const estimateUsd = complete
+      const knownUsageEstimateUsd = usage.length
         ? usage.reduce(
             (sum, row) =>
               sum +
@@ -201,7 +199,8 @@ export function measureProvider(config: ReturnType<typeof liveConfig>, runSignal
           output: observed("output"),
           reasoning: observed("reasoning"),
         },
-        estimateUsd,
+        knownUsageEstimateUsd,
+        estimateUsd: complete ? (knownUsageEstimateUsd ?? 0) : null,
         estimateKind: !complete
           ? "unknown"
           : exactEstimate

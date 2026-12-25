@@ -116,6 +116,28 @@ it("makes two, swaps to a strictly milder dish and places only after trusted con
   expect((await (await rest(db.base, token, "/orders")).json()).orders).toHaveLength(1);
 });
 
+it.each([
+  ["Order six smoked fig puddings for the team", "order", "smoked fig pudding"],
+  ["Smoked fig pudding for three", "clarify", null],
+] as const)("checks catalogue availability without writing for %s", async (text, intent, name) => {
+  const token = await mint(db.base, { diet: "veg", budget: 100 });
+  const start = name ? text.indexOf(name) : 0;
+  const provider = {
+    ...scripted,
+    async interpret() {
+      return proposal(intent, name ? { start, end: start + name.length, text: name } : null);
+    },
+  };
+  const genie = createGenie(db.runtime, `${db.base}/mcp`, provider);
+  const result = await turnRunner(genie, await authorize(token))({ text });
+  expect(result.done).toMatchObject({ state: "Browse", prompt: null, outcome: "done" });
+  expect(
+    result.events.flatMap((event) => (event.type === "tool_started" ? [event.payload.tool] : [])),
+  ).toEqual(["view_cart", "search_restaurants"]);
+  expect((await (await rest(db.base, token, "/cart")).json()).items).toEqual([]);
+  expect((await (await rest(db.base, token, "/orders")).json()).orders).toEqual([]);
+});
+
 it("asks one question on an ungrounded quantity and rejects tampered spans", async () => {
   const actor = await authorize(await mint(db.base));
   const result = await turnRunner(engine(), actor)({ text: "Make it two" });

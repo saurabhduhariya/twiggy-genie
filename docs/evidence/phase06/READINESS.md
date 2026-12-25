@@ -14,7 +14,9 @@ Each attempt reserves up to 3,000 estimated input and 800 output tokens. The 58-
 
 ## Configuration
 
-Use Node 24.24.0 and pnpm 12.30.1 from a clean, committed checkout. Use `.env.db` from the [local database setup](../../../README.md#local-postgresql-foundation). Start only the disposable test service for the campaign and leave it running between stages so its daily usage reservations persist. Database reset or container recreation clears the disposable ledger. Check remaining quota at the provider before starting any new campaign. Run database suites and the live evaluation at different times.
+Use Node 24.24.0 and pnpm 12.30.1 from a clean, committed checkout. Use `.env.db` from the [local database setup](../../../README.md#local-postgresql-foundation). Assign a dedicated disposable database to the live campaign. Keep the database running and take a private database backup between stages. A container recreation clears its temporary data. Check remaining quota at the provider before starting any new campaign. The live CLI records a protection marker in `twiggy_guard` before installing the observer. Offline observers and schema-resetting suites refuse a database with that marker.
+
+Use a second marked database for offline suites. Pass its settings through the child process environment and verify the effective target in the child before a schema reset. In Node 24.24.0, `node --env-file=... --run ...` does not pass the env-file settings to the launched command.
 
 ```sh
 docker compose --env-file .env.db up -d --wait --no-deps postgres-test

@@ -9,7 +9,12 @@ import { loadMigrations, migrate, migrationDirectory } from "../../apps/server/s
 import { catalogueDigest } from "../../apps/server/src/db/readiness.ts";
 import { auditDataset, seed } from "../../packages/catalogue/src/index.ts";
 import { createPrivateSchemas } from "../../ops/db/bootstrap.ts";
-import { assertDisposable, testTargets } from "../../ops/db/targets.ts";
+import {
+  assertDisposable,
+  assertResettable,
+  protectLiveCampaign,
+  testTargets,
+} from "../../ops/db/targets.ts";
 import { mintEvaluationToken } from "../../apps/server/src/auth/eval.ts";
 import { resolvePrincipal } from "../../apps/server/src/auth/principal.ts";
 import { randomUUID } from "node:crypto";
@@ -21,7 +26,7 @@ const runtime = createPool(targets.runtime);
 
 async function reset() {
   await transaction(admin, async (client) => {
-    await assertDisposable(client, targets.tokenHash);
+    await assertResettable(client, targets.tokenHash);
     await client.query(
       "DROP SCHEMA IF EXISTS twiggy CASCADE; DROP SCHEMA IF EXISTS twiggy_meta CASCADE",
     );
@@ -437,6 +442,24 @@ describe("actual role isolation and disposable marker", () => {
     } finally {
       client.release();
     }
+  });
+
+  it("rejects an offline schema reset on a marker-authorized live campaign", async () => {
+    const rollback = new Error("rollback campaign protection fixture");
+    await expect(
+      transaction(admin, async (client) => {
+        await assertResettable(client, targets.tokenHash);
+        await protectLiveCampaign(client, targets.tokenHash);
+        await expect(assertDisposable(client, targets.tokenHash)).resolves.toBeUndefined();
+        await expect(assertResettable(client, targets.tokenHash)).rejects.toThrow(
+          "Offline work requires a separate disposable database",
+        );
+        throw rollback;
+      }),
+    ).rejects.toBe(rollback);
+    await expect(
+      transaction(admin, (client) => assertResettable(client, targets.tokenHash)),
+    ).resolves.toBeUndefined();
   });
 
   it("allows serving views only and denies writes, DDL, ledger access and role escalation", async () => {

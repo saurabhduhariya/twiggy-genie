@@ -2,7 +2,11 @@ import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { providerPromptSha256 } from "../../../apps/server/src/genie/provider.ts";
+import {
+  isGeminiCandidate,
+  providerPromptSha256,
+  providerRequestBounds,
+} from "../../../apps/server/src/genie/provider.ts";
 import { auditDataset } from "../../catalogue/src/index.ts";
 import { liveConfig } from "./live.ts";
 import { evaluateLocal } from "./local.ts";
@@ -35,6 +39,9 @@ async function main() {
     catalogue,
     controller.signal,
     live,
+    process.env,
+    fetch,
+    Boolean(live),
   ).finally(() => {
     process.off("SIGINT", cancel);
     process.off("SIGTERM", cancel);
@@ -112,6 +119,7 @@ async function main() {
     scriptedCalls,
     usage: telemetry?.usage ?? { input: 0, cached: 0, output: 0, reasoning: 0 },
     costUsd: telemetry ? telemetry.estimateUsd : 0,
+    knownUsageListCostUsd: telemetry?.knownUsageEstimateUsd ?? (live ? null : 0),
     billedUsd: telemetry ? telemetry.billedUsd : 0,
     costKind: telemetry?.estimateKind ?? "scripted-no-provider-calls",
   };
@@ -151,6 +159,12 @@ async function main() {
         }
       : null,
     pricingSource: live?.pricingSource ?? null,
+    generation: live
+      ? {
+          maxOutputTokens: providerRequestBounds.output,
+          thinking: live.kind === "groq" || isGeminiCandidate(live.model) ? "low" : "minimal",
+        }
+      : null,
     retries: "controller read retries only; runner does not replay",
   };
   const dir = join(

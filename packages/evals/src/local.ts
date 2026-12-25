@@ -29,9 +29,10 @@ export async function evaluateLocal(
   live?: ReturnType<typeof liveConfig>,
   env: NodeJS.ProcessEnv = process.env,
   fetcher: typeof fetch = fetch,
+  protectCampaign = false,
 ) {
   signal.throwIfAborted();
-  const evidence = await openEvidence(env);
+  const evidence = await openEvidence(env, protectCampaign);
   const monitor = live && measureProvider(live, signal);
   let api: Server | undefined;
   let mcp: Server | undefined;

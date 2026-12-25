@@ -9,7 +9,7 @@ import { previewOrder } from "../../apps/server/src/orders/preview.ts";
 import { placeOrder } from "../../apps/server/src/orders/checkout.ts";
 import { cancelOrder, getOrder } from "../../apps/server/src/orders/history.ts";
 import { startSimulator, sweepDueOrders } from "../../apps/server/src/worker/simulator.ts";
-import { assertDisposable, testTargets } from "../../ops/db/targets.ts";
+import { assertResettable, testTargets } from "../../ops/db/targets.ts";
 import { createPrivateSchemas } from "../../ops/db/bootstrap.ts";
 import { seed } from "../../packages/catalogue/src/index.ts";
 import type { Principal } from "../../apps/server/src/auth/principal.ts";
@@ -22,7 +22,7 @@ const competitor = createPool(targets.runtime);
 
 beforeAll(async () => {
   await transaction(admin, async (client) => {
-    await assertDisposable(client, targets.tokenHash);
+    await assertResettable(client, targets.tokenHash);
     await client.query(
       "DROP SCHEMA IF EXISTS twiggy CASCADE; DROP SCHEMA IF EXISTS twiggy_meta CASCADE",
     );
@@ -38,7 +38,7 @@ beforeAll(async () => {
 });
 beforeEach(async () => {
   await transaction(admin, async (client) => {
-    await assertDisposable(client, targets.tokenHash);
+    await assertResettable(client, targets.tokenHash);
     await client.query("TRUNCATE twiggy.users CASCADE");
   });
 });

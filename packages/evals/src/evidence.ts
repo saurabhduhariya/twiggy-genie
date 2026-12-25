@@ -1,18 +1,24 @@
 import { createHash } from "node:crypto";
 import { createPool, transaction } from "../../../apps/server/src/db/pool.ts";
-import { assertDisposable, testTargets } from "../../../ops/db/targets.ts";
+import {
+  assertDisposable,
+  assertResettable,
+  protectLiveCampaign,
+  testTargets,
+} from "../../../ops/db/targets.ts";
 import type { CartState } from "./oracle.ts";
 
 // The deferred trigger observes the committed cart version after its line writes.
 // It is attached only on the marked disposable target and filters to run carts.
-export async function openEvidence(env: NodeJS.ProcessEnv = process.env) {
+export async function openEvidence(env: NodeJS.ProcessEnv = process.env, protectCampaign = false) {
   const targets = testTargets(env);
   const admin = createPool(targets.admin, "migration");
   const pool = createPool(targets.runtime);
   let installed = false;
   try {
     await transaction(admin, async (client) => {
-      await assertDisposable(client, targets.tokenHash);
+      if (protectCampaign) await protectLiveCampaign(client, targets.tokenHash);
+      else await assertResettable(client, targets.tokenHash);
       await client.query(`
         CREATE SCHEMA twiggy_eval_evidence;
         REVOKE ALL ON SCHEMA twiggy_eval_evidence FROM PUBLIC;
