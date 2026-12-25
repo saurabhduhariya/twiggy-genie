@@ -116,6 +116,7 @@ async function main() {
     stage: live?.stage ?? "all",
     evaluationRole: live ? (live.fallback ? "fallback-only" : "primary-only") : null,
     selectedMatrix: live?.selectedMatrix ?? null,
+    selectedOriginals: live?.selectedOriginals ?? null,
     origin: "loopback",
     model: live?.model ?? "scripted",
     provider: live?.kind ?? null,
@@ -195,7 +196,9 @@ async function main() {
   ]);
   console.log(summary.join("\n"));
   console.log(`Reports saved to ${dir}`);
-  const expected = live?.stage === "matrix" ? (live.selectedMatrix?.length ?? 6) : 40;
+  const expected =
+    live?.selectedOriginals?.length ??
+    (live?.stage === "matrix" ? (live.selectedMatrix?.length ?? 6) : 40);
   const invalidRun =
     capability === null &&
     (totals.failed.length ||

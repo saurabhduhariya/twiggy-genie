@@ -80,6 +80,12 @@ describe("local evaluation admission", () => {
     expect(() => liveConfig(["--local", "--all"], { ...env, EVAL_MATRIX_CASES: "2" })).toThrow(
       /matrix/,
     );
+    expect(
+      liveConfig(["--local", "--diagnostic"], { ...env, EVAL_ORIGINAL_CASES: "2,13" }),
+    ).toMatchObject({ stage: "diagnostic", selectedOriginals: [2, 13], fallback: false });
+    expect(() => liveConfig(["--local", "--all"], { ...env, EVAL_ORIGINAL_CASES: "13" })).toThrow(
+      /diagnostics/,
+    );
   });
 });
 
@@ -90,6 +96,48 @@ const proposal = {
   cuisine: null,
   preference: "none",
 };
+
+it("keeps a named food craving read-only when the model proposes an order", () => {
+  const text = "Tomato soup please";
+  expect(
+    validateIntent(
+      { ...proposal, intent: "order", dish: { start: 0, end: 11, text: "Tomato soup" } },
+      text,
+    ),
+  ).toMatchObject({ intent: "browse", dish: "Tomato soup" });
+});
+
+it("converts generic dessert references to a cuisine without weakening the budget", () => {
+  expect(
+    validateIntent(
+      { ...proposal, dish: { start: 2, end: 9, text: "dessert" } },
+      "A dessert under 200",
+    ),
+  ).toMatchObject({
+    intent: "browse",
+    dish: undefined,
+    cuisine: "Desserts",
+    limits: { max_total: 199.99 },
+  });
+});
+
+it("browses a grounded constraint request and retains unsupported-allergen clarification", () => {
+  const ask = { ...proposal, intent: "clarify" };
+  expect(validateIntent(ask, "Vegetarian food without dairy")).toMatchObject({
+    intent: "browse",
+    limits: { diet: "veg", allergens: ["dairy"] },
+  });
+  expect(validateIntent(ask, "Vegetarian food without sesame")).toHaveProperty("question");
+});
+
+it("recognizes an unambiguous typed quantity despite a redundant model question", () => {
+  expect(validateIntent({ ...proposal, intent: "clarify" }, "Make it four servings")).toMatchObject(
+    { intent: "quantity", qty: 4, dish: undefined },
+  );
+  expect(validateIntent({ ...proposal, intent: "clarify" }, "Maybe four")).toHaveProperty(
+    "question",
+  );
+});
 
 it("keeps an explicit diet out of the cuisine filter", () => {
   expect(

@@ -20,9 +20,14 @@ export function liveConfig(args: string[], env: NodeJS.ProcessEnv) {
   if (
     extra ||
     !stage ||
-    !["--capability", "--matrix", "--all", "--fallback-capability", "--fallback-matrix"].includes(
-      stage,
-    )
+    ![
+      "--capability",
+      "--matrix",
+      "--all",
+      "--diagnostic",
+      "--fallback-capability",
+      "--fallback-matrix",
+    ].includes(stage)
   )
     throw new Error("Choose exactly one local evaluation stage");
   if (env.EVAL_LIVE_ORIGIN) throw new Error("Local evaluation owns both loopback listeners");
@@ -72,15 +77,27 @@ export function liveConfig(args: string[], env: NodeJS.ProcessEnv) {
   ) {
     throw new Error("Use an explicit list of distinct matrix case IDs for targeted diagnostics");
   }
+  const selectedOriginals = env.EVAL_ORIGINAL_CASES?.split(",");
+  if (
+    (stage === "--diagnostic") !== Boolean(selectedOriginals) ||
+    (selectedOriginals &&
+      (selectedOriginals.some((id) => !/^[1-9]\d?$/.test(id)) ||
+        new Set(selectedOriginals).size !== selectedOriginals.length))
+  ) {
+    throw new Error("Use distinct original IDs only for explicitly labeled primary diagnostics");
+  }
   return {
     stage:
-      stage === "--all"
-        ? ("all" as const)
-        : capability
-          ? ("capability" as const)
-          : ("matrix" as const),
+      stage === "--diagnostic"
+        ? ("diagnostic" as const)
+        : stage === "--all"
+          ? ("all" as const)
+          : capability
+            ? ("capability" as const)
+            : ("matrix" as const),
     fallback,
     selectedMatrix: selectedMatrix?.map(Number),
+    selectedOriginals: selectedOriginals?.map(Number),
     kind,
     model,
     tokenCap,

@@ -216,7 +216,25 @@ export function validateIntent(raw: unknown, text: string) {
     return clarify("Would you like recommendations, or would you like to change your cart?");
   let dish = proposal.dish?.text;
   let restaurant = proposal.restaurant?.text;
-  if (proposal.intent === "order") {
+  let intent = proposal.intent;
+  let cuisineRef = proposal.cuisine?.text;
+  const explicitMutation =
+    /\b(?:add|order|buy|remove|delete|swap|replace|cancel|confirm|checkout|place)\b/.test(lower);
+  // A proposal may overstate a craving as an order or ask redundantly about
+  // established constraints. Only downgrade to read-only browsing.
+  if (
+    !explicitMutation &&
+    !set &&
+    ((intent === "order" && !order && (dish || limits.diet || limits.allergens?.length)) ||
+      (intent === "clarify" && (limits.diet || limits.allergens?.length)))
+  )
+    intent = "browse";
+  if (set && qty && (intent === "clarify" || intent === "browse")) intent = "quantity";
+  if (intent === "browse" && /^desserts?$/i.test(dish ?? "")) {
+    dish = undefined;
+    cuisineRef ??= "Desserts";
+  }
+  if (intent === "order") {
     if (!order) return clarify("Which dish would you like to add to your cart?");
     const namedChoice =
       /^from\s+[^,]+,\s*(?:whatever (?:they|you) recommend|anything|any dish)[.!?]?$/i.test(
@@ -269,7 +287,7 @@ export function validateIntent(raw: unknown, text: string) {
       restaurant = from;
     }
   }
-  if (proposal.intent === "quantity") {
+  if (intent === "quantity") {
     if (!set || !qty) return clarify("What total quantity should I set?");
     dish = set[1]?.replace(/^the\s+/, "");
   }
@@ -296,15 +314,14 @@ export function validateIntent(raw: unknown, text: string) {
     !/^(?:please\s+)?(?:set|lower|reduce|tighten|limit|cap)\b/i.test(lower)
   )
     return clarify("Which limit would you like to change?");
-  if (proposal.intent === "clarify") return clarify("Which dish or cuisine would you like?");
-  const cuisineRef = proposal.cuisine?.text;
+  if (intent === "clarify") return clarify("Which dish or cuisine would you like?");
   const dietLabel =
     limits.diet &&
     /^(?:jain|veg|vegetarian|eggetarian|non veg|non vegetarian|nonveg)(?: (?:food|meal|lunch|dinner|breakfast))?$/.test(
       normalize(cuisineRef ?? ""),
     );
   return {
-    intent: proposal.intent,
+    intent,
     dish,
     restaurant,
     cuisine: dietLabel ? undefined : /^dessert$/i.test(cuisineRef ?? "") ? "Desserts" : cuisineRef,
