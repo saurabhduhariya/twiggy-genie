@@ -43,6 +43,8 @@ async function main() {
   const mean = (values: number[]) =>
     values.length ? values.reduce((a, b) => a + b, 0) / values.length : null;
   const percentile = (p: number) => durations[Math.ceil(p * durations.length) - 1] ?? null;
+  const providerDurations =
+    telemetry?.samples.map(({ elapsedMs }) => elapsedMs).sort((a, b) => a - b) ?? [];
   const filter = (verdict: string) =>
     cases.filter((row) => row.verdict === verdict).map((row) => row.id);
   const groups = Object.fromEntries(
@@ -99,6 +101,14 @@ async function main() {
     queueMs: telemetry?.queueMs ?? 0,
     httpRequests: cases.reduce((sum, row) => sum + row.httpRequests, 0),
     providerRequests: telemetry?.requests ?? 0,
+    providerLatencyMs: {
+      mean: mean(providerDurations),
+      p95: providerDurations[Math.ceil(0.95 * providerDurations.length) - 1] ?? null,
+    },
+    invalidStructuredOutputs:
+      telemetry?.samples.filter(({ failure }) => failure === "invalid-output").length ?? 0,
+    ungroundedReferences:
+      telemetry?.samples.filter(({ invalidReference }) => invalidReference).length ?? 0,
     scriptedCalls,
     usage: telemetry?.usage ?? { input: 0, cached: 0, output: 0, reasoning: 0 },
     costUsd: telemetry ? telemetry.estimateUsd : 0,
@@ -129,6 +139,8 @@ async function main() {
           providerIntervalMs: live.interval,
           providerTokenCap: live.providerTokenCap,
           providerRequestCap: live.providerRequestCap,
+          modelTokenCap: live.modelTokenCap,
+          modelRequestCap: live.modelRequestCap,
         }
       : null,
     ratesMicroUsdPerMillion: live

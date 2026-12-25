@@ -3,6 +3,7 @@ import {
   type ProviderRequest,
   geminiModel,
   groqModel,
+  isGeminiCandidate,
   providerConfig,
   providerUnavailable,
 } from "../../../apps/server/src/genie/provider.ts";
@@ -33,9 +34,11 @@ export function liveConfig(args: string[], env: NodeJS.ProcessEnv) {
   if (env.EVAL_LIVE_ORIGIN) throw new Error("Local evaluation owns both loopback listeners");
   const fallback = stage.startsWith("--fallback-");
   const config = providerConfig(env, fallback);
+  const candidate = config?.kind === "gemini" && isGeminiCandidate(config.model);
   if (
     !config ||
-    config.model !== (fallback ? groqModel : geminiModel) ||
+    (config.model !== (fallback ? groqModel : geminiModel) && !candidate) ||
+    (candidate && stage !== "--capability" && stage !== "--matrix") ||
     config.inputPrice === 0 ||
     config.outputPrice === 0
   )
@@ -50,10 +53,10 @@ export function liveConfig(args: string[], env: NodeJS.ProcessEnv) {
   if (
     !Number.isInteger(requests) ||
     requests < 1 ||
-    requests > 400 ||
+    requests > (candidate && stage === "--matrix" ? 19 : 400) ||
     !Number.isInteger(interval) ||
-    interval < 1000 ||
-    interval > 7500
+    interval < (candidate ? 13_000 : 1000) ||
+    interval > (candidate ? 15_000 : 7500)
   )
     throw new Error("Configure request ceiling and bounded provider pacing");
   const {
@@ -66,6 +69,8 @@ export function liveConfig(args: string[], env: NodeJS.ProcessEnv) {
     cachedPrice,
     providerTokenCap,
     providerRequestCap,
+    modelTokenCap,
+    modelRequestCap,
   } = config;
   const capability = stage.endsWith("capability");
   const selectedMatrix = env.EVAL_MATRIX_CASES?.split(",");
@@ -107,6 +112,8 @@ export function liveConfig(args: string[], env: NodeJS.ProcessEnv) {
     cachedPrice,
     providerTokenCap,
     providerRequestCap,
+    modelTokenCap,
+    modelRequestCap,
     requests: capability ? 1 : requests,
     interval,
     pricingSource: price.href,

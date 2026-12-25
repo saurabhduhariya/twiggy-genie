@@ -87,6 +87,38 @@ describe("local evaluation admission", () => {
       /diagnostics/,
     );
   });
+
+  it.each(["gemini-4-hydrogen", "gemini-helium"])(
+    "bounds the isolated candidate campaign for %s",
+    (model) => {
+      const candidate = {
+        ...env,
+        MODEL_ID: model,
+        EVAL_PROVIDER_INTERVAL_MS: "13000",
+        EVAL_MAX_PROVIDER_REQUESTS: "19",
+      };
+      expect(liveConfig(["--local", "--matrix"], candidate)).toMatchObject({
+        model,
+        requests: 19,
+        interval: 13000,
+        modelRequestCap: 20,
+        fallback: false,
+      });
+      expect(() => liveConfig(["--local", "--all"], candidate)).toThrow();
+      expect(() =>
+        liveConfig(["--local", "--matrix"], {
+          ...candidate,
+          EVAL_MAX_PROVIDER_REQUESTS: "20",
+        }),
+      ).toThrow(/ceiling/);
+      expect(() =>
+        liveConfig(["--local", "--matrix"], {
+          ...candidate,
+          EVAL_PROVIDER_INTERVAL_MS: "12000",
+        }),
+      ).toThrow(/pacing/);
+    },
+  );
 });
 
 const proposal = {
@@ -254,4 +286,34 @@ describe("provider usage and cost", () => {
     await expect(waiting).rejects.toMatchObject({ name: "AbortError" });
     expect(monitor.report().requests).toBe(1);
   });
+});
+
+it("treats a narrowed plural order target as a read-only availability check", () => {
+  const text = "Order six chocolate cakes for the party";
+  const dish = "chocolate cake";
+  const start = text.indexOf(dish);
+  expect(
+    validateIntent(
+      {
+        ...proposal,
+        intent: "order",
+        dish: { start, end: start + dish.length, text: dish },
+      },
+      text,
+    ),
+  ).toMatchObject({ intent: "browse", dish, qty: 6 });
+  expect(
+    validateIntent({ ...proposal, intent: "order" }, "Order six cakes or cupcakes"),
+  ).toHaveProperty("question");
+});
+
+it("uses a typed named serving request for grounded browse when the model asks a vague question", () => {
+  const clarify = { ...proposal, intent: "clarify" };
+  expect(validateIntent(clarify, "Tomato soup for two")).toMatchObject({
+    intent: "browse",
+    dish: "tomato soup",
+    qty: 2,
+  });
+  expect(validateIntent(clarify, "Something nice for two")).toHaveProperty("question");
+  expect(validateIntent(clarify, "Tomato soup for 1.5")).toHaveProperty("question");
 });

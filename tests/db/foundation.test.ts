@@ -301,7 +301,11 @@ describe("actual PostgreSQL migration ledger", () => {
       writeFileSync(join(directory, locks.name), locks.sql);
       expect(await migrate(migration, directory)).toEqual(["004_catalogue_locks.sql"]);
       const beforeGenie = await ledger();
-      expect(await migrate(migration)).toEqual(["005_genie.sql", "006_genie_provider_quota.sql"]);
+      expect(await migrate(migration)).toEqual([
+        "005_genie.sql",
+        "006_genie_provider_quota.sql",
+        "007_genie_model_quota.sql",
+      ]);
       expect((await ledger()).slice(0, 4)).toEqual(beforeGenie);
       expect(await identity()).toEqual(before);
       expect(await snapshot()).toEqual(oldCatalogue);

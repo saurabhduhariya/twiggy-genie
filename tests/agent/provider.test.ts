@@ -2,7 +2,7 @@ import { beforeEach, expect, it } from "vitest";
 import { validateIntent } from "../../apps/server/src/genie/intent.ts";
 import { productionProviderFromEnv } from "../../apps/server/src/genie/provider.ts";
 import { fixture } from "../mcp/fixture.ts";
-import { providerEnv } from "./provider-config.ts";
+import { orderedModels, providerEnv, requestedModel, routeEnv } from "./provider-config.ts";
 
 const db = fixture();
 const context = { state: "Ready", dishes: [], question: null };
@@ -16,9 +16,9 @@ const browse = {
 };
 const isGemini = (url: string | URL | Request) =>
   String(url).includes("generativelanguage.googleapis.com");
-const google = (proposal: unknown = browse) =>
+const google = (proposal: unknown = browse, modelVersion = "gemini-3.5-flash-lite") =>
   Response.json({
-    modelVersion: "gemini-3.5-flash-lite",
+    modelVersion,
     candidates: [
       { content: { parts: [{ text: JSON.stringify(proposal) }] }, finishReason: "STOP" },
     ],
@@ -30,6 +30,8 @@ const groq = (proposal: unknown = browse) =>
   });
 
 beforeEach(async () => {
+  await db.migration.query("DELETE FROM twiggy.genie_model_backoff");
+  await db.migration.query("DELETE FROM twiggy.genie_model_daily_usage");
   await db.migration.query("DELETE FROM twiggy.genie_provider_daily_usage");
   await db.migration.query("DELETE FROM twiggy.genie_daily_usage");
 });
@@ -118,7 +120,7 @@ it("fails cleanly when both configured providers are unavailable", async () => {
   expect(attempts).toBe(2);
 });
 
-it.each(["invalid structure", "provider refusal", "unavailable selected model"])(
+it.each(["invalid structure", "provider refusal", "unexpected serving model"])(
   "does not use fallback for %s",
   async (reason) => {
     let attempts = 0;
@@ -130,7 +132,7 @@ it.each(["invalid structure", "provider refusal", "unavailable selected model"])
         if (reason === "invalid structure") return google({ ...browse, approve: true });
         if (reason === "provider refusal")
           return Response.json({ promptFeedback: { blockReason: "SAFETY" } });
-        return new Response(null, { status: 404 });
+        return google(browse, "unexpected-model");
       },
       () => {},
     );
@@ -244,4 +246,103 @@ it("requires explicit production primary and fallback configuration", () => {
   expect(() =>
     productionProviderFromEnv(db.runtime, { ...providerEnv, MODEL_FALLBACK_PROVIDER: "" }),
   ).toThrow("Genie requires Gemini primary and Groq fallback");
+});
+
+it.each([0, 1, 2, 3, 4])(
+  "bounds the ordered route with %i unavailable models",
+  async (unavailable) => {
+    const traced: { model?: string; fallbackReason?: string | null }[] = [];
+    const payloads: unknown[] = [];
+    const provider = productionProviderFromEnv(
+      db.runtime,
+      routeEnv,
+      async (url, options) => {
+        const model = requestedModel(url);
+        const body = JSON.parse(String(options?.body));
+        payloads.push(JSON.parse(body.contents?.[0].parts[0].text ?? body.messages[1].content));
+        if (model.startsWith("gemini")) {
+          expect(body.generationConfig).toMatchObject({
+            thinkingConfig: { thinkingLevel: model.endsWith("flash-lite") ? "MINIMAL" : "LOW" },
+            responseMimeType: "application/json",
+            responseJsonSchema: { additionalProperties: false },
+          });
+        }
+        if (payloads.length <= unavailable) return new Response(null, { status: 503 });
+        return isGemini(url) ? google(browse, model) : groq();
+      },
+      (event) => traced.push(event),
+    );
+    const result = provider.interpret("Find noodles", context, signal());
+    if (unavailable === 4)
+      await expect(result).rejects.toHaveProperty("code", "PROVIDER_UNAVAILABLE");
+    else await expect(result).resolves.toEqual(browse);
+    expect(traced.map(({ model }) => model)).toEqual(orderedModels.slice(0, unavailable + 1));
+    expect(
+      traced.slice(1).every(({ fallbackReason }) => fallbackReason === "provider-unavailable"),
+    ).toBe(true);
+    expect(payloads).toEqual(payloads.map(() => ({ text: "Find noodles", context })));
+  },
+);
+
+it("rolls back denied model reservations and honors the combined Gemini provider cap", async () => {
+  const called: string[] = [];
+  const provider = productionProviderFromEnv(
+    db.runtime,
+    {
+      ...routeEnv,
+      CHAT_MODEL_GEMINI_4_HYDROGEN_DAILY_REQUEST_CAP: "1",
+      CHAT_GEMINI_DAILY_REQUEST_CAP: "2",
+    },
+    async (url) => {
+      const model = requestedModel(url);
+      called.push(model);
+      return isGemini(url) ? google(browse, model) : groq();
+    },
+    () => {},
+  );
+  for (let i = 0; i < 3; i++) await provider.interpret("Find noodles", context, signal());
+  expect(called).toEqual([orderedModels[0], orderedModels[1], orderedModels[3]]);
+  const counts = await db.runtime.query(
+    "SELECT model,requests::int FROM twiggy.genie_model_daily_usage ORDER BY model",
+  );
+  expect(counts.rows).toEqual(called.map((model) => ({ model, requests: 1 })));
+  expect(
+    (
+      await db.runtime.query(
+        "SELECT tokens = (SELECT sum(tokens) FROM twiggy.genie_model_daily_usage) AS matches FROM twiggy.genie_daily_usage",
+      )
+    ).rows,
+  ).toEqual([{ matches: true }]);
+});
+
+it("persists an upstream cooldown across provider instances and skips the blocked model", async () => {
+  const called: string[] = [];
+  const fetcher: typeof fetch = async (url) => {
+    const model = requestedModel(url);
+    called.push(model);
+    return model === orderedModels[0]
+      ? new Response(null, { status: 429, headers: { "Retry-After": "120" } })
+      : google(browse, model);
+  };
+  for (let i = 0; i < 2; i++) {
+    const provider = productionProviderFromEnv(db.runtime, routeEnv, fetcher, () => {});
+    await provider.interpret("Find noodles", context, signal());
+  }
+  expect(called).toEqual([orderedModels[0], orderedModels[1], orderedModels[1]]);
+});
+
+it("moves past a model returned as unavailable by the endpoint", async () => {
+  const called: string[] = [];
+  const provider = productionProviderFromEnv(
+    db.runtime,
+    routeEnv,
+    async (url) => {
+      const model = requestedModel(url);
+      called.push(model);
+      return called.length === 1 ? new Response(null, { status: 404 }) : google(browse, model);
+    },
+    () => {},
+  );
+  await expect(provider.interpret("Find noodles", context, signal())).resolves.toEqual(browse);
+  expect(called).toEqual(orderedModels.slice(0, 2));
 });

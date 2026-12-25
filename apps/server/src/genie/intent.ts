@@ -198,9 +198,10 @@ export function validateIntent(raw: unknown, text: string) {
     `^(?:(?:please|can you|could you|i want to|i'd like to)\\s+)*(?:add|order|buy)\\s+(?:me\\s+)?(?:(${numeric})(?:\\s+(?:portions? of|servings? of))?\\s+)?(?:a |an |the )?(.+)$`,
   ).exec(lower);
   let allowsChoice = false;
-  const servings = new RegExp(
+  const servingPhrase = new RegExp(
     `\\bfor\\s+(${numeric})(?:\\s+(?:people|guests|adults|children|kids))?(?=[,!?]|\\.(?!\\d)|$)`,
-  ).exec(lower)?.[1];
+  ).exec(lower);
+  const servings = servingPhrase?.[1];
   if (!servings && /\bfor\s+(?:[+-]?\d|half\b|dozen\b|couple\b|double\b)/.test(lower))
     return clarify("How many whole portions would you like?");
   if (order?.[1] && servings) return clarify("What total quantity should I use?");
@@ -220,6 +221,20 @@ export function validateIntent(raw: unknown, text: string) {
   let cuisineRef = proposal.cuisine?.text;
   const explicitMutation =
     /\b(?:add|order|buy|remove|delete|swap|replace|cancel|confirm|checkout|place)\b/.test(lower);
+  const servingTarget =
+    servingPhrase && !explicitMutation && !set && normalize(lower.slice(0, servingPhrase.index));
+  if (
+    servingTarget &&
+    !restaurant &&
+    !cuisineRef &&
+    /^(?:[\p{L}]+ ){1,4}[\p{L}]+$/u.test(servingTarget) &&
+    !/\b(?:and|or|not|no|with|without|from|anything|something|meal|food)\b/.test(servingTarget) &&
+    (intent === "clarify" || intent === "order" || intent === "browse") &&
+    (!dish || normalize(dish) === servingTarget)
+  ) {
+    intent = "browse";
+    dish ??= servingTarget;
+  }
   // A proposal may overstate a craving as an order or ask redundantly about
   // established constraints. Only downgrade to read-only browsing.
   if (
@@ -250,11 +265,15 @@ export function validateIntent(raw: unknown, text: string) {
       !dish && (namedChoice || /^(?:something|anything|any dish)(?:\s|$)/.test(target));
     if (/^(?:\d|half\b|dozen\b|couple\b|double\b)/.test(target))
       return clarify("How many portions would you like?");
-    if (
-      /\b(?:and|or|instead of|but not)\b/.test(target) ||
-      (!allowsChoice && (!dish || !target || normalize(target) !== normalize(dish)))
-    )
+    if (/\b(?:and|or|instead of|but not)\b/.test(target))
       return clarify("Which single dish would you like to add?");
+    if (!allowsChoice && (!dish || !target || normalize(target) !== normalize(dish))) {
+      // An inflected or omitted reference may trigger a read-only search.
+      if (!order[1] || !target || (dish && normalize(target) !== `${normalize(dish)}s`))
+        return clarify("Which single dish would you like to add?");
+      intent = "browse";
+      dish ??= target;
+    }
     const location = order[2]?.match(
       /\bin\s+([^,;.!?]+?)(?=\s+(?:under|within|without|please)\b|[,;.!?]|$)/,
     )?.[1];

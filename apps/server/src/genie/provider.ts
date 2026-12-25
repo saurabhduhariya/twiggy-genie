@@ -3,7 +3,7 @@ import { z } from "zod";
 import type { Pool } from "../db/pool.ts";
 import { HttpError } from "../http/errors.ts";
 import { boundedResponse } from "./client.ts";
-import { ProviderBudgetExceeded, reserveProviderBudget } from "./provider-budget.ts";
+import { deferModel, ProviderBudgetExceeded, reserveProviderBudget } from "./provider-budget.ts";
 
 const span = z
   .strictObject({
@@ -48,6 +48,7 @@ export type ComposeFacts = readonly Readonly<{
 }>[];
 
 export interface Provider {
+  readonly proposalTimeoutMs?: number;
   interpret(text: string, boundedContext: ProviderContext, signal: AbortSignal): Promise<unknown>;
   compose(facts: ComposeFacts, signal: AbortSignal): Promise<unknown>;
 }
@@ -82,6 +83,13 @@ export const providerPromptSha256 = createHash("sha256")
 
 export const geminiModel = "gemini-3.5-flash-lite";
 export const groqModel = "openai/gpt-oss-120b";
+export const geminiCandidates = ["gemini-4-hydrogen", "gemini-helium"] as const;
+const models = [geminiModel, ...geminiCandidates, groqModel] as const;
+type Model = (typeof models)[number];
+const knownModel = (model: string | undefined): model is Model =>
+  models.some((value) => value === model);
+export const isGeminiCandidate = (model: string) =>
+  geminiCandidates.some((value) => value === model);
 
 function amount(env: NodeJS.ProcessEnv, field: string, zeroAllowed = false) {
   const value = env[field];
@@ -94,22 +102,35 @@ export function providerConfig(env: NodeJS.ProcessEnv, fallback = false) {
   const kind = fallback ? env.MODEL_FALLBACK_PROVIDER : env.MODEL_PROVIDER;
   if (!kind) return undefined;
   if (kind !== "gemini" && kind !== "groq") throw new Error("Invalid provider selection");
-  const key = kind === "gemini" ? env.GOOGLE_GENERATIVE_AI_API_KEY : env.GROQ_API_KEY;
   const model = fallback ? env.MODEL_FALLBACK_ID : env.MODEL_ID;
-  if (!key || !/^[!-~]+$/.test(key) || model !== (kind === "gemini" ? geminiModel : groqModel))
+  if (!knownModel(model) || (kind === "groq") !== (model === groqModel))
     throw new Error("Invalid Genie provider configuration");
   const prefix = fallback ? "CHAT_FALLBACK_" : "CHAT_PROVIDER_";
   const pricePrefix = fallback ? "CHAT_FALLBACK_" : "CHAT_";
+  return modelConfig(env, model, prefix, prefix, pricePrefix, false);
+}
+
+function modelConfig(
+  env: NodeJS.ProcessEnv,
+  model: Model,
+  providerPrefix: string,
+  modelPrefix: string,
+  pricePrefix: string,
+  explicitCaps: boolean,
+) {
+  const kind: "gemini" | "groq" = model === groqModel ? "groq" : "gemini";
+  const key = kind === "gemini" ? env.GOOGLE_GENERATIVE_AI_API_KEY : env.GROQ_API_KEY;
+  if (!key || !/^[!-~]+$/.test(key)) throw new Error("Invalid Genie provider configuration");
   const tokenCap = amount(env, "CHAT_DAILY_TOKEN_CAP");
   const spendCap = amount(env, "CHAT_DAILY_SPEND_MICROUSD");
-  const providerTokenCap =
-    env[`${prefix}DAILY_TOKEN_CAP`] === undefined
-      ? tokenCap
-      : amount(env, `${prefix}DAILY_TOKEN_CAP`);
-  const providerRequestCap =
-    env[`${prefix}DAILY_REQUEST_CAP`] === undefined
-      ? tokenCap
-      : amount(env, `${prefix}DAILY_REQUEST_CAP`);
+  const cap = (field: string) =>
+    explicitCaps || env[field] !== undefined ? amount(env, field) : tokenCap;
+  const providerTokenCap = cap(`${providerPrefix}DAILY_TOKEN_CAP`);
+  const providerRequestCap = cap(`${providerPrefix}DAILY_REQUEST_CAP`);
+  const modelTokenCap = cap(`${modelPrefix}DAILY_TOKEN_CAP`);
+  const requestCap = cap(`${modelPrefix}DAILY_REQUEST_CAP`);
+  const modelRequestCap =
+    !explicitCaps && isGeminiCandidate(model) ? Math.min(20, requestCap) : requestCap;
   const inputPrice = amount(env, `${pricePrefix}INPUT_MICROUSD_PER_MILLION`, true);
   const outputPrice = amount(env, `${pricePrefix}OUTPUT_MICROUSD_PER_MILLION`, true);
   const cacheField = `${pricePrefix}CACHED_INPUT_MICROUSD_PER_MILLION`;
@@ -117,13 +138,15 @@ export function providerConfig(env: NodeJS.ProcessEnv, fallback = false) {
   if (cachedPrice !== undefined && cachedPrice > inputPrice)
     throw new Error("Cached pricing exceeds budget reservation rate");
   return {
-    kind: kind as "gemini" | "groq",
+    kind,
     key,
     model,
     tokenCap,
     spendCap,
     providerTokenCap,
     providerRequestCap,
+    modelTokenCap,
+    modelRequestCap,
     inputPrice,
     outputPrice,
     cachedPrice,
@@ -148,6 +171,8 @@ export type ProviderRequest = {
   model?: Config["model"];
   returnedModel?: string | null;
   failure?: string | null;
+  fallbackReason?: string | null;
+  invalidReference?: boolean;
 };
 
 const count = z.int().nonnegative();
@@ -206,6 +231,8 @@ type FailureReason =
   | "rate-limit"
   | "provider-unavailable"
   | "provider-budget"
+  | "model-budget"
+  | "backoff"
   | "shared-budget"
   | "cancelled"
   | "credentials"
@@ -218,7 +245,8 @@ class ProviderFailure extends HttpError {
   readonly reason: FailureReason;
 
   constructor(reason: FailureReason) {
-    const budget = reason === "shared-budget" || reason === "provider-budget";
+    const budget =
+      reason === "shared-budget" || reason === "provider-budget" || reason === "model-budget";
     super(
       budget ? 429 : 503,
       budget ? "PROVIDER_BUDGET_EXCEEDED" : "PROVIDER_UNAVAILABLE",
@@ -235,6 +263,9 @@ const retryableFailure = new Set<FailureReason>([
   "rate-limit",
   "provider-unavailable",
   "provider-budget",
+  "model-budget",
+  "backoff",
+  "model-unavailable",
 ]);
 
 type ProviderLog = ProviderRequest & {
@@ -251,6 +282,7 @@ const logProvider = ({
   status,
   elapsedMs,
   failure,
+  invalidReference,
   fallbackReason,
   usage,
   reservedTokens,
@@ -267,6 +299,7 @@ const logProvider = ({
       status,
       elapsedMs,
       failure,
+      invalidReference,
       fallbackReason,
       usage,
       reservedTokens,
@@ -295,10 +328,10 @@ function reanchor(proposal: Proposal, text: string): Proposal {
 
 function buildProvider(
   pool: Pool,
-  primary: Config,
+  route: readonly Config[],
   fetcher: typeof fetch,
   monitoring?: Monitoring,
-  production?: { fallback?: Config; log: (event: ProviderLog) => void },
+  log?: (event: ProviderLog) => void,
 ): Provider {
   async function generate(
     config: Config,
@@ -330,23 +363,23 @@ function buildProvider(
     let usage: ProviderUsage | null = null;
     let returnedModel: string | null = null;
     let failure: FailureReason | null = null;
-    const timeout = production?.fallback ? AbortSignal.timeout(4_300) : undefined;
-    const deadline = timeout ? AbortSignal.any([signal, timeout]) : signal;
+    let invalidReference = false;
+    let timeout: AbortSignal | undefined;
 
     try {
       if (inputTokens > providerRequestBounds.input) throw new ProviderFailure("request-rejected");
-      await monitoring?.beforeRequest(deadline);
-      deadline.throwIfAborted();
+      await monitoring?.beforeRequest(signal);
+      signal.throwIfAborted();
       await reserveProviderBudget(pool, kind, tokens, spend, config);
       reserved = true;
-      deadline.throwIfAborted();
+      signal.throwIfAborted();
       const body = gemini
         ? {
             systemInstruction: { parts: [{ text: instruction }] },
             contents: [{ role: "user", parts: [{ text: prompt }] }],
             generationConfig: {
               maxOutputTokens: generated,
-              thinkingConfig: { thinkingLevel: "MINIMAL" },
+              thinkingConfig: { thinkingLevel: isGeminiCandidate(model) ? "LOW" : "MINIMAL" },
               responseMimeType: "application/json",
               responseJsonSchema: wireSchema,
             },
@@ -369,6 +402,8 @@ function buildProvider(
       monitoring?.dispatch();
       dispatched = true;
       dispatchedAt = performance.now();
+      timeout = AbortSignal.timeout(log ? 4300 : 10000);
+      const deadline = AbortSignal.any([signal, timeout]);
       let response: Response;
       try {
         response = await fetcher(endpoint, {
@@ -389,6 +424,11 @@ function buildProvider(
       status = response.status;
       if (!response.ok) {
         await response.body?.cancel().catch(() => {});
+        if (status === 429) {
+          await deferModel(pool, model, response.headers.get("retry-after")).catch(() => {
+            console.error("Could not persist model quota backoff");
+          });
+        }
         throw new ProviderFailure(
           status === 429
             ? "rate-limit"
@@ -404,7 +444,8 @@ function buildProvider(
         );
       }
       const result = await (await boundedResponse(response, 64 * 1024)).json();
-      if (monitoring || production) usage = providerUsage(gemini, result);
+      deadline.throwIfAborted();
+      if (monitoring || log) usage = providerUsage(gemini, result);
       const identity: unknown = gemini ? result?.modelVersion : result?.model;
       if (typeof identity === "string" && /^[a-zA-Z0-9][a-zA-Z0-9._/-]{0,79}$/.test(identity))
         returnedModel = identity;
@@ -413,7 +454,7 @@ function buildProvider(
         returnedModel !== model &&
         !(gemini && returnedModel.startsWith(`${model}-`))
       )
-        throw new ProviderFailure("model-unavailable");
+        throw new ProviderFailure("invalid-output");
       const reason = gemini
         ? result?.candidates?.[0]?.finishReason
         : result?.choices?.[0]?.finish_reason;
@@ -437,9 +478,12 @@ function buildProvider(
         : result?.choices?.[0]?.message?.content;
       if (typeof value !== "string") throw new ProviderFailure("invalid-output");
       const parsed = schema.parse(JSON.parse(value));
-      return operation === "interpret" && "text" in data
-        ? reanchor(Proposal.parse(parsed), data.text)
-        : parsed;
+      if (operation !== "interpret" || !("text" in data)) return parsed;
+      const proposal = reanchor(Proposal.parse(parsed), data.text);
+      invalidReference = [proposal.dish, proposal.restaurant, proposal.cuisine].some(
+        (span) => span && data.text.slice(span.start, span.end) !== span.text,
+      );
+      return proposal;
     } catch (error) {
       if (error instanceof ProviderBudgetExceeded) monitoring?.budgetDenied();
       failure = signal.aborted
@@ -449,9 +493,9 @@ function buildProvider(
           : error instanceof ProviderFailure
             ? error.reason
             : error instanceof ProviderBudgetExceeded
-              ? error.scope === "shared"
-                ? "shared-budget"
-                : "provider-budget"
+              ? error.scope === "backoff"
+                ? "backoff"
+                : `${error.scope}-budget`
               : status === 200
                 ? "invalid-output"
                 : "request-rejected";
@@ -467,9 +511,11 @@ function buildProvider(
         model,
         returnedModel,
         failure,
+        fallbackReason,
+        invalidReference,
       };
       if (dispatched) monitoring?.record(sample);
-      production?.log({ ...sample, requestId, operation, fallbackReason });
+      log?.({ ...sample, requestId, operation });
     }
   }
 
@@ -479,21 +525,28 @@ function buildProvider(
     signal: AbortSignal,
   ) {
     const requestId = randomUUID();
-    try {
-      return await generate(primary, operation, data, signal, requestId, null);
-    } catch (error) {
-      if (
-        !production?.fallback ||
-        signal.aborted ||
-        !(error instanceof ProviderFailure) ||
-        !retryableFailure.has(error.reason)
-      )
-        throw error;
-      return generate(production.fallback, operation, data, signal, requestId, error.reason);
+    let previous: ProviderFailure | undefined;
+    const exhaustedProviders = new Set<Config["kind"]>();
+    for (const config of route) {
+      if (exhaustedProviders.has(config.kind)) continue;
+      try {
+        return await generate(config, operation, data, signal, requestId, previous?.reason ?? null);
+      } catch (error) {
+        if (
+          signal.aborted ||
+          !(error instanceof ProviderFailure) ||
+          !retryableFailure.has(error.reason)
+        )
+          throw error;
+        if (error.reason === "provider-budget") exhaustedProviders.add(config.kind);
+        previous = error;
+      }
     }
+    throw previous ?? providerUnavailable();
   }
 
   return {
+    proposalTimeoutMs: monitoring ? 26_000 : Math.max(10_000, route.length * 4_800),
     interpret: (text, context, signal) => propose("interpret", { text, context }, signal),
     compose: (facts, signal) => propose("compose", facts, signal),
   };
@@ -507,7 +560,7 @@ export function providerFromEnv(
   fallback = false,
 ): Provider | undefined {
   const config = providerConfig(env, fallback);
-  return config && buildProvider(pool, config, fetcher, monitoring);
+  return config && buildProvider(pool, [config], fetcher, monitoring);
 }
 
 export function productionProviderFromEnv(
@@ -516,9 +569,27 @@ export function productionProviderFromEnv(
   fetcher: typeof fetch = fetch,
   log: (event: ProviderLog) => void = logProvider,
 ): Provider {
+  if (env.CHAT_MODEL_ORDER !== undefined) {
+    const order = env.CHAT_MODEL_ORDER.split(",").map((model) => model.trim());
+    if (
+      !order.every(knownModel) ||
+      new Set(order).size !== order.length ||
+      order.at(-1) !== groqModel ||
+      order.at(-2) !== geminiModel
+    )
+      throw new Error("Invalid CHAT_MODEL_ORDER");
+    const route = order.map((model) => {
+      const providerPrefix = model === groqModel ? "CHAT_GROQ_" : "CHAT_GEMINI_";
+      const modelPrefix = `CHAT_MODEL_${model.toUpperCase().replace(/[^A-Z0-9]+/g, "_")}_`;
+      return modelConfig(env, model, providerPrefix, modelPrefix, modelPrefix, true);
+    });
+    if (route.some(({ inputPrice, outputPrice }) => inputPrice === 0 || outputPrice === 0))
+      throw new Error("Genie requires positive rates for spend reservations");
+    return buildProvider(pool, route, fetcher, undefined, log);
+  }
   const primary = providerConfig(env);
   const fallback = providerConfig(env, true);
-  if (primary?.kind !== "gemini" || fallback?.kind !== "groq")
+  if (primary?.model !== geminiModel || fallback?.model !== groqModel)
     throw new Error("Genie requires Gemini primary and Groq fallback");
   for (const prefix of ["CHAT_PROVIDER_", "CHAT_FALLBACK_"]) {
     amount(env, `${prefix}DAILY_TOKEN_CAP`);
@@ -528,5 +599,5 @@ export function productionProviderFromEnv(
     [primary.inputPrice, primary.outputPrice, fallback.inputPrice, fallback.outputPrice].includes(0)
   )
     throw new Error("Genie requires positive rates for spend reservations");
-  return buildProvider(pool, primary, fetcher, undefined, { fallback, log });
+  return buildProvider(pool, [primary, fallback], fetcher, undefined, log);
 }

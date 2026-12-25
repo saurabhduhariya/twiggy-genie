@@ -16,3 +16,31 @@ export const providerEnv = {
   CHAT_FALLBACK_INPUT_MICROUSD_PER_MILLION: "330000",
   CHAT_FALLBACK_OUTPUT_MICROUSD_PER_MILLION: "710000",
 };
+
+export const orderedModels = [
+  "gemini-4-hydrogen",
+  "gemini-helium",
+  "gemini-3.5-flash-lite",
+  "openai/gpt-oss-120b",
+];
+export const routeEnv = {
+  ...providerEnv,
+  CHAT_MODEL_ORDER: orderedModels.join(","),
+  CHAT_GEMINI_DAILY_REQUEST_CAP: "10",
+  CHAT_GEMINI_DAILY_TOKEN_CAP: "60000",
+  CHAT_GROQ_DAILY_REQUEST_CAP: "10",
+  CHAT_GROQ_DAILY_TOKEN_CAP: "60000",
+  ...Object.fromEntries(
+    orderedModels.flatMap((model) => {
+      const prefix = `CHAT_MODEL_${model.toUpperCase().replace(/[^A-Z0-9]+/g, "_")}_`;
+      return Object.entries({
+        DAILY_REQUEST_CAP: "2",
+        DAILY_TOKEN_CAP: "20000",
+        INPUT_MICROUSD_PER_MILLION: "1500000",
+        OUTPUT_MICROUSD_PER_MILLION: "7500000",
+      }).map(([key, value]) => [prefix + key, value]);
+    }),
+  ),
+};
+export const requestedModel = (url: URL | Request | string) =>
+  /\/models\/([^:]+):/.exec(String(url))?.[1] ?? "openai/gpt-oss-120b";

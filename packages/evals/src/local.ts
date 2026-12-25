@@ -70,16 +70,21 @@ export async function evaluateLocal(
           ),
         );
         intent = result.intent;
-        grounded = [result.dish, result.restaurant, result.cuisine].every(
-          (span) => !span || text.slice(span.start, span.end) === span.text,
-        );
+        grounded =
+          result.dish?.text === "Margherita pizza" &&
+          [result.dish, result.restaurant, result.cuisine].every(
+            (span) => !span || text.slice(span.start, span.end) === span.text,
+          );
       } catch {
         // The monitor retains only status, usage and timing from the attempted request.
       }
+      const telemetry = monitor?.report();
+      const sample = telemetry?.samples[0];
       return {
         cases: [],
-        telemetry: monitor?.report(),
-        capability: intent === "browse" && grounded,
+        telemetry,
+        capability:
+          intent === "browse" && grounded && Boolean(sample?.returnedModel && sample.usage),
         capabilityEvidence: { text, intent, grounded },
         scriptedCalls,
       };

@@ -74,7 +74,7 @@ if (import.meta.main) {
   if (process.env.PUBLIC_ORIGIN) settings.publicOrigin = process.env.PUBLIC_ORIGIN;
   if (process.env.ALLOWED_ORIGINS)
     settings.allowedOrigins = process.env.ALLOWED_ORIGINS.split(",").map((value) => value.trim());
-  if (pool && process.env.MODEL_PROVIDER) {
+  if (pool && (process.env.MODEL_PROVIDER || process.env.CHAT_MODEL_ORDER !== undefined)) {
     if (!process.env.MCP_URL) throw new Error("Genie requires MCP_URL");
     const provider = productionProviderFromEnv(pool, process.env);
     const runnerSecret = settings.enableEval

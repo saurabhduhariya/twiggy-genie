@@ -13,7 +13,7 @@ import { unauthorized } from "../../apps/server/src/http/errors.ts";
 import { connect, mint, rest } from "../mcp/client.ts";
 import { fixture } from "../mcp/fixture.ts";
 import { tool } from "../mcp/journey.ts";
-import { providerEnv } from "./provider-config.ts";
+import { orderedModels, requestedModel, routeEnv } from "./provider-config.ts";
 
 const db = fixture({ demoClock: true });
 const secret = randomUUID();
@@ -441,13 +441,13 @@ function fallbackForLostResponse() {
   const providers: string[] = [];
   const fallback = productionProviderFromEnv(
     db.runtime,
-    providerEnv,
+    routeEnv,
     async (url, options) => {
-      if (String(url).includes("generativelanguage.googleapis.com")) {
-        providers.push("gemini");
+      const model = requestedModel(url);
+      providers.push(model);
+      if (model !== orderedModels.at(-1)) {
         return new Response(null, { status: 503 });
       }
-      providers.push("groq");
       const body = JSON.parse(String(options?.body));
       const { text, context } = JSON.parse(body.messages[1].content);
       const result = await scripted.interpret(text, context, new AbortController().signal);
@@ -491,7 +491,7 @@ it("recovers a committed edit when its MCP response is lost without resubmitting
     expect(
       recovered.turns[0]?.traces.filter((trace) => trace.tool === "update_cart_item"),
     ).toHaveLength(1);
-    expect(providers).toEqual(["gemini", "groq"]);
+    expect(providers).toEqual(orderedModels);
   } finally {
     await api.stop();
     await close(proxy);
@@ -674,9 +674,13 @@ it("reconciles a committed placement whose response cannot be verified", async (
   const api = await start(fallback, `${serverBase(proxy)}/mcp`);
   try {
     const token = await mint(db.base);
-    await seedCart(token, "D0001");
-    const review = await run(api.base, token, { text: "Make it two" });
-    const placed = await run(api.base, token, { ...reply(review.done), text: "yes" });
+    await seedCart(token, "D0001", 5);
+    const review = await run(api.base, token, { text: "Make it six" });
+    expect(review.done.prompt).toMatchObject({ kind: "first", preview: { requiresExtra: true } });
+    const extra = await run(api.base, token, { ...reply(review.done), text: "yes" });
+    expect(extra.done.prompt).toMatchObject({ kind: "extra" });
+    expect((await (await rest(db.base, token, "/orders")).json()).orders).toHaveLength(0);
+    const placed = await run(api.base, token, { ...reply(extra.done), text: "yes" });
     expect(placed.done).toMatchObject({ state: "Tracking", outcome: "unknown", prompt: null });
     const orders = (await (await rest(db.base, token, "/orders")).json()).orders;
     expect(orders).toHaveLength(1);
@@ -685,13 +689,13 @@ it("reconciles a committed placement whose response cannot be verified", async (
     );
     expect(recovered.turns.at(-1)).toMatchObject({ orderId: orders[0].id, status: "unknown" });
     const again = await post(api.base, token, {
-      ...reply(review.done),
+      ...reply(extra.done),
       requestId: placed.requestId,
       text: "yes",
     });
     expect(await again.json()).toMatchObject({ error: { code: "TURN_ALREADY_ACCEPTED" } });
     expect((await (await rest(db.base, token, "/orders")).json()).orders).toHaveLength(1);
-    expect(providers).toEqual(["gemini", "groq"]);
+    expect(providers).toEqual(orderedModels);
   } finally {
     await api.stop();
     await close(proxy);

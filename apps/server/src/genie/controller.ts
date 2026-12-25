@@ -161,7 +161,10 @@ export function createGenie(pool: Pool, endpoint: string, provider: Provider) {
       async function model(operation: (signal: AbortSignal) => Promise<unknown>) {
         if (++models > 2) throw providerUnavailable();
         await store.assertActive(actor, turn, credential.id);
-        const signal = AbortSignal.any([readSignal, AbortSignal.timeout(10000)]);
+        const signal = AbortSignal.any([
+          readSignal,
+          AbortSignal.timeout(provider.proposalTimeoutMs ?? 10000),
+        ]);
         signal.throwIfAborted();
         let rejectOnAbort: (() => void) | undefined;
         try {
