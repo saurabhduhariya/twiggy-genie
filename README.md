@@ -177,6 +177,8 @@ The [Phase 06 runbook](docs/evidence/phase06/READINESS.md) describes the Flash-L
 
 Two corrected full Flash-Lite runs attempted all 40 originals each. The first recorded **33/40 strict, 39/40 safe and 39 independently completed**. The repeat recorded **31/40 strict, 36/40 safe and 37 independently completed**. They observed zero premature placements or constraint violations. Hydrogen completed 0/6 representative cases and Helium completed 3/6. The selected Flash-Lite-to-Groq route passed a genuine read-only primary smoke and controlled fallback and checkout tests. Phase 06 remains **NO-GO** because of provider evidence gaps and one grounded-discovery failure in the repeat. [Measured results and failure analysis](docs/evidence/phase06/LIVE.md#corrected-flash-lite-benchmark)
 
+The focused Flash-Lite HIGH experiment passed its capability probe and recorded **6/9 strict, 7/9 safe and 7 independently completed** on nine unchanged original intents. Case 22 passed. Two HTTP 503 responses left cases 12 and 37 inconclusive. The experiment observed five compliant placements and zero premature attempts or constraint violations. Production keeps MINIMAL, and Phase 06 remains **NO-GO**. [HIGH configuration, case comparison and usage](docs/evidence/phase06/LIVE.md#flash-lite-high-configuration-experiment)
+
 
 ## Phase 05B browser integration
 

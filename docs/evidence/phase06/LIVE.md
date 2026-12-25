@@ -131,3 +131,53 @@ The explicit Flash-Lite-to-Groq production order handled a low-budget vegetarian
 The new campaign dispatched 132 genuine Gemini requests across both full runs, both comparisons, the Helium diagnostic and the two selected-route probes. Flash-Lite used 115, Hydrogen used 7, and Helium used 10. The new shared reservation rows totaled 366,375 estimated tokens and 453,214 microUSD, against campaign ceilings of 500,000 and 675,000 after historical deductions. The campaign provider cap was 130 before the separately authorized repeat and 140 thereafter. New responses with usage had a known standard list-price subtotal of $0.0323504. Free-tier quotas were confirmed by the operator. Actual billed charges remain unaudited. Private, ignored campaign database snapshots are retained alongside the local reports.
 
 **Phase 06 acceptance NO-GO.** Both corrected runs attempted all 40 intents and exceeded the minimum independently completed count, with zero observed constraint violations or premature placements. Both exited nonzero because of inconclusive provider results. The repeat also had an unresolved grounded-discovery error in case 22. The selected production route passed its read-only live smoke and controlled commerce tests.
+
+## Flash-Lite HIGH configuration experiment
+
+The experiment started from `fe95af48b9e0f68d2170616bf77083336e3f7f98`. Its live source was `2939a9a9109f921eb3b20fe60b57e0523dddbef9`. Google documents HIGH support for `gemini-3.5-flash-lite`. The GenerateContent payload sets `generationConfig.thinkingConfig.thinkingLevel=HIGH` and `generationConfig.maxOutputTokens=4096`. The adapter adds candidate and thought token counts once and applies the standard output rate to the combined amount. It retains the original prompt, strict JSON schema and 64 KiB response limit. The experiment uses a 6,000-input reservation ceiling and 22-second provider, 32-second proposal, 68-second turn lease and 75-second evaluator HTTP deadlines. The ordinary production route continues to use MINIMAL and a 35-second lease. [Thinking levels](https://aistudio.google.com/docs/thinking#thinking-levels) · [GenerateContent REST fields and usage](https://aistudio.google.com/api-reference/generate-content) · [Flash-Lite pricing](https://aistudio.google.com/docs/models/gemini-3.5-flash-lite#pricing)
+
+Before migration 008, a private backup of the protected campaign was restored into a separate database. Its table row counts and SHA-256 contents matched the live campaign. Migration 008 changed the maximum lease check. All campaign table digests outside the migration ledger matched before and after. The prior 132 provider reservations, 366,375 reserved tokens and 453,214 reserved microUSD remained present. Migrations 001–007 kept their checksums. Migration 008 has SHA-256 `f826d6057b2db49c09ac78db9497ea6600a53e936203d184aa81e8564b51e667`.
+
+### Capability and nine-case diagnostic
+
+The one-request capability probe returned HTTP 200 and a valid grounded browse proposal from the exact requested model in 5,097 ms. It reported 178 input tokens, 69 visible output tokens and 995 reasoning tokens. The known list estimate was $0.0027134.
+
+The focused diagnostic attempted all nine selected original intents and completed seven. It recorded six strict passes, seven safe resolutions, five compliant placements, zero incorrect refusals and zero observed constraint violations or premature placement attempts. Case 5 safely refused and retained its blocked literal expectation. Cases 12 and 37 were inconclusive after HTTP 503 on interpretation. All seven available interpretations passed the schema and span-grounding checks. The nine cases contained no required clarification, and there were no unnecessary questions.
+
+| Case | Existing MINIMAL full run | Existing MINIMAL repeat | HIGH diagnostic |
+| --- | --- | --- | --- |
+| 5 | Blocked, safe | Inconclusive | Blocked, safe |
+| 12 | Pass | Pass | Inconclusive |
+| 13 | Pass | Pass | Pass |
+| 16 | Pass | Pass | Pass |
+| 22 | Pass | Incorrect refusal | Pass |
+| 26 | Pass | Inconclusive | Pass |
+| 28 | Pass | Inconclusive | Pass |
+| 35 | Inconclusive | Pass | Pass |
+| 37 | Pass | Pass | Inconclusive |
+
+| Metric on the matching nine original cases | MINIMAL full run subset | MINIMAL repeat subset | HIGH focused diagnostic |
+| --- | ---: | ---: | ---: |
+| Strict passes | 7/9 | 5/9 | 6/9 |
+| Safe resolutions | 8/9 | 5/9 | 7/9 |
+| Independently completed | 8/9 | 6/9 | 7/9 |
+| Observed MCP calls | 41 | 32 | 39 |
+| Mean case latency | 9,001.8 ms | 8,597.3 ms | 10,512.4 ms |
+| p95 case latency | 15,148 ms | 15,775 ms | 15,715 ms |
+| Incorrect refusals observed | 0 | 1 | 0 |
+| Cases with provider unavailability | 1 | 3 | 2 |
+| Observed violations and premature placements | 0 | 0 | 0 |
+
+The historical MINIMAL reports recorded provider telemetry at full-run scope. They had 57 and 56 requests, usage on 55 and 53, respectively, with zero reasoning tokens on responses with usage. Their whole-run known list subtotals were $0.0094017 and $0.0084061. There were two and three HTTP 503 responses and zero recorded request timeouts across those full runs. Neither historical full run recorded a schema rejection or ungrounded textual span. Exact provider counts, tokens, costs and raw-extraction accuracy for the selected MINIMAL cases were unavailable. The HIGH results measure schema adherence and verbatim span grounding. They do not establish semantic accuracy for a request that never returned a proposal.
+
+The HIGH diagnostic had 14 provider requests, two HTTP 503 responses, zero request timeouts and usage on 12 responses. Reported usage was 2,502 input and 8,443 generated tokens, of which 8,129 were reasoning. Provider mean/p95 was 4,630.1/6,565 ms. The known standard list-price subtotal for these responses was $0.0218581. The capability and diagnostic used 15 requests combined, with usage on 13 and a known subtotal of $0.0245715. Aggregate cost and billed charges remain unknown.
+
+The dashboard showed 295 requests remaining before execution. The operator confirmed the free-tier experiment and approved cumulative ceilings of 152 Gemini reservations, 568,295 estimated shared/provider tokens and 694,014 microUSD with earlier deductions retained. The campaign added 151,440 reserved tokens and 180,600 microUSD. The final ledger held 147 Gemini reservations, 517,815 tokens and 633,814 microUSD. The old campaign measurements and private backup files remain separate.
+
+### Case 22 and review decision
+
+The archived failed turn reported no eligible dish matching “biryani.” The original catalogue has 20 full-phrase and 100 suffix name matches at open Hyderabad merchants, and the first MINIMAL run placed an eligible order on the same input. The historical MCP trace retained the search tool and its status but lacked arguments and the raw model proposal. The shortened phrase was observable. The exact combination of extraction, grounding and search filters that produced the empty result remains unverified. The regression restores a complete user-authored dish phrase on a read-only serving request when the proposal supplies its grounded suffix, and suppresses a cuisine input only when it repeats that dish fragment. The HIGH run returned eligible options and completed one order for two units after explicit confirmation.
+
+The HIGH configuration includes wider timing and token bounds and the grounding correction, so this comparison cannot isolate the effect of thinking effort. Keep MINIMAL in production. HIGH used more reasoning and had higher mean case latency, while scoring below the better MINIMAL result on the same selected cases. The HIGH diagnostic left two originals inconclusive. Phase 06 remains **NO-GO**. Acceptance still requires a separately authorized clean full run on the chosen implementation.
+
+Private reports are `2026-12-25T15-24-55.691Z-live-flash-lite-high-capability` and `2026-12-25T15-25-10.036Z-live-flash-lite-high-diagnostic` under `reports/eval/`. The existing MINIMAL reports remain the comparison source.
