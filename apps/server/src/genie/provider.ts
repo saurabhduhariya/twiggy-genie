@@ -215,7 +215,9 @@ type FailureReason =
   | "invalid-output";
 
 class ProviderFailure extends HttpError {
-  constructor(readonly reason: FailureReason) {
+  readonly reason: FailureReason;
+
+  constructor(reason: FailureReason) {
     const budget = reason === "shared-budget" || reason === "provider-budget";
     super(
       budget ? 429 : 503,
@@ -223,6 +225,7 @@ class ProviderFailure extends HttpError {
       budget ? "Daily assistant limit reached" : "The assistant could not interpret this request",
       true,
     );
+    this.reason = reason;
   }
 }
 

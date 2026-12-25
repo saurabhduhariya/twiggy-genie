@@ -2,8 +2,11 @@ import type { Pool } from "../db/pool.ts";
 import { transaction } from "../db/pool.ts";
 
 export class ProviderBudgetExceeded extends Error {
-  constructor(readonly scope: "shared" | "provider") {
+  readonly scope: "shared" | "provider";
+
+  constructor(scope: "shared" | "provider") {
     super("Daily assistant limit reached");
+    this.scope = scope;
   }
 }
 
