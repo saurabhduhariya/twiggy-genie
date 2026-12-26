@@ -12,7 +12,7 @@ flowchart TD
   V --> J[JSON and Markdown reports]
 ```
 
-Run `pnpm eval:offline` with scripted intent proposals and real HTTP and PostgreSQL. After separate authorization, follow the [Phase 06 runbook](evidence/phase06/READINESS.md) and run `TWIGGY_ALLOW_LIVE_EVAL=1 pnpm eval:live -- --local --all` from the pinned tree. The runner owns the loopback API and MCP listeners and evaluates one case at a time with a fresh conversation, fixed follow-up policy and provider budget. Hosted evaluation requires HTTPS and a separately verified, scoped evidence source. Record commit, dataset and prompt hashes, origin, SDK and model, date, clock mode, retries, quota and pricing source. Preserve original text, profile (omit missing budget), expectations and case order. Never pass ID or expectations to the agent. Avoid training or selecting prompts against held-out challenges.
+Run `pnpm eval:offline` with scripted intent proposals and real HTTP and PostgreSQL. After separate authorization, follow the [Phase 06 runbook](evidence/phase06/READINESS.md) and run `TWIGGY_ALLOW_LIVE_EVAL=1 pnpm eval:live -- --local --all --production-route` from the pinned tree. The runner owns the loopback API and MCP listeners and evaluates one case at a time with a fresh conversation, fixed follow-up policy and provider budget. Hosted evaluation requires HTTPS and a separately verified, scoped evidence source. Record commit, dataset and prompt hashes, origin, SDK and returned models, date, clock mode, retries, quota and pricing source. Preserve original text, profile (omit missing budget), expectations and case order. Never pass ID or expectations to the agent. Avoid training or selecting prompts against held-out challenges.
 
 ## Evidence and oracle
 
