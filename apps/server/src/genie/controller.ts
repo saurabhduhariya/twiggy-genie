@@ -470,7 +470,10 @@ export function createGenie(pool: Pool, endpoint: string, provider: Provider) {
             return question(
               "Would you like to keep the current budget or review a cart reset in Settings?",
             );
-          if (parsed.intent === "tighten") {
+          if (
+            parsed.intent === "tighten" ||
+            (parsed.intent === "order" && cart.items.length > 0 && !parsed.allowsAlternative)
+          ) {
             cart = cartView(
               await tool("set_cart_limits", {
                 expected_version: cart.version,
@@ -548,9 +551,16 @@ export function createGenie(pool: Pool, endpoint: string, provider: Provider) {
           restaurant_name: parsed.restaurant,
           quantity: parsed.qty ?? 1,
         };
-        const matches = async (dishName: string | undefined, cuisine: string | undefined) => {
+        const matches = async (
+          dishName: string | undefined,
+          cuisine: string | undefined,
+          forSubstitution = false,
+        ) => {
           const result = await tool("search_restaurants", {
             ...discovery,
+            ...(forSubstitution && Number.isFinite(cap)
+              ? { max_total: Math.max(0, cap - cart.totalPaise) / 100 }
+              : {}),
             dish_name: dishName,
             cuisine,
           });
@@ -568,7 +578,7 @@ export function createGenie(pool: Pool, endpoint: string, provider: Provider) {
                         ? normalize(group.restaurant.name) === normalize(parsed.restaurant)
                         : mentions(group.restaurant.name, parsed.restaurant))) &&
                     (!cart.restaurantId ||
-                      parsed.intent === "browse" ||
+                      (parsed.intent === "browse" && !forSubstitution) ||
                       group.restaurant.id === cart.restaurantId),
                 )
                 .map((dish) =>
@@ -598,7 +608,7 @@ export function createGenie(pool: Pool, endpoint: string, provider: Provider) {
             : "";
           await say(`No eligible dish${target} was available in your delivery area${budget}.`);
           if (parsed.allowsAlternative) {
-            candidates = await matches(undefined, undefined);
+            candidates = await matches(undefined, undefined, true);
             substitution = candidates.length > 0;
           }
           if (!substitution) return { state: cart.items.length ? "Editing" : "Browse" };

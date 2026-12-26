@@ -254,6 +254,28 @@ it("keeps the public MCP host boundary while admitting only delegated loopback c
   }
 });
 
+it("uses the remaining cart budget when looking for a substitution", async () => {
+  const token = await mint(db.base, { city: "Bengaluru", budget: 350 });
+  const setup = await connect(db.base, token, "2026-07-28");
+  try {
+    expect((await tool(setup, "add_to_cart", { dish_id: "D0001" })).ok).toBe(true);
+  } finally {
+    await setup.close();
+  }
+  const before = await (await rest(db.base, token, "/cart")).json();
+  const result = await turnRunner(
+    engine(),
+    await authorize(token),
+  )({
+    text: "Find smoked fig pudding under 350 or a substitute",
+  });
+  expect(result.done).toMatchObject({ prompt: null, outcome: "done" });
+  expect(
+    result.events.flatMap((event) => (event.type === "tool_started" ? [event.payload.tool] : [])),
+  ).toEqual(["view_cart", "search_restaurants", "search_restaurants"]);
+  expect(await (await rest(db.base, token, "/cart")).json()).toEqual(before);
+});
+
 it("asks one question on an ungrounded quantity and rejects tampered spans", async () => {
   const actor = await authorize(await mint(db.base));
   const result = await turnRunner(engine(), actor)({ text: "Make it two" });
