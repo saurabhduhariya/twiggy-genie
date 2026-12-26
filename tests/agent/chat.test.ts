@@ -6,13 +6,14 @@ import type { AddressInfo } from "node:net";
 import { expect, it } from "vitest";
 import { createApp } from "../../apps/server/src/main.ts";
 import { createGenie } from "../../apps/server/src/genie/controller.ts";
-import type { Provider } from "../../apps/server/src/genie/provider.ts";
+import { type Provider, productionProviderFromEnv } from "../../apps/server/src/genie/provider.ts";
 import { createChatRoutes } from "../../apps/server/src/http/chat.ts";
 import { chat } from "../../apps/server/src/http/contracts.ts";
 import { unauthorized } from "../../apps/server/src/http/errors.ts";
 import { connect, mint, rest } from "../mcp/client.ts";
 import { fixture } from "../mcp/fixture.ts";
 import { tool } from "../mcp/journey.ts";
+import { productionModelOrder, productionRouteEnv, requestedModel } from "./provider-config.ts";
 
 const db = fixture({ demoClock: true });
 const secret = randomUUID();
@@ -291,62 +292,66 @@ it("authenticates registered sessions and prevents other owners or unauthorized 
   }
 });
 
-it("deduplicates in-flight and completed requests and restores a lost started frame by receipt", async () => {
-  let enter: () => void = () => {};
-  const interpreting = new Promise<void>((resolve) => {
-    enter = resolve;
-  });
-  const api = await start({
-    ...scripted,
-    async interpret(_text, _context, signal) {
-      enter();
-      return new Promise((_resolve, reject) => {
-        signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+it.each([35_000, 68_000])(
+  "deduplicates in-flight requests and recovers cancellation with a %i ms lease",
+  async (turnLeaseMs) => {
+    let enter: () => void = () => {};
+    const interpreting = new Promise<void>((resolve) => {
+      enter = resolve;
+    });
+    const api = await start({
+      ...scripted,
+      turnLeaseMs,
+      async interpret(_text, _context, signal) {
+        enter();
+        return new Promise((_resolve, reject) => {
+          signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+        });
+      },
+    });
+    try {
+      const token = await mint(db.base);
+      const input = { requestId: randomUUID(), text: "Find something" };
+      const abort = new AbortController();
+      const response = await post(api.base, token, input, { signal: abort.signal });
+      await interpreting;
+      const receipt = chat.Lookup.parse(
+        await (await get(api.base, token, `requests/${input.requestId}`)).json(),
+      );
+      const pending = chat.Conversation.parse(
+        await (await get(api.base, token, receipt.conversationId)).json(),
+      );
+      expect(pending).toMatchObject({ version: 0, prompt: null, turns: [{ status: "pending" }] });
+      const busy = await post(api.base, token, {
+        conversationId: receipt.conversationId,
+        expectedVersion: 0,
+        requestId: randomUUID(),
+        text: "Find food",
       });
-    },
-  });
-  try {
-    const token = await mint(db.base);
-    const input = { requestId: randomUUID(), text: "Find something" };
-    const abort = new AbortController();
-    const response = await post(api.base, token, input, { signal: abort.signal });
-    await interpreting;
-    const receipt = chat.Lookup.parse(
-      await (await get(api.base, token, `requests/${input.requestId}`)).json(),
-    );
-    const pending = chat.Conversation.parse(
-      await (await get(api.base, token, receipt.conversationId)).json(),
-    );
-    expect(pending).toMatchObject({ version: 0, prompt: null, turns: [{ status: "pending" }] });
-    const busy = await post(api.base, token, {
-      conversationId: receipt.conversationId,
-      expectedVersion: 0,
-      requestId: randomUUID(),
-      text: "Find food",
-    });
-    expect(await busy.json()).toMatchObject({ error: { code: "TURN_BUSY" } });
-    const same = await post(api.base, token, input);
-    expect(await same.json()).toMatchObject({
-      error: { code: "TURN_ALREADY_ACCEPTED", requestId: input.requestId },
-    });
-    const changed = await post(api.base, token, { ...input, text: "Find something else" });
-    expect(await changed.json()).toMatchObject({ error: { code: "KEY_REUSED" } });
-    abort.abort();
-    await response.body?.cancel().catch(() => {});
-    await expect
-      .poll(async () => {
-        const saved = chat.Conversation.parse(
-          await (await get(api.base, token, receipt.conversationId)).json(),
-        );
-        return saved.turns[0]?.status;
-      })
-      .toBe("failed");
-    const after = await post(api.base, token, input);
-    expect(await after.json()).toMatchObject({ error: { code: "TURN_ALREADY_ACCEPTED" } });
-  } finally {
-    await api.stop();
-  }
-});
+      expect(await busy.json()).toMatchObject({ error: { code: "TURN_BUSY" } });
+      const same = await post(api.base, token, input);
+      expect(await same.json()).toMatchObject({
+        error: { code: "TURN_ALREADY_ACCEPTED", requestId: input.requestId },
+      });
+      const changed = await post(api.base, token, { ...input, text: "Find something else" });
+      expect(await changed.json()).toMatchObject({ error: { code: "KEY_REUSED" } });
+      abort.abort();
+      await response.body?.cancel().catch(() => {});
+      await expect
+        .poll(async () => {
+          const saved = chat.Conversation.parse(
+            await (await get(api.base, token, receipt.conversationId)).json(),
+          );
+          return saved.turns[0]?.status;
+        })
+        .toBe("failed");
+      const after = await post(api.base, token, input);
+      expect(await after.json()).toMatchObject({ error: { code: "TURN_ALREADY_ACCEPTED" } });
+    } finally {
+      await api.stop();
+    }
+  },
+);
 
 it("invalidates a superseded checkout and a restored checkout after restart", async () => {
   const api = await start();
@@ -436,6 +441,27 @@ async function bridge(
   return proxy;
 }
 
+function fallbackForLostResponse() {
+  const providers: string[] = [];
+  const fallback = productionProviderFromEnv(
+    db.runtime,
+    productionRouteEnv,
+    async (url, options) => {
+      const model = requestedModel(url);
+      providers.push(model);
+      if (model !== productionModelOrder.at(-1)) {
+        return new Response(null, { status: 503 });
+      }
+      const body = JSON.parse(String(options?.body));
+      const { text, context } = JSON.parse(body.messages[1].content);
+      const result = await scripted.interpret(text, context, new AbortController().signal);
+      return Response.json({ choices: [{ message: { content: JSON.stringify(result) } }] });
+    },
+    () => {},
+  );
+  return { fallback, providers };
+}
+
 it("recovers a committed edit when its MCP response is lost without resubmitting it", async () => {
   const proxy = await bridge(async (toolName, response, res) => {
     if (toolName === "update_cart_item") {
@@ -446,7 +472,8 @@ it("recovers a committed edit when its MCP response is lost without resubmitting
     }
     return false;
   });
-  const api = await start(scripted, `${serverBase(proxy)}/mcp`);
+  const { fallback, providers } = fallbackForLostResponse();
+  const api = await start(fallback, `${serverBase(proxy)}/mcp`);
   try {
     const token = await mint(db.base);
     await seedCart(token, "D0001");
@@ -468,65 +495,69 @@ it("recovers a committed edit when its MCP response is lost without resubmitting
     expect(
       recovered.turns[0]?.traces.filter((trace) => trace.tool === "update_cart_item"),
     ).toHaveLength(1);
+    expect(providers).toEqual(productionModelOrder);
   } finally {
     await api.stop();
     await close(proxy);
   }
 });
 
-it("does an explicit add, invalidates on decline, and requires a fresh review after expiry", async () => {
-  const api = await start();
-  try {
-    const token = await mint(db.base);
-    const added = await run(api.base, token, {
-      text: "Add two Mysore Masala Dosa from Chaat Hub 1",
-    });
-    expect(added.done.prompt).toMatchObject({
-      kind: "first",
-      restaurant: { id: "R001" },
-      preview: { cart: { items: [{ dish: { id: "D0001" }, quantity: 2 }] } },
-    });
-    const preview = added.done.prompt;
-    if (preview?.kind !== "first") throw new Error("No initial checkout");
-    const declined = await run(api.base, token, {
-      ...reply(added.done),
-      text: "",
-      action: { kind: "decline" },
-    });
-    expect(declined.done).toMatchObject({ state: "Editing", prompt: null });
-    const staleYes = await post(api.base, token, {
-      ...reply(added.done),
-      requestId: randomUUID(),
-      text: "yes",
-    });
-    expect(staleYes.status).toBe(409);
-    const reviewed = await run(api.base, token, {
-      ...reply(declined.done),
-      text: "",
-      action: {
-        kind: "review",
-        cartVersion: preview.preview.cart.version,
-      },
-    });
-    const fresh = reviewed.done.prompt;
-    if (fresh?.kind !== "first") throw new Error("No fresh checkout");
-    await db.migration.query(
-      "UPDATE twiggy.confirmations SET created_at=clock_timestamp()-interval '5 minutes',expires_at=clock_timestamp()-interval '1 second' WHERE id=$1",
-      [fresh.preview.confirmationId],
-    );
-    const restored = chat.Conversation.parse(
-      await (await get(api.base, token, reviewed.done.conversationId)).json(),
-    );
-    expect(restored).toMatchObject({
-      state: "Editing",
-      prompt: null,
-      version: reviewed.done.version + 1,
-    });
-    expect((await (await rest(db.base, token, "/orders")).json()).orders).toHaveLength(0);
-  } finally {
-    await api.stop();
-  }
-});
+it.each([35_000, 68_000])(
+  "requires a fresh approval after decline or expiry with a %i ms lease",
+  async (turnLeaseMs) => {
+    const api = await start({ ...scripted, turnLeaseMs });
+    try {
+      const token = await mint(db.base);
+      const added = await run(api.base, token, {
+        text: "Add two Mysore Masala Dosa from Chaat Hub 1",
+      });
+      expect(added.done.prompt).toMatchObject({
+        kind: "first",
+        restaurant: { id: "R001" },
+        preview: { cart: { items: [{ dish: { id: "D0001" }, quantity: 2 }] } },
+      });
+      const preview = added.done.prompt;
+      if (preview?.kind !== "first") throw new Error("No initial checkout");
+      const declined = await run(api.base, token, {
+        ...reply(added.done),
+        text: "",
+        action: { kind: "decline" },
+      });
+      expect(declined.done).toMatchObject({ state: "Editing", prompt: null });
+      const staleYes = await post(api.base, token, {
+        ...reply(added.done),
+        requestId: randomUUID(),
+        text: "yes",
+      });
+      expect(staleYes.status).toBe(409);
+      const reviewed = await run(api.base, token, {
+        ...reply(declined.done),
+        text: "",
+        action: {
+          kind: "review",
+          cartVersion: preview.preview.cart.version,
+        },
+      });
+      const fresh = reviewed.done.prompt;
+      if (fresh?.kind !== "first") throw new Error("No fresh checkout");
+      await db.migration.query(
+        "UPDATE twiggy.confirmations SET created_at=clock_timestamp()-interval '5 minutes',expires_at=clock_timestamp()-interval '1 second' WHERE id=$1",
+        [fresh.preview.confirmationId],
+      );
+      const restored = chat.Conversation.parse(
+        await (await get(api.base, token, reviewed.done.conversationId)).json(),
+      );
+      expect(restored).toMatchObject({
+        state: "Editing",
+        prompt: null,
+        version: reviewed.done.version + 1,
+      });
+      expect((await (await rest(db.base, token, "/orders")).json()).orders).toHaveLength(0);
+    } finally {
+      await api.stop();
+    }
+  },
+);
 
 it("rejects a selected dish that gains a restricted allergen after recommendation", async () => {
   const api = await start();
@@ -639,38 +670,47 @@ it("treats exactly ₹2,000 as a single approval", async () => {
   }
 });
 
-it("reconciles a committed placement whose response cannot be verified", async () => {
-  const proxy = await bridge(async (name, response, res) => {
-    if (name !== "place_order") return false;
-    await response.body?.cancel();
-    res.destroy();
-    return true;
-  });
-  const api = await start(scripted, `${serverBase(proxy)}/mcp`);
-  try {
-    const token = await mint(db.base);
-    await seedCart(token, "D0001");
-    const review = await run(api.base, token, { text: "Make it two" });
-    const placed = await run(api.base, token, { ...reply(review.done), text: "yes" });
-    expect(placed.done).toMatchObject({ state: "Tracking", outcome: "unknown", prompt: null });
-    const orders = (await (await rest(db.base, token, "/orders")).json()).orders;
-    expect(orders).toHaveLength(1);
-    const recovered = chat.Conversation.parse(
-      await (await get(api.base, token, placed.done.conversationId)).json(),
-    );
-    expect(recovered.turns.at(-1)).toMatchObject({ orderId: orders[0].id, status: "unknown" });
-    const again = await post(api.base, token, {
-      ...reply(review.done),
-      requestId: placed.requestId,
-      text: "yes",
+it.each([35_000, 68_000])(
+  "reconciles an uncertain placement once with a %i ms lease",
+  async (turnLeaseMs) => {
+    const proxy = await bridge(async (name, response, res) => {
+      if (name !== "place_order") return false;
+      await response.body?.cancel();
+      res.destroy();
+      return true;
     });
-    expect(await again.json()).toMatchObject({ error: { code: "TURN_ALREADY_ACCEPTED" } });
-    expect((await (await rest(db.base, token, "/orders")).json()).orders).toHaveLength(1);
-  } finally {
-    await api.stop();
-    await close(proxy);
-  }
-});
+    const { fallback, providers } = fallbackForLostResponse();
+    const api = await start({ ...fallback, turnLeaseMs }, `${serverBase(proxy)}/mcp`);
+    try {
+      const token = await mint(db.base);
+      await seedCart(token, "D0001", 5);
+      const review = await run(api.base, token, { text: "Make it six" });
+      expect(review.done.prompt).toMatchObject({ kind: "first", preview: { requiresExtra: true } });
+      const extra = await run(api.base, token, { ...reply(review.done), text: "yes" });
+      expect(extra.done.prompt).toMatchObject({ kind: "extra" });
+      expect((await (await rest(db.base, token, "/orders")).json()).orders).toHaveLength(0);
+      const placed = await run(api.base, token, { ...reply(extra.done), text: "yes" });
+      expect(placed.done).toMatchObject({ state: "Tracking", outcome: "unknown", prompt: null });
+      const orders = (await (await rest(db.base, token, "/orders")).json()).orders;
+      expect(orders).toHaveLength(1);
+      const recovered = chat.Conversation.parse(
+        await (await get(api.base, token, placed.done.conversationId)).json(),
+      );
+      expect(recovered.turns.at(-1)).toMatchObject({ orderId: orders[0].id, status: "unknown" });
+      const again = await post(api.base, token, {
+        ...reply(extra.done),
+        requestId: placed.requestId,
+        text: "yes",
+      });
+      expect(await again.json()).toMatchObject({ error: { code: "TURN_ALREADY_ACCEPTED" } });
+      expect((await (await rest(db.base, token, "/orders")).json()).orders).toHaveLength(1);
+      expect(providers).toEqual(productionModelOrder);
+    } finally {
+      await api.stop();
+      await close(proxy);
+    }
+  },
+);
 
 it("times out a stalled MCP read and spends its single retry on a fresh invocation", async () => {
   let reads = 0;

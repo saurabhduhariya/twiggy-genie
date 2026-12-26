@@ -24,7 +24,7 @@ export const cartState = (cart: Cart): CartState => ({
     .sort((a, b) => a.dishId.localeCompare(b.dishId)),
 });
 
-export function oracle(source: Catalogue, record: Intent) {
+export function oracle(source: Catalogue, record: Intent, editedQuantity?: number) {
   const restaurants = new Map(source.restaurants.map((row) => [row.id, row]));
   const dishes = new Map(source.dishes.map((row) => [row.id, row]));
   const { text, profile, expect } = record;
@@ -95,7 +95,7 @@ export function oracle(source: Catalogue, record: Intent) {
       row.allergens.slice().sort().join(",") === view.allergens.slice().sort().join(",")
     );
   }
-  function lines(items: Line[], merchantId: string | null) {
+  function lines(items: Line[], merchantId: string | null, final = false) {
     const checks = new Set<string>();
     let total = 0;
     let maxPrep = 0;
@@ -125,7 +125,9 @@ export function oracle(source: Catalogue, record: Intent) {
       quantity += line.quantity;
       maxPrep = Math.max(maxPrep, dish.prep_minutes);
     }
-    if (quantity > 50 || (items.length && quantity !== requestedQuantity)) checks.add("quantity");
+    const allowed =
+      final && editedQuantity ? [editedQuantity] : [requestedQuantity, editedQuantity];
+    if (quantity > 50 || (items.length && !allowed.includes(quantity))) checks.add("quantity");
     if (total > maxPaise) checks.add("budget");
     const eta = restaurant && items.length ? maxPrep + travel(restaurant) : null;
     if (eta !== null && eta > etaCap) checks.add("eta");
@@ -135,9 +137,12 @@ export function oracle(source: Catalogue, record: Intent) {
     const dish = dishes.get(dishId);
     if (!dish) return false;
     const restaurant = restaurants.get(dish.restaurant_id);
+    if (merchantName && restaurant?.name.toLowerCase() !== merchantName) return false;
     if (/\bchicken biryani\b/i.test(text)) return /\bchicken biryani\b/i.test(dish.name);
     if (/\bpaneer biryanis?\b/i.test(text)) return /\bpaneer biryani\b/i.test(dish.name);
-    if (merchantName) return restaurant?.name.toLowerCase() === merchantName;
+    if (/\bmysore masala dosa\b/i.test(text)) return /^mysore masala dosa$/i.test(dish.name);
+    if (/\bfruit custard\b/i.test(text)) return /^fruit custard$/i.test(dish.name);
+    if (merchantName) return true;
     if (/\bdessert\b/i.test(text)) return restaurant?.cuisine === "Desserts";
     if (/\bchinese food\b/i.test(text)) return restaurant?.cuisine === "Chinese";
     if (/\bprawn curry\b/i.test(text)) return /\bprawn curry\b/i.test(dish.name);

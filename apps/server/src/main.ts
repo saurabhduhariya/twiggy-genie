@@ -2,10 +2,10 @@ import express from "express";
 import { fileURLToPath } from "node:url";
 import { serveWeb } from "./http/web.ts";
 import { createGenie } from "./genie/controller.ts";
-import { providerFromEnv } from "./genie/provider.ts";
+import { productionProviderFromEnv } from "./genie/provider.ts";
 import { createChatRoutes } from "./http/chat.ts";
 import { mcpRouter } from "./mcp/transport.ts";
-import { createPool } from "./db/pool.ts";
+import { createPool, databaseUrl } from "./db/pool.ts";
 import type { Pool } from "./db/pool.ts";
 import { isReady } from "./db/readiness.ts";
 import { settingsRouter } from "./http/settings.ts";
@@ -41,6 +41,8 @@ export const app = createApp();
 if (import.meta.main) {
   const port = Number(process.env.PORT ?? 3000);
   if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error("Invalid PORT");
+  const host = process.env.BIND_HOST ?? "127.0.0.1";
+  if (host !== "127.0.0.1" && host !== "0.0.0.0") throw new Error("Invalid BIND_HOST");
   let pool: Pool | undefined;
   if (process.env.DATABASE_URL) {
     try {
@@ -74,10 +76,9 @@ if (import.meta.main) {
   if (process.env.PUBLIC_ORIGIN) settings.publicOrigin = process.env.PUBLIC_ORIGIN;
   if (process.env.ALLOWED_ORIGINS)
     settings.allowedOrigins = process.env.ALLOWED_ORIGINS.split(",").map((value) => value.trim());
-  if (pool && process.env.MODEL_PROVIDER) {
+  if (pool && (process.env.MODEL_PROVIDER || process.env.CHAT_MODEL_ORDER !== undefined)) {
     if (!process.env.MCP_URL) throw new Error("Genie requires MCP_URL");
-    const provider = providerFromEnv(pool, process.env);
-    if (!provider) throw new Error("Genie model provider is unavailable");
+    const provider = productionProviderFromEnv(pool, process.env);
     const runnerSecret = settings.enableEval
       ? process.env.EVAL_RUNNER_SECRET || undefined
       : undefined;
@@ -87,7 +88,21 @@ if (import.meta.main) {
       createGenie(pool, process.env.MCP_URL, provider),
       runnerSecret,
     );
+    if (settings.publicOrigin && process.env.MCP_URL === `http://127.0.0.1:${port}/mcp`)
+      settings.allowInternalMcp = true;
   }
+  if (
+    host === "0.0.0.0" &&
+    (!settings.publicOrigin?.startsWith("https://") ||
+      !settings.verify ||
+      !settings.chat ||
+      settings.demoClock ||
+      !pool ||
+      databaseUrl(process.env.DATABASE_URL).searchParams.get("sslmode") !== "verify-full")
+  )
+    throw new Error(
+      "Public service requires HTTPS origin, Auth, Genie, verified database TLS and the ordinary clock",
+    );
   const streams = createOrderStreams();
   const service = createApp(pool, settings, streams);
   // Development serves source via Vite. The compiled entry serves the built SPA.
@@ -97,7 +112,7 @@ if (import.meta.main) {
       fileURLToPath(new URL("../../web/dist", import.meta.url)),
       settings.verify ? process.env.SUPABASE_URL : undefined,
     );
-  const server = service.listen(port, "127.0.0.1", () =>
+  const server = service.listen(port, host, () =>
     console.log(`Health endpoint listening on ${port}`),
   );
   const simulator = pool ? startSimulator(pool) : undefined;

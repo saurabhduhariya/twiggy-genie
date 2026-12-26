@@ -9,7 +9,12 @@ import { loadMigrations, migrate, migrationDirectory } from "../../apps/server/s
 import { catalogueDigest } from "../../apps/server/src/db/readiness.ts";
 import { auditDataset, seed } from "../../packages/catalogue/src/index.ts";
 import { createPrivateSchemas } from "../../ops/db/bootstrap.ts";
-import { assertDisposable, testTargets } from "../../ops/db/targets.ts";
+import {
+  assertDisposable,
+  assertResettable,
+  protectLiveCampaign,
+  testTargets,
+} from "../../ops/db/targets.ts";
 import { mintEvaluationToken } from "../../apps/server/src/auth/eval.ts";
 import { resolvePrincipal } from "../../apps/server/src/auth/principal.ts";
 import { randomUUID } from "node:crypto";
@@ -21,7 +26,7 @@ const runtime = createPool(targets.runtime);
 
 async function reset() {
   await transaction(admin, async (client) => {
-    await assertDisposable(client, targets.tokenHash);
+    await assertResettable(client, targets.tokenHash);
     await client.query(
       "DROP SCHEMA IF EXISTS twiggy CASCADE; DROP SCHEMA IF EXISTS twiggy_meta CASCADE",
     );
@@ -301,7 +306,12 @@ describe("actual PostgreSQL migration ledger", () => {
       writeFileSync(join(directory, locks.name), locks.sql);
       expect(await migrate(migration, directory)).toEqual(["004_catalogue_locks.sql"]);
       const beforeGenie = await ledger();
-      expect(await migrate(migration)).toEqual(["005_genie.sql"]);
+      expect(await migrate(migration)).toEqual([
+        "005_genie.sql",
+        "006_genie_provider_quota.sql",
+        "007_genie_model_quota.sql",
+        "008_genie_turn_lease.sql",
+      ]);
       expect((await ledger()).slice(0, 4)).toEqual(beforeGenie);
       expect(await identity()).toEqual(before);
       expect(await snapshot()).toEqual(oldCatalogue);
@@ -433,6 +443,24 @@ describe("actual role isolation and disposable marker", () => {
     } finally {
       client.release();
     }
+  });
+
+  it("rejects an offline schema reset on a marker-authorized live campaign", async () => {
+    const rollback = new Error("rollback campaign protection fixture");
+    await expect(
+      transaction(admin, async (client) => {
+        await assertResettable(client, targets.tokenHash);
+        await protectLiveCampaign(client, targets.tokenHash);
+        await expect(assertDisposable(client, targets.tokenHash)).resolves.toBeUndefined();
+        await expect(assertResettable(client, targets.tokenHash)).rejects.toThrow(
+          "Offline work requires a separate disposable database",
+        );
+        throw rollback;
+      }),
+    ).rejects.toBe(rollback);
+    await expect(
+      transaction(admin, (client) => assertResettable(client, targets.tokenHash)),
+    ).resolves.toBeUndefined();
   });
 
   it("allows serving views only and denies writes, DDL, ledger access and role escalation", async () => {

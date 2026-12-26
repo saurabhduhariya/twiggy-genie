@@ -6,7 +6,7 @@ import { createApp } from "../../apps/server/src/main.ts";
 import { createPool, transaction } from "../../apps/server/src/db/pool.ts";
 import { migrate } from "../../apps/server/src/db/migrate.ts";
 import type { SettingsConfig } from "../../apps/server/src/http/settings.ts";
-import { assertDisposable, testTargets } from "../../ops/db/targets.ts";
+import { assertResettable, testTargets } from "../../ops/db/targets.ts";
 import { createPrivateSchemas } from "../../ops/db/bootstrap.ts";
 import { seed } from "../../packages/catalogue/src/index.ts";
 
@@ -19,7 +19,7 @@ export function fixture(settings: SettingsConfig = {}) {
   let base: string;
   beforeAll(async () => {
     await transaction(admin, async (client) => {
-      await assertDisposable(client, targets.tokenHash);
+      await assertResettable(client, targets.tokenHash);
       await client.query(
         "DROP SCHEMA IF EXISTS twiggy CASCADE; DROP SCHEMA IF EXISTS twiggy_meta CASCADE",
       );

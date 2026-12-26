@@ -7,7 +7,7 @@ import type { AddressInfo } from "node:net";
 import { setTimeout as sleep } from "node:timers/promises";
 import { createPool, transaction } from "../../apps/server/src/db/pool.ts";
 import { Order, Preview, Search, StatusEvent } from "../../apps/server/src/http/contracts.ts";
-import { assertDisposable, testTargets } from "../../ops/db/targets.ts";
+import { assertResettable, testTargets } from "../../ops/db/targets.ts";
 
 const targets = testTargets();
 const admin = createPool(targets.admin, "migration");
@@ -170,7 +170,7 @@ try {
   // Refuse to touch development or managed databases. Scope cleanup only to
   // the explicitly authorized disposable database and its verified marker.
   await transaction(admin, async (client) => {
-    await assertDisposable(client, targets.tokenHash);
+    await assertResettable(client, targets.tokenHash);
     await client.query("TRUNCATE twiggy.users CASCADE");
   });
   await start();

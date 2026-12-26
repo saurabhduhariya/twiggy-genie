@@ -1,4 +1,6 @@
 import { randomUUID } from "node:crypto";
+import { once } from "node:events";
+import type { AddressInfo } from "node:net";
 import { expect, it } from "vitest";
 import { resolvePrincipal } from "../../apps/server/src/auth/principal.ts";
 import { authorizeChat } from "../../apps/server/src/genie/actor.ts";
@@ -7,6 +9,7 @@ import { createGenie } from "../../apps/server/src/genie/controller.ts";
 import { providerFromEnv } from "../../apps/server/src/genie/provider.ts";
 import { validateIntent } from "../../apps/server/src/genie/intent.ts";
 import { chat } from "../../apps/server/src/http/contracts.ts";
+import { createApp } from "../../apps/server/src/main.ts";
 import { connect, mint, rest } from "../mcp/client.ts";
 import { fixture } from "../mcp/fixture.ts";
 import { tool } from "../mcp/journey.ts";
@@ -114,6 +117,163 @@ it("makes two, swaps to a strictly milder dish and places only after trusted con
   const repeated = await run({ ...reply(approved), text: "yes" });
   expect(repeated.events.some((event) => event.type === "tool_started")).toBe(false);
   expect((await (await rest(db.base, token, "/orders")).json()).orders).toHaveLength(1);
+});
+
+it.each([
+  ["Order six smoked fig puddings for the team", "order", "smoked fig pudding"],
+  ["Smoked fig pudding for three", "clarify", null],
+] as const)("checks catalogue availability without writing for %s", async (text, intent, name) => {
+  const token = await mint(db.base, { diet: "veg", budget: 100 });
+  const start = name ? text.indexOf(name) : 0;
+  const provider = {
+    ...scripted,
+    async interpret() {
+      return proposal(intent, name ? { start, end: start + name.length, text: name } : null);
+    },
+  };
+  const genie = createGenie(db.runtime, `${db.base}/mcp`, provider);
+  const result = await turnRunner(genie, await authorize(token))({ text });
+  expect(result.done).toMatchObject({ state: "Browse", prompt: null, outcome: "done" });
+  expect(
+    result.events.flatMap((event) => (event.type === "tool_started" ? [event.payload.tool] : [])),
+  ).toEqual(["view_cart", "search_restaurants"]);
+  expect((await (await rest(db.base, token, "/cart")).json()).items).toEqual([]);
+  expect((await (await rest(db.base, token, "/orders")).json()).orders).toEqual([]);
+});
+
+it.each(["browse", "order", "clarify"])(
+  "preserves an unavailable typed cuisine when the proposal says %s",
+  async (intent) => {
+    const token = await mint(db.base, { diet: "veg", allergens: ["tree_nut"], city: "Mumbai" });
+    const genie = createGenie(db.runtime, `${db.base}/mcp`, {
+      ...scripted,
+      async interpret() {
+        return proposal(intent);
+      },
+    });
+    const result = await turnRunner(genie, await authorize(token))({ text: "a dessert under 150" });
+    expect(result.done).toMatchObject({ state: "Browse", prompt: null, outcome: "done" });
+    expect(result.events).toContainEqual(
+      expect.objectContaining({
+        type: "delta",
+        payload: { text: expect.stringMatching(/No eligible dish in Desserts cuisine.*149\.99/) },
+      }),
+    );
+    expect(
+      result.events.flatMap((event) => (event.type === "tool_started" ? [event.payload.tool] : [])),
+    ).toEqual(["view_cart", "search_restaurants"]);
+    expect((await (await rest(db.base, token, "/cart")).json()).version).toBe(0);
+  },
+);
+
+it.each(["Find smoked fig pudding", "Find smoked fig pudding under 250"])(
+  "preserves the dish in %s even when the provider returns only generic browse",
+  async (text) => {
+    const token = await mint(db.base, { diet: "veg", city: "Bengaluru" });
+    const result = await turnRunner(engine(), await authorize(token))({ text });
+    expect(result.done).toMatchObject({ prompt: null, outcome: "done" });
+    expect(result.events).toContainEqual(
+      expect.objectContaining({
+        type: "delta",
+        payload: { text: expect.stringContaining("No eligible dish matching smoked fig pudding") },
+      }),
+    );
+    expect((await (await rest(db.base, token, "/cart")).json()).items).toEqual([]);
+  },
+);
+
+it("labels substitutions, preserves mandatory limits and waits for an explicit selection", async () => {
+  const token = await mint(db.base, {
+    diet: "veg",
+    allergens: ["dairy"],
+    city: "Bengaluru",
+    budget: 250,
+  });
+  const run = turnRunner(engine(), await authorize(token));
+  const request = { text: "Find smoked fig pudding under 200 or a substitute" };
+  const result = await run(request);
+  expect(result.events).toContainEqual(
+    expect.objectContaining({
+      type: "delta",
+      payload: { text: expect.stringContaining("These are substitutions") },
+    }),
+  );
+  const prompt = result.done.prompt;
+  if (prompt?.kind !== "recommend" || !prompt.candidates[0])
+    throw new Error("Missing substitution options");
+  for (const { dish, restaurant } of prompt.candidates) {
+    expect(dish.pricePaise).toBeLessThan(20_000);
+    expect(dish.allergens).not.toContain("dairy");
+    expect(dish.eligible).toBe(true);
+    expect(dish.vegType).toBe("veg");
+    expect(restaurant.city).toBe("Bengaluru");
+  }
+  expect((await (await rest(db.base, token, "/cart")).json()).version).toBe(0);
+  const yes = await run({ ...reply(result), text: "yes" });
+  expect(yes.events.some((event) => event.type === "tool_started")).toBe(false);
+  const offered = await run(request);
+  const fresh = offered.done.prompt;
+  if (fresh?.kind !== "recommend" || !fresh.candidates[0])
+    throw new Error("Missing fresh substitution");
+  const selected = await run({
+    ...reply(offered),
+    text: "",
+    action: {
+      kind: "select",
+      dishId: fresh.candidates[0].dish.id,
+      cartVersion: fresh.cartVersion,
+      quantity: 1,
+    },
+  });
+  expect(selected.done.prompt).toMatchObject({ kind: "first" });
+  expect((await (await rest(db.base, token, "/orders")).json()).orders).toEqual([]);
+});
+
+it("keeps the public MCP host boundary while admitting only delegated loopback calls", async () => {
+  const token = await mint(db.base);
+  const service = createApp(db.runtime, {
+    publicOrigin: "https://genie.example.test",
+    allowInternalMcp: true,
+  }).listen(0, "127.0.0.1");
+  await once(service, "listening");
+  try {
+    const endpoint = `http://127.0.0.1:${(service.address() as AddressInfo).port}/mcp`;
+    expect((await fetch(endpoint, { headers: { Authorization: `Bearer ${token}` } })).status).toBe(
+      403,
+    );
+    const genie = createGenie(db.runtime, endpoint, scripted);
+    const browse = await turnRunner(
+      genie,
+      await authorize(token),
+    )({ text: "Find vegetarian food" });
+    expect(browse.done).toMatchObject({ outcome: "done", prompt: { kind: "recommend" } });
+  } finally {
+    await new Promise<void>((resolve, reject) =>
+      service.close((error) => (error ? reject(error) : resolve())),
+    );
+  }
+});
+
+it("uses the remaining cart budget when looking for a substitution", async () => {
+  const token = await mint(db.base, { city: "Bengaluru", budget: 350 });
+  const setup = await connect(db.base, token, "2026-07-28");
+  try {
+    expect((await tool(setup, "add_to_cart", { dish_id: "D0001" })).ok).toBe(true);
+  } finally {
+    await setup.close();
+  }
+  const before = await (await rest(db.base, token, "/cart")).json();
+  const result = await turnRunner(
+    engine(),
+    await authorize(token),
+  )({
+    text: "Find smoked fig pudding under 350 or a substitute",
+  });
+  expect(result.done).toMatchObject({ prompt: null, outcome: "done" });
+  expect(
+    result.events.flatMap((event) => (event.type === "tool_started" ? [event.payload.tool] : [])),
+  ).toEqual(["view_cart", "search_restaurants", "search_restaurants"]);
+  expect(await (await rest(db.base, token, "/cart")).json()).toEqual(before);
 });
 
 it("asks one question on an ungrounded quantity and rejects tampered spans", async () => {
@@ -322,7 +482,7 @@ it("reserves durable daily model budget and sends the constrained Groq payload w
     db.runtime,
     {
       MODEL_PROVIDER: "groq",
-      MODEL_ID: "openai/gpt-oss-20b",
+      MODEL_ID: "openai/gpt-oss-120b",
       GROQ_API_KEY: "scripted-test-key",
       CHAT_DAILY_TOKEN_CAP: "5000",
       CHAT_DAILY_SPEND_MICROUSD: "1",
@@ -333,7 +493,7 @@ it("reserves durable daily model budget and sends the constrained Groq payload w
       requests++;
       expect(endpoint).toBe("https://api.groq.com/openai/v1/chat/completions");
       expect(JSON.parse(String(options?.body))).toMatchObject({
-        model: "openai/gpt-oss-20b",
+        model: "openai/gpt-oss-120b",
         max_completion_tokens: 800,
         response_format: { type: "json_schema", json_schema: { strict: true } },
       });
@@ -352,4 +512,30 @@ it("reserves durable daily model budget and sends the constrained Groq payload w
     code: "PROVIDER_BUDGET_EXCEEDED",
   });
   expect(requests).toBe(1);
+});
+
+it("extends the experimental lease while retaining source expiry and request receipts", async () => {
+  const actor = await authorize(await mint(db.base));
+  const genie = createGenie(db.runtime, `${db.base}/mcp`, { ...scripted, turnLeaseMs: 68_000 });
+  const input = { text: "Find vegetarian food", requestId: randomUUID() };
+  const turn = await genie.store.reserve(actor, input);
+  const row = await db.runtime.query(
+    "SELECT extract(epoch FROM lease_until-created_at)::int AS seconds FROM twiggy.turns WHERE user_id=$1 AND id=$2",
+    [actor.userId, turn.id],
+  );
+  expect(row.rows).toEqual([{ seconds: 68 }]);
+  await expect(
+    db.migration.query(
+      "UPDATE twiggy.turns SET lease_until=created_at+interval '69 seconds' WHERE user_id=$1 AND id=$2",
+      [actor.userId, turn.id],
+    ),
+  ).rejects.toMatchObject({ constraint: "turns_lease_window" });
+  await expect(genie.store.reserve(actor, input)).rejects.toMatchObject({
+    code: "TURN_ALREADY_ACCEPTED",
+  });
+
+  const expiresAt = Date.now() + 60_000;
+  const shortActor = { ...actor, expiresAt };
+  const short = await genie.store.reserve(shortActor, { ...input, requestId: randomUUID() });
+  expect(short.deadline).toBe(expiresAt);
 });

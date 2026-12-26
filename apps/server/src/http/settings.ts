@@ -72,6 +72,7 @@ export interface SettingsConfig {
   clock?: Clock;
   trustProxyHops?: number;
   publicOrigin?: string;
+  allowInternalMcp?: boolean;
   allowedOrigins?: readonly string[];
   chat?: ChatRoutes;
 }

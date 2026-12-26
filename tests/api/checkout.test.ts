@@ -11,7 +11,7 @@ import { placementApproval, validateConfirmation } from "../../apps/server/src/o
 import { placeOrder } from "../../apps/server/src/orders/checkout.ts";
 import { databaseClock } from "../../apps/server/src/orders/history.ts";
 import { previewOrder, snapshotHash } from "../../apps/server/src/orders/preview.ts";
-import { assertDisposable, testTargets } from "../../ops/db/targets.ts";
+import { assertResettable, testTargets } from "../../ops/db/targets.ts";
 import { createPrivateSchemas } from "../../ops/db/bootstrap.ts";
 import { seed } from "../../packages/catalogue/src/index.ts";
 import { Cart, Preview, Order, OrderPage } from "../../packages/contracts/src/http.ts";
@@ -31,7 +31,7 @@ let base: string;
 let testNow: string | undefined;
 beforeAll(async () => {
   await transaction(admin, async (client) => {
-    await assertDisposable(client, targets.tokenHash);
+    await assertResettable(client, targets.tokenHash);
     await client.query(
       "DROP SCHEMA IF EXISTS twiggy CASCADE; DROP SCHEMA IF EXISTS twiggy_meta CASCADE",
     );

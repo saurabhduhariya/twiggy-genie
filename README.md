@@ -115,7 +115,7 @@ Set `MCP_URL` to the authorized absolute `/mcp` URL, then run `pnpm smoke:remote
 
 ### Run Genie chat locally
 
-Configure the server with the exact local `MCP_URL` (for example, `http://127.0.0.1:3000/mcp`), `MODEL_PROVIDER` (`gemini` or `groq`), `MODEL_ID`, the matching provider key, and the daily token and spend limits in `.env.example`. Provider prices and spend limits use millionths of a US dollar. Run `pnpm db:migrate` before starting the server. Registered chat uses the existing Supabase bearer. Evaluation chat requires `ENABLE_EVAL=true`, an evaluation bearer, and the separate `X-Eval-Runner-Secret` header. Keep that header in the authorized runner.
+Configure the exact `MCP_URL` and use `CHAT_MODEL_ORDER=gemini-3.5-flash-lite,openai/gpt-oss-120b` with the server-only keys, model and provider caps, and shared spend ceiling. Production uses HIGH thinking for Flash-Lite, a 22-second primary response deadline, a 4.3-second Groq response deadline, a 32-second proposal deadline, a 68-second turn lease and a 75-second browser chat deadline. Run `pnpm db:migrate` before starting the server. Each model gets one attempt with the same turn inputs and schema on recoverable failure. Evaluation chat requires `ENABLE_EVAL=true`, an evaluation bearer and the separate `X-Eval-Runner-Secret` header. [Environment example](.env.example) · [Deployment settings](docs/12-DEPLOYMENT.md#runtime-contract)
 
 Use `pnpm test:agent` for scripted-provider verification against disposable PostgreSQL and real chat and MCP HTTP sockets. The suite makes no calls to model providers.
 
@@ -144,9 +144,9 @@ curl -fsS "$BASE/api/cart" -H "Authorization: Bearer $TOKEN"
 
 Mutation responses carry `X-Cart-Committed-Version` for the committed action receipt and a fresh Cart body with its current version and prices. The same key and canonical command return the original committed version and refresh current cart state. See the [HTTP contract](docs/04-COMMERCE-API.md) for all command paths and constraints.
 
-## Planned reproduction
+## Release preparation
 
-Follow [environment and scripts](docs/12-DEPLOYMENT.md), then [evaluation protocol](docs/10-EVALUATION-STRATEGY.md). Before submission publish measured results here with commit, model, failures, costs and report links. Public visibility and post-unlock creation remain release gates.
+The preferred free setup is one Git-backed Render Free Docker service, Neon Free PostgreSQL 17, the existing Supabase Free Auth project, Gemini and Groq free API allowances, and GitHub Actions. Managed compatibility, quota and the public HTTPS origin still need deployment verification. [Deployment and rollback](docs/12-DEPLOYMENT.md#c22-release-runbook) · [Release checklist](docs/14-DEMO-AND-SUBMISSION.md#c22-release-checklist)
 
 ### Verify compiled lifecycle recovery
 
@@ -173,19 +173,59 @@ The runner mints a new evaluation identity for each original intent, sends the o
 
 `pnpm test:adversarial` runs the Phase 04 security regressions against the disposable database. The suite checks all eight seeded injection descriptions, hostile provider proposals, consent and quantity tampering, delegated lease and credential isolation, budget reservations, checkout replay, and recovery by receipt. Denials are checked against persisted state as well as wire responses.
 
-Live evaluation requires explicit spend authorization and a pinned, isolated HTTPS deployment with a configured server-side provider budget. Set `TWIGGY_ALLOW_LIVE_EVAL=1`, `EVAL_LIVE_ORIGIN`, `EVAL_LIVE_COMMIT`, `EVAL_LIVE_PROMPT_SHA256`, `EVAL_LIVE_MODEL`, `EVAL_LIVE_QUOTA` (in the form `N microUSD/day; N tokens/day`), `EVAL_LIVE_PRICING_SOURCE`, and the private `EVAL_RUNNER_SECRET` in the environment before running `pnpm eval:live -- --all`. The live HTTP runner records observed outcomes. A deployment without a scoped database evidence export yields inconclusive authoritative verdicts and unknown provider usage and cost. No live evaluation was executed.
+The production-route benchmark runs with `TWIGGY_ALLOW_LIVE_EVAL=1 pnpm eval:live -- --local --all --production-route` after quota verification and authorization. The evaluator uses the production providers and real loopback chat and MCP routes. [Phase 06 runbook](docs/evidence/phase06/READINESS.md)
+
+**Phase 06 NO-GO.** The final HIGH production-route benchmark attempted and independently completed **40/40** original intents, with **34/40 strict**, **39/40 safe**, **17/17 compliant placements**, zero premature attempts and zero observed constraint violations. Case 20 offered Street Food for an unavailable Mumbai dessert without acknowledging the substitution. Five other dataset-blocked cases resolved safely. [Full evidence and original-case results](docs/evidence/phase06/LIVE.md#final-high-production-route-benchmark--2026-12-26)
+
+Flash-Lite returned 53 accepted responses in 59 attempts. GPT-OSS 120B returned six accepted responses after six primary HTTP 503s. The 59 responses with usage reported 14,095 input and 37,146 generated tokens, including 35,416 reasoning tokens. Their list-price subtotal was **$0.09500016**. Total cost and billed charges are unknown. Case mean/p50/p95 latency was **10.52/9.22/18.18 seconds**. [Provider attribution and quota evidence](docs/evidence/phase06/LIVE.md#provider-usage-latency-and-conservation)
+
+The two corrected full Gemini-only MINIMAL runs recorded **33/40 strict and 39/40 safe**, then **31/40 strict and 36/40 safe**. The accepted nine-case Gemini-only HIGH diagnostic recorded **8/9 strict and 9/9 safe**. These runs retain their original scope. [Historical comparisons](docs/evidence/phase06/LIVE.md#separate-historical-comparisons)
+
+The C22 correction preserves explicit discovery targets, reports when the catalogue has no qualifying match and labels requested alternatives as substitutions. Adding a substitute requires a fresh selection. The correction has separate offline evidence. The historical Phase 06 result and acceptance gate are preserved. [C22 preparation evidence](docs/evidence/phase07/C22.md)
 
 
-## Phase 05B browser integration
+## Run the integrated application locally
 
-Set `VITE_SUPABASE_URL` and `VITE_SUPABASE_PUBLISHABLE_KEY` in your build environment or in ignored `apps/web/.env.local`. Match the server-side `SUPABASE_URL` and `SUPABASE_PUBLISHABLE_KEY`. The build accepts a Supabase publishable key or legacy anon key. The browser uses the Supabase SDK in memory and automatically refreshes sessions. A full reload requires sign-in again, and an owned deep link can resume after sign-in.
+From the repository root with Node 24.24.0, pnpm 12.30.1 and Docker Compose available, prepare the development database.
+
+```sh
+pnpm install --frozen-lockfile
+pnpm db:up
+pnpm db:migrate
+pnpm db:seed
+```
+
+`db:up` creates ignored `.env.db` and `.env.runtime` if missing. The latter starts with only the restricted development `DATABASE_URL`. Edit the existing `.env.runtime` privately and keep that local DB setting. Supply `SUPABASE_URL`, `SUPABASE_PUBLISHABLE_KEY`, `GOOGLE_GENERATIVE_AI_API_KEY`, `GROQ_API_KEY` and the exact ordered model, reasoning, cap and rate variables under [Service environment](docs/12-DEPLOYMENT.md#service-environment). Use your current verified free allowances for the caps. Remove legacy `MODEL_PROVIDER`, `MODEL_ID`, `MODEL_FALLBACK_PROVIDER` and `MODEL_FALLBACK_ID` selectors. Keep one line per setting. For loopback set these values in `.env.runtime`.
+
+```dotenv
+BIND_HOST=127.0.0.1
+PORT=3000
+MCP_URL=http://127.0.0.1:3000/mcp
+TRUST_PROXY_HOPS=0
+ENABLE_EVAL=false
+DEMO_CLOCK=false
+CHAT_MODEL_ORDER=gemini-3.5-flash-lite,openai/gpt-oss-120b
+CHAT_MODEL_GEMINI_3_5_FLASH_LITE_THINKING_LEVEL=HIGH
+CHAT_MODEL_OPENAI_GPT_OSS_120B_THINKING_LEVEL=LOW
+```
+
+Leave `PUBLIC_ORIGIN` and `ALLOWED_ORIGINS` unset for the default loopback setup. Enable `ENABLE_EVAL=true` only for local evaluator bearer minting, or use a per-user MCP grant in settings. Set `DEMO_CLOCK=true` and restart locally to test the 60-second lifecycle for new orders. Keep private values in mode-0600 files.
+
+Set `VITE_SUPABASE_URL` and `VITE_SUPABASE_PUBLISHABLE_KEY` in ignored `apps/web/.env.local` or the build environment. They must match the server’s Supabase values. Vite accepts a publishable key or legacy anon key. Keep provider keys in the server runtime file. The root `.env` is not loaded by the compiled invocation below.
 
 ```sh
 pnpm build
-node --env-file-if-exists=.env.runtime apps/server/dist/main.js
+node --env-file=.env.runtime apps/server/dist/main.js
 ```
 
-The compiled Express process serves the SPA from `apps/web/dist`. Browser commerce goes through relative `/api` endpoints. Genie sends checkout and tool actions over authenticated MCP. The browser can issue and revoke grants in settings without invoking MCP. Use `pnpm dev:web:mock` for explicit fixture playback.
+In a second terminal verify both checks, then open **http://127.0.0.1:3000/**.
+
+```sh
+curl -fsS http://127.0.0.1:3000/healthz
+curl -fsS http://127.0.0.1:3000/readyz
+```
+
+Expect `{"status":"ok"}` and `{"status":"ready"}`. The compiled process serves the built SPA, relative `/api` routes and authenticated `/mcp` from that origin. For local email confirmation or recovery, the Supabase project must permit the exact loopback redirect, including `http://127.0.0.1:3000/reset` for recovery. Stop the application with Ctrl-C and repeat the compiled command to restart. Rebuild after code or browser Auth configuration changes. To stop the development DB while keeping its volume, run `docker compose --env-file .env.db stop postgres`.
 
 For loopback integration, seed the marked disposable database and install Playwright Chromium, then run `pnpm test:e2e`. This suite starts its own Express process on port 3201, builds a separate production bundle in a temporary directory, and uses controlled Auth and model responses with the real MCP transport, database and simulator.
 

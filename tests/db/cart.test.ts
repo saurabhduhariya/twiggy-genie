@@ -12,7 +12,7 @@ import { migrate } from "../../apps/server/src/db/migrate.ts";
 import { addAddress, replaceAddress, saveProfile } from "../../apps/server/src/profiles/service.ts";
 import { seed } from "../../packages/catalogue/src/index.ts";
 import { createPrivateSchemas } from "../../ops/db/bootstrap.ts";
-import { assertDisposable, testTargets } from "../../ops/db/targets.ts";
+import { assertResettable, testTargets } from "../../ops/db/targets.ts";
 
 const targets = testTargets();
 const admin = createPool(targets.admin, "migration");
@@ -21,7 +21,7 @@ const runtime = createPool(targets.runtime);
 
 beforeAll(async () => {
   await transaction(admin, async (client) => {
-    await assertDisposable(client, targets.tokenHash);
+    await assertResettable(client, targets.tokenHash);
     await client.query(
       "DROP SCHEMA IF EXISTS twiggy CASCADE; DROP SCHEMA IF EXISTS twiggy_meta CASCADE",
     );

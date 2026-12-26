@@ -85,7 +85,9 @@ async function advance(
   if (changed.rowCount !== 1) throw stale();
 }
 
-export function createTurnStore(pool: Pool, vault: CredentialVault) {
+export function createTurnStore(pool: Pool, vault: CredentialVault, turnLeaseMs = 35_000) {
+  if (!Number.isInteger(turnLeaseMs) || turnLeaseMs < 1 || turnLeaseMs > 68_000)
+    throw new Error("Invalid Genie turn lease");
   async function reconcile(client: PoolClient, owner: string, row: Row) {
     const expired = await client.query<{ order_id: string | null }>(
       `UPDATE twiggy.turns t SET status='unknown',
@@ -213,7 +215,8 @@ export function createTurnStore(pool: Pool, vault: CredentialVault) {
         const stamp = await client.query<{ lease_until: Date }>(
           `INSERT INTO twiggy.turns
            (id,user_id,conversation_id,request_id,request_hash,input,action,base_version,created_at,lease_until,source_credential_id)
-           SELECT $1,$2,$3,$4,$5,$6,$7,$8,stamp,least(stamp+interval '35 seconds',$9::timestamptz),$10
+           SELECT $1,$2,$3,$4,$5,$6,$7,$8,stamp,
+             least(stamp+$11::int*interval '1 millisecond',$9::timestamptz),$10
            FROM (SELECT clock_timestamp() AS stamp) time WHERE $9::timestamptz>stamp RETURNING lease_until`,
           [
             id,
@@ -226,6 +229,7 @@ export function createTurnStore(pool: Pool, vault: CredentialVault) {
             version,
             new Date(actor.expiresAt),
             actor.credentialId,
+            turnLeaseMs,
           ],
         );
         const accepted = stamp.rows[0];

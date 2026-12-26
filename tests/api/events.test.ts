@@ -12,7 +12,7 @@ import { resolvePrincipal } from "../../apps/server/src/auth/principal.ts";
 import { createOrderStreams } from "../../apps/server/src/orders/events.ts";
 import { sweepDueOrders } from "../../apps/server/src/worker/simulator.ts";
 import { unauthorized } from "../../apps/server/src/http/errors.ts";
-import { assertDisposable, testTargets } from "../../ops/db/targets.ts";
+import { assertResettable, testTargets } from "../../ops/db/targets.ts";
 import { createPrivateSchemas } from "../../ops/db/bootstrap.ts";
 import { seed } from "../../packages/catalogue/src/index.ts";
 import { Order, Preview } from "../../packages/contracts/src/http.ts";
@@ -60,7 +60,7 @@ async function shutdown() {
 }
 beforeAll(async () => {
   await transaction(admin, async (client) => {
-    await assertDisposable(client, targets.tokenHash);
+    await assertResettable(client, targets.tokenHash);
     await client.query(
       "DROP SCHEMA IF EXISTS twiggy CASCADE; DROP SCHEMA IF EXISTS twiggy_meta CASCADE",
     );
@@ -76,7 +76,7 @@ beforeAll(async () => {
 });
 beforeEach(async () => {
   await transaction(admin, async (client) => {
-    await assertDisposable(client, targets.tokenHash);
+    await assertResettable(client, targets.tokenHash);
     await client.query("TRUNCATE twiggy.users CASCADE");
   });
   identities.clear();

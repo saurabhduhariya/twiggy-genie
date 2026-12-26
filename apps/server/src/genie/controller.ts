@@ -41,7 +41,7 @@ function mentions(name: string, fragment: string) {
 
 export function createGenie(pool: Pool, endpoint: string, provider: Provider) {
   const vault = createCredentialVault(pool);
-  const store = createTurnStore(pool, vault);
+  const store = createTurnStore(pool, vault, provider.turnLeaseMs);
   const mcp = createMcpClient(endpoint);
   const approve = approvalController(pool);
   const present = presentation(pool);
@@ -161,7 +161,10 @@ export function createGenie(pool: Pool, endpoint: string, provider: Provider) {
       async function model(operation: (signal: AbortSignal) => Promise<unknown>) {
         if (++models > 2) throw providerUnavailable();
         await store.assertActive(actor, turn, credential.id);
-        const signal = AbortSignal.any([readSignal, AbortSignal.timeout(10000)]);
+        const signal = AbortSignal.any([
+          readSignal,
+          AbortSignal.timeout(provider.proposalTimeoutMs ?? 10000),
+        ]);
         signal.throwIfAborted();
         let rejectOnAbort: (() => void) | undefined;
         try {
@@ -438,7 +441,8 @@ export function createGenie(pool: Pool, endpoint: string, provider: Provider) {
           return question("What limit would you like to make stricter?");
         if (
           parsed.intent === "order" &&
-          ((!parsed.dish && !parsed.allowsChoice) || /\b(?:or|instead of|but not)\b/i.test(text))
+          ((!parsed.dish && !parsed.allowsChoice) ||
+            (!parsed.allowsAlternative && /\b(?:or|instead of|but not)\b/i.test(text)))
         )
           return question("Which single dish would you like me to add?");
         if (parsed.city && parsed.intent !== "browse") {
@@ -466,7 +470,10 @@ export function createGenie(pool: Pool, endpoint: string, provider: Provider) {
             return question(
               "Would you like to keep the current budget or review a cart reset in Settings?",
             );
-          if (parsed.intent === "tighten" || (parsed.intent === "order" && cart.items.length > 0)) {
+          if (
+            parsed.intent === "tighten" ||
+            (parsed.intent === "order" && cart.items.length > 0 && !parsed.allowsAlternative)
+          ) {
             cart = cartView(
               await tool("set_cart_limits", {
                 expected_version: cart.version,
@@ -535,61 +542,84 @@ export function createGenie(pool: Pool, endpoint: string, provider: Provider) {
           parsed.intent === "order" && Number.isFinite(cap)
             ? Math.max(0, cap - cart.totalPaise) / 100
             : undefined;
-        const result = await tool("search_restaurants", {
+        const discovery = {
           ...parsed.limits,
           ...(remaining === undefined
             ? {}
             : { max_total: Math.min(remaining, parsed.limits.max_total ?? remaining) }),
           city: parsed.city,
-          dish_name: parsed.dish,
           restaurant_name: parsed.restaurant,
-          cuisine: parsed.cuisine,
           quantity: parsed.qty ?? 1,
-        });
-        let candidates: Candidate[] = result.restaurants
-          .flatMap((group) =>
-            group.matches
-              .filter(
-                (dish) =>
-                  group.restaurant.is_open &&
-                  dish.eligible &&
-                  (!parsed.dish || mentions(dish.name, parsed.dish)) &&
-                  (!parsed.restaurant ||
-                    (parsed.intent === "order"
-                      ? normalize(group.restaurant.name) === normalize(parsed.restaurant)
-                      : mentions(group.restaurant.name, parsed.restaurant))) &&
-                  (!cart.restaurantId ||
-                    parsed.intent === "browse" ||
-                    group.restaurant.id === cart.restaurantId),
-              )
-              .map((dish) =>
-                chat.Candidate.parse({
-                  restaurant: restaurantView(group.restaurant),
-                  dish: dishView(dish),
-                }),
-              ),
-          )
-          .slice(0, 6);
+        };
+        const matches = async (
+          dishName: string | undefined,
+          cuisine: string | undefined,
+          forSubstitution = false,
+        ) => {
+          const result = await tool("search_restaurants", {
+            ...discovery,
+            ...(forSubstitution && Number.isFinite(cap)
+              ? { max_total: Math.max(0, cap - cart.totalPaise) / 100 }
+              : {}),
+            dish_name: dishName,
+            cuisine,
+          });
+          return result.restaurants
+            .flatMap((group) =>
+              group.matches
+                .filter(
+                  (dish) =>
+                    group.restaurant.is_open &&
+                    dish.eligible &&
+                    (!dishName || mentions(dish.name, dishName)) &&
+                    (!cuisine || normalize(group.restaurant.cuisine) === normalize(cuisine)) &&
+                    (!parsed.restaurant ||
+                      (parsed.intent === "order"
+                        ? normalize(group.restaurant.name) === normalize(parsed.restaurant)
+                        : mentions(group.restaurant.name, parsed.restaurant))) &&
+                    (!cart.restaurantId ||
+                      (parsed.intent === "browse" && !forSubstitution) ||
+                      group.restaurant.id === cart.restaurantId),
+                )
+                .map((dish) =>
+                  chat.Candidate.parse({
+                    restaurant: restaurantView(group.restaurant),
+                    dish: dishView(dish),
+                  }),
+                ),
+            )
+            .slice(0, 6);
+        };
+        let candidates: Candidate[] = await matches(parsed.dish, parsed.cuisine);
         if (parsed.intent === "order" && parsed.dish) {
           const name = normalize(parsed.dish);
           const exact = candidates.filter((candidate) => normalize(candidate.dish.name) === name);
           if (exact.length) candidates = exact;
         }
+        let substitution = false;
         if (!candidates.length) {
-          const target = parsed.restaurant
-            ? ` at ${sanitized(parsed.restaurant)}`
-            : parsed.dish
-              ? ` matching ${sanitized(parsed.dish)}`
-              : "";
+          const target = [
+            parsed.dish ? ` matching ${sanitized(parsed.dish)}` : "",
+            parsed.cuisine ? ` in ${sanitized(parsed.cuisine)} cuisine` : "",
+            parsed.restaurant ? ` at ${sanitized(parsed.restaurant)}` : "",
+          ].join("");
           const budget = Number.isFinite(cap)
             ? ` within your ₹${(cap / 100).toFixed(2)} budget`
             : "";
           await say(`No eligible dish${target} was available in your delivery area${budget}.`);
-          return { state: cart.items.length ? "Editing" : "Browse" };
+          if (parsed.allowsAlternative) {
+            candidates = await matches(undefined, undefined, true);
+            substitution = candidates.length > 0;
+          }
+          if (!substitution) return { state: cart.items.length ? "Editing" : "Browse" };
         }
         const first = candidates[0];
         if (!first) throw new Error("Missing verified candidate");
-        if (parsed.intent === "order" && (candidates.length === 1 || parsed.allowsChoice)) {
+        if (
+          !substitution &&
+          parsed.intent === "order" &&
+          (candidates.length === 1 || parsed.allowsChoice)
+        ) {
           cart = cartView(
             await tool("add_to_cart", {
               ...metadata,
@@ -624,9 +654,11 @@ export function createGenie(pool: Pool, endpoint: string, provider: Provider) {
           await store.assertActive(actor, turn, credential.id);
         }
         await say(
-          parsed.intent === "order"
-            ? "Which of these matching options would you like to add?"
-            : "Here are eligible options for the filters I could verify.",
+          substitution
+            ? " These are substitutions within your current limits. Which option, if any, would you like to add?"
+            : parsed.intent === "order"
+              ? "Which of these matching options would you like to add?"
+              : "Here are eligible options for the filters I could verify.",
         );
         return {
           state: "Browse",

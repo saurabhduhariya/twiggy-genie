@@ -359,114 +359,118 @@ it("rejects changed typed quantity for a recommendation grounded in explicit ser
   expect((await cart(token)).items[0]?.quantity).toBe(2);
 });
 
-it("fences concurrent credential use from another conversation and a superseded lease", async () => {
-  const token = await mint(db.base);
-  const userId = await owner(token);
-  const before = await snapshot(userId);
-  const entered = latch();
-  const released = latch();
-  const api = await start({
-    ...browse,
-    async interpret(text) {
-      if (text.startsWith("Add")) {
-        entered.resolve();
-        await released.promise;
-        return proposal("order", text, "Mysore Masala Dosa");
-      }
-      return proposal();
-    },
-  });
-  const requestId = randomUUID();
-  const pending = api.turn(token, { text: "Add Mysore Masala Dosa" }, requestId).then(
-    () => "completed",
-    () => "closed",
-  );
-  try {
-    await entered.promise;
-    const receipt = chat.Lookup.parse(
-      await (await api.request(`/chat/requests/${requestId}`, token)).json(),
-    );
-    const actor = authorizeChat(
-      await resolvePrincipal(db.runtime, undefined, token, "rest"),
-      [secret],
-      secret,
-    );
-    const credential = await api.genie.vault.bind(actor, receipt.conversationId, receipt.turnId);
-    const isolated = await api.genie.store.reserve(actor, {
-      requestId: randomUUID(),
-      text: "Find food",
+it.each([35_000, 68_000])(
+  "fences cross-turn credentials and expired turns with a %i ms lease",
+  async (turnLeaseMs) => {
+    const token = await mint(db.base);
+    const userId = await owner(token);
+    const before = await snapshot(userId);
+    const entered = latch();
+    const released = latch();
+    const api = await start({
+      ...browse,
+      turnLeaseMs,
+      async interpret(text) {
+        if (text.startsWith("Add")) {
+          entered.resolve();
+          await released.promise;
+          return proposal("order", text, "Mysore Masala Dosa");
+        }
+        return proposal();
+      },
     });
-    const other = await api.genie.vault.bind(actor, isolated.conversationId, isolated.id);
-    const invoke = createMcpClient(`${db.base}/mcp`);
-    const add = { dish_id: "D0001", quantity: 1 };
-    const abort = AbortSignal.timeout(5000);
-    await expect(
-      invoke(
-        "add_to_cart",
-        add,
-        { credential: other, turnId: receipt.turnId, callId: randomUUID(), seq: 1 },
-        abort,
-      ),
-    ).rejects.toThrow();
-    await expect(
-      invoke(
-        "add_to_cart",
-        add,
-        { credential, turnId: isolated.id, callId: randomUUID(), seq: 1 },
-        abort,
-      ),
-    ).rejects.toThrow();
-    const crossChannel = await rest(db.base, credential.bearer, "/cart/items", "POST", {
-      dishId: "D0001",
-      quantity: 1,
-    });
-    expect(crossChannel.status).toBe(401);
-    const expired = await db.migration.query(
-      `UPDATE twiggy.turns SET created_at=clock_timestamp()-interval '40 seconds',
+    const requestId = randomUUID();
+    const pending = api.turn(token, { text: "Add Mysore Masala Dosa" }, requestId).then(
+      () => "completed",
+      () => "closed",
+    );
+    try {
+      await entered.promise;
+      const receipt = chat.Lookup.parse(
+        await (await api.request(`/chat/requests/${requestId}`, token)).json(),
+      );
+      const actor = authorizeChat(
+        await resolvePrincipal(db.runtime, undefined, token, "rest"),
+        [secret],
+        secret,
+      );
+      const credential = await api.genie.vault.bind(actor, receipt.conversationId, receipt.turnId);
+      const isolated = await api.genie.store.reserve(actor, {
+        requestId: randomUUID(),
+        text: "Find food",
+      });
+      const other = await api.genie.vault.bind(actor, isolated.conversationId, isolated.id);
+      const invoke = createMcpClient(`${db.base}/mcp`);
+      const add = { dish_id: "D0001", quantity: 1 };
+      const abort = AbortSignal.timeout(5000);
+      await expect(
+        invoke(
+          "add_to_cart",
+          add,
+          { credential: other, turnId: receipt.turnId, callId: randomUUID(), seq: 1 },
+          abort,
+        ),
+      ).rejects.toThrow();
+      await expect(
+        invoke(
+          "add_to_cart",
+          add,
+          { credential, turnId: isolated.id, callId: randomUUID(), seq: 1 },
+          abort,
+        ),
+      ).rejects.toThrow();
+      const crossChannel = await rest(db.base, credential.bearer, "/cart/items", "POST", {
+        dishId: "D0001",
+        quantity: 1,
+      });
+      expect(crossChannel.status).toBe(401);
+      const expired = await db.migration.query(
+        `UPDATE twiggy.turns SET created_at=clock_timestamp()-interval '40 seconds',
        lease_until=clock_timestamp()-interval '10 seconds' WHERE user_id=$1 AND id=$2`,
-      [userId, receipt.turnId],
-    );
-    expect(expired.rowCount).toBe(1);
-    const recovered = chat.Conversation.parse(
-      await (await api.request(`/chat/${receipt.conversationId}`, token)).json(),
-    );
-    expect(recovered.turns).toMatchObject([{ status: "unknown", traces: [] }]);
-    const replacement = await api.turn(token, {
-      conversationId: recovered.conversationId,
-      expectedVersion: recovered.version,
-      text: "Find vegetarian food",
-    });
-    expect(replacement.done.prompt?.kind).toBe("recommend");
-    await expect(
-      invoke(
-        "add_to_cart",
-        add,
-        { credential, turnId: receipt.turnId, callId: randomUUID(), seq: 1 },
-        AbortSignal.timeout(5000),
-      ),
-    ).rejects.toThrow();
-    released.resolve();
-    expect(await pending).toBe("closed");
-    const settled = chat.Conversation.parse(
-      await (await api.request(`/chat/${receipt.conversationId}`, token)).json(),
-    );
-    expect(settled).toMatchObject({
-      version: replacement.done.version,
-      turns: [{ status: "unknown", traces: [] }, { status: "done" }],
-    });
-    expect(await snapshot(userId)).toEqual(before);
-    expect(
-      (
-        await db.runtime.query("SELECT 1 FROM twiggy.calls WHERE turn_id=ANY($1::uuid[])", [
-          [receipt.turnId, isolated.id],
-        ])
-      ).rowCount,
-    ).toBe(0);
-  } finally {
-    released.resolve();
-    await pending.catch(() => {});
-  }
-});
+        [userId, receipt.turnId],
+      );
+      expect(expired.rowCount).toBe(1);
+      const recovered = chat.Conversation.parse(
+        await (await api.request(`/chat/${receipt.conversationId}`, token)).json(),
+      );
+      expect(recovered.turns).toMatchObject([{ status: "unknown", traces: [] }]);
+      const replacement = await api.turn(token, {
+        conversationId: recovered.conversationId,
+        expectedVersion: recovered.version,
+        text: "Find vegetarian food",
+      });
+      expect(replacement.done.prompt?.kind).toBe("recommend");
+      await expect(
+        invoke(
+          "add_to_cart",
+          add,
+          { credential, turnId: receipt.turnId, callId: randomUUID(), seq: 1 },
+          AbortSignal.timeout(5000),
+        ),
+      ).rejects.toThrow();
+      released.resolve();
+      expect(await pending).toBe("closed");
+      const settled = chat.Conversation.parse(
+        await (await api.request(`/chat/${receipt.conversationId}`, token)).json(),
+      );
+      expect(settled).toMatchObject({
+        version: replacement.done.version,
+        turns: [{ status: "unknown", traces: [] }, { status: "done" }],
+      });
+      expect(await snapshot(userId)).toEqual(before);
+      expect(
+        (
+          await db.runtime.query("SELECT 1 FROM twiggy.calls WHERE turn_id=ANY($1::uuid[])", [
+            [receipt.turnId, isolated.id],
+          ])
+        ).rowCount,
+      ).toBe(0);
+    } finally {
+      released.resolve();
+      await pending.catch(() => {});
+    }
+  },
+);
 
 it("admits only one concurrent model budget reservation and leaves both carts unchanged", async () => {
   await db.migration.query("DELETE FROM twiggy.genie_daily_usage");
@@ -475,7 +479,7 @@ it("admits only one concurrent model budget reservation and leaves both carts un
     db.runtime,
     {
       MODEL_PROVIDER: "groq",
-      MODEL_ID: "openai/gpt-oss-20b",
+      MODEL_ID: "openai/gpt-oss-120b",
       GROQ_API_KEY: "fixture",
       CHAT_DAILY_TOKEN_CAP: "6000",
       CHAT_DAILY_SPEND_MICROUSD: "1",

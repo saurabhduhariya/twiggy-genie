@@ -72,3 +72,25 @@ export async function assertDisposable(client: PoolClient, tokenHash: string) {
     throw new Error("Disposable database marker or identity mismatch");
   }
 }
+
+async function lockDisposablePurpose(client: PoolClient, tokenHash: string) {
+  await assertDisposable(client, tokenHash);
+  await client.query("SELECT pg_advisory_xact_lock(hashtext($1))", ["twiggy_disposable_purpose"]);
+}
+
+// Call inside the same transaction as the reset. The marker lives outside
+// the schemas the offline fixtures drop.
+export async function assertResettable(client: PoolClient, tokenHash: string) {
+  await lockDisposablePurpose(client, tokenHash);
+  const { rows } = await client.query(
+    "SELECT to_regclass('twiggy_guard.live_campaign') IS NOT NULL AS protected",
+  );
+  if (rows[0]?.protected) throw new Error("Offline work requires a separate disposable database");
+}
+
+export async function protectLiveCampaign(client: PoolClient, tokenHash: string) {
+  await lockDisposablePurpose(client, tokenHash);
+  await client.query(
+    "CREATE TABLE IF NOT EXISTS twiggy_guard.live_campaign (protected_at timestamptz NOT NULL DEFAULT clock_timestamp())",
+  );
+}
