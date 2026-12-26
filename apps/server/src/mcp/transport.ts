@@ -26,11 +26,14 @@ export function mcpRouter(pool: Pool | undefined, config: SettingsConfig) {
     res.set("Cache-Control", "no-store");
     const hosts = req.headersDistinct.host;
     const localPort = req.socket.localPort;
-    const allowedHosts = publicHost
-      ? [publicHost]
-      : ["127.0.0.1", "localhost", "[::1]"].map((host) =>
-          localPort === 80 ? host : `${host}:${localPort}`,
-        );
+    const loopbackHosts = ["127.0.0.1", "localhost", "[::1]"].map((host) =>
+      localPort === 80 ? host : `${host}:${localPort}`,
+    );
+    const internal =
+      config.allowInternalMcp &&
+      hosts?.[0] === loopbackHosts[0] &&
+      (req.socket.remoteAddress === "127.0.0.1" || req.socket.remoteAddress === "::ffff:127.0.0.1");
+    const allowedHosts = publicHost && !internal ? [publicHost] : loopbackHosts;
     if (hosts?.length !== 1 || !allowedHosts.includes(hosts[0] ?? "")) throw forbidden();
 
     const suppliedOrigins = req.headersDistinct.origin;
@@ -47,6 +50,7 @@ export function mcpRouter(pool: Pool | undefined, config: SettingsConfig) {
     if (!pool) throw unavailable();
     const turnId = Id.safeParse(req.get("X-Genie-Turn"));
     const principal = await resolvePrincipal(pool, config.verify, bearer, "mcp", turnId.data);
+    if (internal && !principal.delegation) throw forbidden();
     const callId = Id.safeParse(req.get("X-Genie-Call"));
     const seq = req.get("X-Genie-Sequence");
     const ingress =

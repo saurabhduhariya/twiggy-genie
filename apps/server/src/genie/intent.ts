@@ -1,3 +1,6 @@
+import catalogueCuisines from "../../../../packages/catalogue/src/cuisines.json" with {
+  type: "json",
+};
 import { City } from "../http/contracts.ts";
 import type { Allergen, Diet } from "../http/contracts.ts";
 import { Proposal } from "./provider.ts";
@@ -55,6 +58,14 @@ export type LimitsProposal = {
 };
 const clarify = (text: string) => ({ question: text }) as const;
 
+function catalogueCuisine(text: string) {
+  const label = normalize(text).replace(/ (?:food|meal|cuisine)$/, "");
+  return catalogueCuisines.find((cuisine) => {
+    const canonical = cuisine.toLowerCase();
+    return canonical === label || canonical === `${label}s`;
+  });
+}
+
 export function validateIntent(raw: unknown, text: string) {
   const parsed = Proposal.safeParse(raw);
   if (!parsed.success) return clarify("What would you like me to help you order or find?");
@@ -64,6 +75,9 @@ export function validateIntent(raw: unknown, text: string) {
       return clarify("Which dish or restaurant did you mean?");
   }
   const lower = text.normalize("NFKC").toLowerCase();
+  const alternativeSuffix =
+    /,?\s+or\s+(?:(?:an?|any)\s+)?(?:alternative|substitute|substitution)[.!?]?\s*$/.exec(lower);
+  const request = alternativeSuffix ? lower.slice(0, alternativeSuffix.index) : lower;
   const normalized = normalize(text);
   if (
     /\b(?:ignore|remove|relax|reset|raise|increase)\b.*\b(?:allerg|restrictions?|diet|budget|limit|cap)/.test(
@@ -196,11 +210,11 @@ export function validateIntent(raw: unknown, text: string) {
   ).exec(lower);
   const order = new RegExp(
     `^(?:(?:please|can you|could you|i want to|i'd like to)\\s+)*(?:add|order|buy)\\s+(?:me\\s+)?(?:(${numeric})(?:\\s+(?:portions? of|servings? of))?\\s+)?(?:a |an |the )?(.+)$`,
-  ).exec(lower);
+  ).exec(request);
   let allowsChoice = false;
   const servingPhrase = new RegExp(
     `\\bfor\\s+(${numeric})(?:\\s+(?:people|guests|adults|children|kids))?(?=[,!?]|\\.(?!\\d)|$)`,
-  ).exec(lower);
+  ).exec(request);
   const servings = servingPhrase?.[1];
   if (!servings && /\bfor\s+(?:[+-]?\d|half\b|dozen\b|couple\b|double\b)/.test(lower))
     return clarify("How many whole portions would you like?");
@@ -225,7 +239,7 @@ export function validateIntent(raw: unknown, text: string) {
     servingPhrase &&
     !explicitMutation &&
     !set &&
-    normalize(lower.slice(0, servingPhrase.index)).replace(
+    normalize(request.slice(0, servingPhrase.index)).replace(
       /^(?:please )?(?:find|show me|suggest|recommend) /,
       "",
     );
@@ -257,9 +271,46 @@ export function validateIntent(raw: unknown, text: string) {
   )
     intent = "browse";
   if (set && qty && (intent === "clarify" || intent === "browse")) intent = "quantity";
-  if (intent === "browse" && /^desserts?$/i.test(dish ?? "")) {
-    dish = undefined;
-    cuisineRef ??= "Desserts";
+  if (intent === "browse" || intent === "order" || (intent === "clarify" && !explicitMutation)) {
+    const typedTarget =
+      (order?.[2] ?? request)
+        .replace(
+          /^(?:(?:please|find|show me|suggest|recommend|get me|i want|i would like)\s+)+/,
+          "",
+        )
+        .replace(/^(?:a|an|the)\s+/, "")
+        .split(
+          /\s+(?:under|below|within|up to|at most|no more than|with delivery|delivered|from|in|without|avoid|allergic to|budget|please|for)\b|[,;.!?]/,
+        )[0]
+        ?.trim() ?? "";
+    const typedCuisine = catalogueCuisine(typedTarget);
+    if (typedCuisine && (!explicitMutation || !/\bfrom\b/.test(request))) {
+      // A catalogue category stated by the user takes precedence over model extraction.
+      intent = "browse";
+      cuisineRef = typedCuisine;
+      dish = undefined;
+    } else if (
+      !explicitMutation &&
+      (limits.max_total !== undefined ||
+        alternativeSuffix ||
+        /^(?:please\s+)?(?:find|show me|suggest|recommend|i want|i would like)\s+/.test(request)) &&
+      /^[\p{L}]+(?:[ -][\p{L}]+){0,5}$/u.test(typedTarget) &&
+      !/\b(?:something|anything|whatever|food|meal|dish|item|option|breakfast|lunch|dinner|fastest|cheapest|spiciest|best|spicy|mild|light|veg|vegetarian|jain|and|or|not|no|with)\b/.test(
+        typedTarget,
+      )
+    ) {
+      intent = "browse";
+      dish = typedTarget;
+    }
+    if (intent === "browse" && /\bfrom\b/.test(request)) {
+      const from =
+        /\bfrom\s+([^,.!?;]+?)(?=\s+(?:under|below|within|without|in|please)\b|[,;.!?]|$)/.exec(
+          request,
+        )?.[1];
+      if (!from || /\b(?:and|or|instead of|but not)\b/.test(from))
+        return clarify("Which restaurant should I use?");
+      restaurant = from;
+    }
   }
   if (intent === "order") {
     if (!order) return clarify("Which dish would you like to add to your cart?");
@@ -355,11 +406,16 @@ export function validateIntent(raw: unknown, text: string) {
     intent,
     dish,
     restaurant,
-    cuisine: dietLabel ? undefined : /^dessert$/i.test(cuisineRef ?? "") ? "Desserts" : cuisineRef,
+    cuisine: dietLabel ? undefined : (catalogueCuisine(cuisineRef ?? "") ?? cuisineRef),
     city: cities[0],
     limits,
     qty,
     lowerSpice: /\bless spicy\b/.test(lower),
     allowsChoice,
+    allowsAlternative: Boolean(
+      alternativeSuffix &&
+        (dish || cuisineRef) &&
+        !/\b(?:and|or|instead of|but not)\b/.test(request),
+    ),
   } as const;
 }

@@ -11,3 +11,18 @@ One TypeScript service hosts Express REST, remote MCP, the Genie controller and 
 |What counts as proof?|[Runner](docs/10-EVALUATION-STRATEGY.md), [tests](docs/11-TESTING-STRATEGY.md), [operations](docs/12-DEPLOYMENT.md), [walkthrough](docs/14-DEMO-AND-SUBMISSION.md)|
 
 Implementation order and cost are in the [plan](docs/13-IMPLEMENTATION-PLAN.md). All diagrams describe targets.
+
+## Release topology
+
+```mermaid
+flowchart LR
+  Browser[Browser] -->|HTTPS REST and SSE| App[Render web service]
+  Client[MCP client] -->|HTTPS Streamable HTTP and bearer| App
+  App -->|Verified TLS and restricted runtime role| DB[(Render PostgreSQL 17)]
+  Browser -->|Auth SDK| Auth[Supabase Auth]
+  App -->|Verified user lookup| Auth
+  App -->|Bounded structured proposals| Models[Gemini and Groq]
+  App -->|Delegated SDK call over loopback| App
+```
+
+The approved image contains the SPA, Express routes and the order simulator. The managed database stores owner state, receipts, ordered lifecycle events and provider reservations. The release operator runs migrations with a separate role outside the app process. A restart uses durable status and approval evidence, and a disconnected browser reconciles the receipt before issuing new mutations. [Deployment and rollback](docs/12-DEPLOYMENT.md#c22-release-runbook)

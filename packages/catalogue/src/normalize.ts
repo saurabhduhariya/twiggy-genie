@@ -1,15 +1,5 @@
 import { Allergen, Allergens, City, Profile, Rupees } from "../../contracts/src/common.ts";
-
-const cuisines = [
-  "South Indian",
-  "North Indian",
-  "Chinese",
-  "Street Food",
-  "Healthy",
-  "Seafood",
-  "Biryani",
-  "Desserts",
-] as const;
+import cuisines from "./cuisines.json" with { type: "json" };
 const vegTypes = ["veg", "egg", "nonveg"] as const;
 const flags = [
   "diet_ok",

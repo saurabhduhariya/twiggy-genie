@@ -24,6 +24,13 @@ jobs:
       - run: pnpm test:policy
       - run: pnpm build
       - run: pnpm test:web:mock
+      - name: Verify the linux/amd64 release image
+        run: |
+          docker build --platform linux/amd64 --tag twiggy-genie:ci \
+            --build-arg "RELEASE_SHA=$GITHUB_SHA" \
+            --build-arg VITE_SUPABASE_URL=https://auth.example.test \
+            --build-arg VITE_SUPABASE_PUBLISHABLE_KEY=sb_publishable_release_smoke .
+          bash ops/release/smoke-image.sh twiggy-genie:ci
   database:
     runs-on: ubuntu-24.04
     timeout-minutes: 15

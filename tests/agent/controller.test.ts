@@ -1,4 +1,6 @@
 import { randomUUID } from "node:crypto";
+import { once } from "node:events";
+import type { AddressInfo } from "node:net";
 import { expect, it } from "vitest";
 import { resolvePrincipal } from "../../apps/server/src/auth/principal.ts";
 import { authorizeChat } from "../../apps/server/src/genie/actor.ts";
@@ -7,6 +9,7 @@ import { createGenie } from "../../apps/server/src/genie/controller.ts";
 import { providerFromEnv } from "../../apps/server/src/genie/provider.ts";
 import { validateIntent } from "../../apps/server/src/genie/intent.ts";
 import { chat } from "../../apps/server/src/http/contracts.ts";
+import { createApp } from "../../apps/server/src/main.ts";
 import { connect, mint, rest } from "../mcp/client.ts";
 import { fixture } from "../mcp/fixture.ts";
 import { tool } from "../mcp/journey.ts";
@@ -136,6 +139,119 @@ it.each([
   ).toEqual(["view_cart", "search_restaurants"]);
   expect((await (await rest(db.base, token, "/cart")).json()).items).toEqual([]);
   expect((await (await rest(db.base, token, "/orders")).json()).orders).toEqual([]);
+});
+
+it.each(["browse", "order", "clarify"])(
+  "preserves an unavailable typed cuisine when the proposal says %s",
+  async (intent) => {
+    const token = await mint(db.base, { diet: "veg", allergens: ["tree_nut"], city: "Mumbai" });
+    const genie = createGenie(db.runtime, `${db.base}/mcp`, {
+      ...scripted,
+      async interpret() {
+        return proposal(intent);
+      },
+    });
+    const result = await turnRunner(genie, await authorize(token))({ text: "a dessert under 150" });
+    expect(result.done).toMatchObject({ state: "Browse", prompt: null, outcome: "done" });
+    expect(result.events).toContainEqual(
+      expect.objectContaining({
+        type: "delta",
+        payload: { text: expect.stringMatching(/No eligible dish in Desserts cuisine.*149\.99/) },
+      }),
+    );
+    expect(
+      result.events.flatMap((event) => (event.type === "tool_started" ? [event.payload.tool] : [])),
+    ).toEqual(["view_cart", "search_restaurants"]);
+    expect((await (await rest(db.base, token, "/cart")).json()).version).toBe(0);
+  },
+);
+
+it.each(["Find smoked fig pudding", "Find smoked fig pudding under 250"])(
+  "preserves the dish in %s even when the provider returns only generic browse",
+  async (text) => {
+    const token = await mint(db.base, { diet: "veg", city: "Bengaluru" });
+    const result = await turnRunner(engine(), await authorize(token))({ text });
+    expect(result.done).toMatchObject({ prompt: null, outcome: "done" });
+    expect(result.events).toContainEqual(
+      expect.objectContaining({
+        type: "delta",
+        payload: { text: expect.stringContaining("No eligible dish matching smoked fig pudding") },
+      }),
+    );
+    expect((await (await rest(db.base, token, "/cart")).json()).items).toEqual([]);
+  },
+);
+
+it("labels substitutions, preserves mandatory limits and waits for an explicit selection", async () => {
+  const token = await mint(db.base, {
+    diet: "veg",
+    allergens: ["dairy"],
+    city: "Bengaluru",
+    budget: 250,
+  });
+  const run = turnRunner(engine(), await authorize(token));
+  const request = { text: "Find smoked fig pudding under 200 or a substitute" };
+  const result = await run(request);
+  expect(result.events).toContainEqual(
+    expect.objectContaining({
+      type: "delta",
+      payload: { text: expect.stringContaining("These are substitutions") },
+    }),
+  );
+  const prompt = result.done.prompt;
+  if (prompt?.kind !== "recommend" || !prompt.candidates[0])
+    throw new Error("Missing substitution options");
+  for (const { dish, restaurant } of prompt.candidates) {
+    expect(dish.pricePaise).toBeLessThan(20_000);
+    expect(dish.allergens).not.toContain("dairy");
+    expect(dish.eligible).toBe(true);
+    expect(dish.vegType).toBe("veg");
+    expect(restaurant.city).toBe("Bengaluru");
+  }
+  expect((await (await rest(db.base, token, "/cart")).json()).version).toBe(0);
+  const yes = await run({ ...reply(result), text: "yes" });
+  expect(yes.events.some((event) => event.type === "tool_started")).toBe(false);
+  const offered = await run(request);
+  const fresh = offered.done.prompt;
+  if (fresh?.kind !== "recommend" || !fresh.candidates[0])
+    throw new Error("Missing fresh substitution");
+  const selected = await run({
+    ...reply(offered),
+    text: "",
+    action: {
+      kind: "select",
+      dishId: fresh.candidates[0].dish.id,
+      cartVersion: fresh.cartVersion,
+      quantity: 1,
+    },
+  });
+  expect(selected.done.prompt).toMatchObject({ kind: "first" });
+  expect((await (await rest(db.base, token, "/orders")).json()).orders).toEqual([]);
+});
+
+it("keeps the public MCP host boundary while admitting only delegated loopback calls", async () => {
+  const token = await mint(db.base);
+  const service = createApp(db.runtime, {
+    publicOrigin: "https://genie.example.test",
+    allowInternalMcp: true,
+  }).listen(0, "127.0.0.1");
+  await once(service, "listening");
+  try {
+    const endpoint = `http://127.0.0.1:${(service.address() as AddressInfo).port}/mcp`;
+    expect((await fetch(endpoint, { headers: { Authorization: `Bearer ${token}` } })).status).toBe(
+      403,
+    );
+    const genie = createGenie(db.runtime, endpoint, scripted);
+    const browse = await turnRunner(
+      genie,
+      await authorize(token),
+    )({ text: "Find vegetarian food" });
+    expect(browse.done).toMatchObject({ outcome: "done", prompt: { kind: "recommend" } });
+  } finally {
+    await new Promise<void>((resolve, reject) =>
+      service.close((error) => (error ? reject(error) : resolve())),
+    );
+  }
 });
 
 it("asks one question on an ungrounded quantity and rejects tampered spans", async () => {

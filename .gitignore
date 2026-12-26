@@ -11,3 +11,4 @@ playwright-report/
 replit.nix
 
 /reports/eval/
+/reports/release/

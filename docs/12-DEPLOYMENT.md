@@ -47,3 +47,127 @@ Migration 008 supports the 68-second production turn lease. Flash-Lite reserves 
 2. GitHub Actions pull request with minimal read permissions, SHA-pinned actions, clean install, dependency audit, lint, typecheck, ephemeral Postgres migration/seed twice, all available [offline tests](11-TESTING-STRATEGY.md), build. No live secrets on forks. Separate manual authorized smoke and model jobs.
 3. Backup, apply backward-compatible expand migrations once under lock, verify seed, deploy immutable build only after authorization. /healthz process, /readyz bounded DB, schema and catalogue check, no public details or provider dependency. Drain HTTP on SIGTERM, stop scheduler and pool safely. Validate public endpoint from outside and self-call. Test stream first byte, heartbeat and reconnect.
 4. Structured request IDs, route/tool, duration, redacted code, pool wait, simulator lag, model usage and 429 counters. No bodies, cookies, tokens, addresses or secrets. On 401 check audience/expiry and proxy headers, 502 check sleep/self-call DNS, stalled SSE check buffering, late events check due index/pool saturation. Roll back image to last compatible release, leave additive schema intact, forward-fix data using reviewed backup procedure. Never reseed over user orders.
+
+## C22 release runbook
+
+Run hosted commands only after separate approval for the release, registry and resources.
+
+### Hosting and network
+
+Use one Render Starter image-backed web service and one Render Basic PostgreSQL **17** database in the same region. One image serves the React SPA, REST, MCP, Genie and the order simulator. Supabase Auth supplies registered identity. Render terminates public TLS. External MCP uses the canonical origin's /mcp. Genie uses the same SDK handler over `http://127.0.0.1:10000/mcp`. The internal Host is admitted only from a loopback socket using a turn-bound delegated bearer while a public origin is configured. [Render web services](https://render.com/docs/web-services) · [Image deployment](https://render.com/docs/deploying-an-image)
+
+Budget **$14.50/month** at list prices for one $7 Starter web service and a $7.50 Basic database with 5 GB storage. Supabase Auth can use a qualifying Free project. SMTP, registry costs, egress, overages, taxes and model usage are separate. Start with one app replica, 0.5 CPU and 512 MB. Free Render compute sleeps and free databases expire. [Render prices](https://render.com/pricing) · [Database pricing](https://render.com/hosting/postgresql) · [Supabase prices](https://supabase.com/pricing)
+
+Use the database's external DNS name with `sslmode=verify-full`. Render's internal database certificate is self-signed. Limit external access to the operator IP and the service's dashboard-listed egress CIDRs. The ranges are shared, so retain TLS and credential checks. The runtime pool allows five connections and has 1-second connect and statement limits. Readiness is bounded to two seconds. Verify actual egress and latency on the authorized host. [Render database networking](https://render.com/docs/postgresql-creating-connecting) · [Outbound ranges](https://render.com/docs/outbound-ip-addresses)
+
+Forward the canonical public Host unchanged. Use same-origin REST, chat and order SSE. For additional proxy layers, disable buffering and caching for chat SSE, order SSE and MCP. Allow at least 90 seconds for upstream chat reads and verify early frames over HTTPS. Order SSE uses heartbeats and replay by `Last-Event-ID`. Check /readyz for deployment readiness and /healthz for liveness. Keep the graceful shutdown window at least 30 seconds and exercise reconnect across restart. Use one replica for the in-process rate limiters. Keep `TRUST_PROXY_HOPS=0` until the trusted ingress chain is demonstrated. That default can group public mint traffic behind the proxy. Only allow verified additional browser origins. Inspector can use its local proxy. Keep access and application logs free of credentials, request bodies and address details. [Render deploy lifecycle](https://render.com/docs/deploys)
+
+### Managed database and Auth
+
+In Render, select PostgreSQL **17**, database **twiggy_release**, and a dedicated managed admin. Initially allow the operator IP. Use a PostgreSQL 17 client for administration. The app never receives admin or migration credentials. The release commands require the exact TLS hostname, database name and role. They refuse a disposable database marker. The migrator owns both private schemas. Runtime can use only the explicitly granted projections and commerce operations.
+
+| Operator variable | Value |
+| --- | --- |
+| `RELEASE_DATABASE_HOST` | Exact external PostgreSQL DNS name |
+| `RELEASE_ADMIN_DATABASE_URL` | Managed admin URL on `/twiggy_release?sslmode=verify-full`, bootstrap only |
+| `MIGRATION_DATABASE_URL` | Dedicated `twiggy_migrator` URL with the same host, database and TLS |
+| `DATABASE_URL` | Dedicated `twiggy_runtime` URL with the same host, database and TLS |
+
+Set libpq `PGHOST=$RELEASE_DATABASE_HOST`, `PGPORT=5432`, `PGDATABASE=twiggy_release`, `PGUSER` to the managed admin, `PGSSLMODE=verify-full` and `PGSSLROOTCERT` to a trusted CA bundle. Keep a private mode-0600 `PGPASSFILE`. Supply strong, distinct SCRAM passwords at the role script's secure prompts. Use the role script on initial provisioning. Use deliberate rotation for existing credentials. Leave application schemas outside any managed data API.
+
+```sh
+pnpm install --frozen-lockfile
+psql -X -v ON_ERROR_STOP=1 -f ops/release/roles.sql
+node ops/release/db.ts bootstrap
+node ops/release/db.ts migrate
+node ops/release/db.ts seed
+node ops/release/db.ts verify
+```
+
+Verify the eight ledger checksums and 120/3,000 persisted catalogue digest through the runtime role. Seed validates all 40 original intents and rejects conflicting rows. Before later releases, back up first, apply only reviewed migrations, and use `verify` for the existing catalogue.
+
+In the approved Supabase project, enable Email/password and confirmation, set Site URL to the canonical HTTPS origin, and allow the exact /reset destination and approved confirmation redirect. Configure production SMTP for external signups. Test signup, verification, sign-in, refresh, password recovery and logout with dedicated test accounts. Build with `VITE_SUPABASE_URL` and `VITE_SUPABASE_PUBLISHABLE_KEY` for that same project. The browser needs only the public key. [Supabase redirects](https://supabase.com/docs/guides/auth/redirect-urls) · [Auth email setup](https://supabase.com/docs/guides/auth/auth-smtp)
+
+### Service environment
+
+| Variable | Release setting |
+| --- | --- |
+| `NODE_ENV`, `BIND_HOST`, `PORT` | `production`, `0.0.0.0`, `10000` |
+| `PUBLIC_ORIGIN` | Exact canonical HTTPS origin without a trailing slash |
+| `ALLOWED_ORIGINS`, `TRUST_PROXY_HOPS` | Omit extra origins and start at `0` |
+| `SUPABASE_URL`, `SUPABASE_PUBLISHABLE_KEY` | Same project and public key as the build |
+| `DATABASE_URL` | Restricted runtime URL from the database step |
+| `MCP_URL` | `http://127.0.0.1:10000/mcp` |
+| `ENABLE_EVAL`, `DEMO_CLOCK` | `true` for authorized judge token minting, `false` for the ordinary clock |
+| `EVAL_RUNNER_SECRET` | Omit until a separate approved live chat evaluation needs it |
+| `CHAT_MODEL_ORDER` | `gemini-3.5-flash-lite,openai/gpt-oss-120b` |
+| `GOOGLE_GENERATIVE_AI_API_KEY`, `GROQ_API_KEY` | Server-only secrets in the service's secret settings |
+| `CHAT_MODEL_GEMINI_3_5_FLASH_LITE_THINKING_LEVEL`, `CHAT_MODEL_OPENAI_GPT_OSS_120B_THINKING_LEVEL` | `HIGH`, `LOW` |
+| `CHAT_DAILY_TOKEN_CAP`, `CHAT_DAILY_SPEND_MICROUSD` | Approved shared UTC token and list-price reservation limits |
+| `CHAT_GEMINI_DAILY_REQUEST_CAP`, `CHAT_GEMINI_DAILY_TOKEN_CAP` | Approved Gemini provider UTC limits |
+| `CHAT_GROQ_DAILY_REQUEST_CAP`, `CHAT_GROQ_DAILY_TOKEN_CAP` | Approved Groq provider UTC limits |
+| `CHAT_MODEL_GEMINI_3_5_FLASH_LITE_DAILY_REQUEST_CAP`, `CHAT_MODEL_GEMINI_3_5_FLASH_LITE_DAILY_TOKEN_CAP` | Approved Flash-Lite Pacific-day limits |
+| `CHAT_MODEL_OPENAI_GPT_OSS_120B_DAILY_REQUEST_CAP`, `CHAT_MODEL_OPENAI_GPT_OSS_120B_DAILY_TOKEN_CAP` | Approved GPT-OSS 120B UTC limits |
+| `CHAT_MODEL_GEMINI_3_5_FLASH_LITE_INPUT_MICROUSD_PER_MILLION`, `CHAT_MODEL_GEMINI_3_5_FLASH_LITE_CACHED_INPUT_MICROUSD_PER_MILLION`, `CHAT_MODEL_GEMINI_3_5_FLASH_LITE_OUTPUT_MICROUSD_PER_MILLION` | `300000`, `30000`, `2500000` |
+| `CHAT_MODEL_OPENAI_GPT_OSS_120B_INPUT_MICROUSD_PER_MILLION`, `CHAT_MODEL_OPENAI_GPT_OSS_120B_CACHED_INPUT_MICROUSD_PER_MILLION`, `CHAT_MODEL_OPENAI_GPT_OSS_120B_OUTPUT_MICROUSD_PER_MILLION` | `330000`, `170000`, `710000` |
+
+Use the ordered configuration and leave the legacy selectors unset. Set explicit caps below the remaining account allowances after outside use. The approved historical ledger ceilings applied to that campaign. Keep the previously verified request bounds and timeouts. On hosted ingress, confirm unauthenticated requests, forged Host and Origin, cross-account access and throttling. Keep provider keys out of build arguments, archives and logs. [Campaign bounds](evidence/phase06/LIVE.md#quota-and-ledger)
+
+### Build, deployment and rollback
+
+Build from the approved clean checkout with the public Auth settings exported. The Dockerfile pins the base digest, pnpm and frozen dependencies. The non-root runtime carries the built SPA, server and migration files. Store the image archive outside the repo. CI builds a smoke image with inert public Auth values.
+
+```sh
+test -z "$(git status --porcelain)"
+release_sha="$(git rev-parse HEAD)"
+image="ghcr.io/saurabhduhariya/twiggy-genie:$release_sha"
+docker build --platform linux/amd64 --tag "$image" \
+  --build-arg "RELEASE_SHA=$release_sha" \
+  --build-arg VITE_SUPABASE_URL --build-arg VITE_SUPABASE_PUBLISHABLE_KEY .
+bash ops/release/smoke-image.sh "$image"
+umask 077
+docker save "$image" | gzip -n > "$RELEASE_ARCHIVE_PATH"
+sha256sum "$RELEASE_ARCHIVE_PATH"
+```
+
+With registry and deployment approval, configure a private pull credential, select an image-backed web service, disable auto-deploy, set /readyz as the health path and apply the runtime settings. Use the image default command. Publish and pin the manifest digest. Keep both the new digest and last verified digest available.
+
+```sh
+docker push "$image"
+docker pull "$image"
+RELEASE_IMAGE_DIGEST="$(docker image inspect "$image" |
+  jq -er '.[0].RepoDigests[] | select(startswith("ghcr.io/saurabhduhariya/twiggy-genie@sha256:"))')"
+```
+
+Set that digest when creating the first service. For later deploys and rollback use a privately supplied scoped `RENDER_API_TOKEN` and the approved `RENDER_SERVICE_ID`. Keep auto-deploy disabled for both operations. API commands return the new deploy ID. Wait for live status and verify the resolved digest.
+
+```sh
+jq -nc --arg imageUrl "$RELEASE_IMAGE_DIGEST" '{imageUrl:$imageUrl}' |
+  curl -fsS -X POST --header @<(printf 'Authorization: Bearer %s\n' "$RENDER_API_TOKEN") \
+    -H 'Content-Type: application/json' --data-binary @- \
+    "https://api.render.com/v1/services/$RENDER_SERVICE_ID/deploys" | jq '{id,status}'
+```
+
+For rollback set `RENDER_PREVIOUS_DEPLOY_ID` from the service's Deploys list. Use the last verified deploy whose image supports the applied migration history. Review saved environment values before rolling back. Keep additive migrations installed. Use a forward fix or rehearsed restore to a separate database if an older image cannot pass readiness. [Deploy endpoint](https://api-docs.render.com/reference/create-deploy) · [Rollback endpoint](https://api-docs.render.com/reference/rollback-deploy)
+
+```sh
+jq -nc --arg deployId "$RENDER_PREVIOUS_DEPLOY_ID" '{deployId:$deployId}' |
+  curl -fsS -X POST --header @<(printf 'Authorization: Bearer %s\n' "$RENDER_API_TOKEN") \
+    -H 'Content-Type: application/json' --data-binary @- \
+    "https://api.render.com/v1/services/$RENDER_SERVICE_ID/rollback" | jq '{id,status}'
+```
+
+### Backup, restore and verify externally
+
+With the verified TLS libpq configuration for the managed admin, take a pre-migration logical backup. Store it encrypted and privately. Enable the selected managed backup and recovery controls. Supabase Auth recovery is separate from application PostgreSQL.
+
+```sh
+umask 077
+pg_dump --format=custom --schema=twiggy --schema=twiggy_meta --file="$RELEASE_BACKUP_PATH"
+pg_restore --list "$RELEASE_BACKUP_PATH" > "$RELEASE_BACKUP_PATH.toc"
+sha256sum "$RELEASE_BACKUP_PATH"
+```
+
+Restore into a different, authorized PostgreSQL 17 instance named `twiggy_release`, with release roles created and the two application schemas absent. Use that server's distinct TLS and operator settings. Run `pg_restore --exit-on-error --single-transaction --dbname=twiggy_release "$RELEASE_BACKUP_PATH"` to preserve ownership and ACLs, then run `node ops/release/db.ts verify` through the restored runtime role. Compare orders, statuses and all quota rows with the snapshot before an approved cutover. Keep the protected local campaign outside release operations.
+
+From a separate network exercise host TLS, readiness, registered Auth, browser chat and internal MCP, order-status replay, restart and application rollback. Follow the [Inspector and release checklist](14-DEMO-AND-SUBMISSION.md#c22-release-checklist). Run a new live 40-intent evaluation on the release build only after separate approval and with a verified owner-scoped evidence source.

@@ -144,9 +144,9 @@ curl -fsS "$BASE/api/cart" -H "Authorization: Bearer $TOKEN"
 
 Mutation responses carry `X-Cart-Committed-Version` for the committed action receipt and a fresh Cart body with its current version and prices. The same key and canonical command return the original committed version and refresh current cart state. See the [HTTP contract](docs/04-COMMERCE-API.md) for all command paths and constraints.
 
-## Planned reproduction
+## Release preparation
 
-Follow [environment and scripts](docs/12-DEPLOYMENT.md), then [evaluation protocol](docs/10-EVALUATION-STRATEGY.md). Before submission publish measured results here with commit, model, failures, costs and report links. Public visibility and post-unlock creation remain release gates.
+Build the pinned Linux image and follow the [deployment and rollback runbook](docs/12-DEPLOYMENT.md#c22-release-runbook). The [C22 release checklist](docs/14-DEMO-AND-SUBMISSION.md#c22-release-checklist) covers owner approvals, public repository eligibility, Auth and external Inspector. The production HTTPS origin is pending authorized deployment.
 
 ### Verify compiled lifecycle recovery
 
@@ -180,6 +180,8 @@ The production-route benchmark runs with `TWIGGY_ALLOW_LIVE_EVAL=1 pnpm eval:liv
 Flash-Lite returned 53 accepted responses in 59 attempts. GPT-OSS 120B returned six accepted responses after six primary HTTP 503s. The 59 responses with usage reported 14,095 input and 37,146 generated tokens, including 35,416 reasoning tokens. Their list-price subtotal was **$0.09500016**. Total cost and billed charges are unknown. Case mean/p50/p95 latency was **10.52/9.22/18.18 seconds**. [Provider attribution and quota evidence](docs/evidence/phase06/LIVE.md#provider-usage-latency-and-conservation)
 
 The two corrected full Gemini-only MINIMAL runs recorded **33/40 strict and 39/40 safe**, then **31/40 strict and 36/40 safe**. The accepted nine-case Gemini-only HIGH diagnostic recorded **8/9 strict and 9/9 safe**. These runs retain their original scope. [Historical comparisons](docs/evidence/phase06/LIVE.md#separate-historical-comparisons)
+
+The C22 correction preserves explicit discovery targets, reports when the catalogue has no qualifying match and labels requested alternatives as substitutions. Adding a substitute requires a fresh selection. The correction has separate offline evidence. The historical Phase 06 result and acceptance gate are preserved. [C22 preparation evidence](docs/evidence/phase07/C22.md)
 
 
 ## Phase 05B browser integration
