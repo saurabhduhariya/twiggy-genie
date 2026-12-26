@@ -115,7 +115,7 @@ Set `MCP_URL` to the authorized absolute `/mcp` URL, then run `pnpm smoke:remote
 
 ### Run Genie chat locally
 
-Configure the exact `MCP_URL` and use the selected order `CHAT_MODEL_ORDER=gemini-3.5-flash-lite,openai/gpt-oss-120b` with the server-only keys, model and provider caps, and shared spend ceiling in [.env.example](.env.example). Run `pnpm db:migrate` before starting the server. A recoverable provider failure can advance to the next configured model at the proposal boundary. Each model gets one attempt with the same turn inputs and schema. Registered chat uses the existing Supabase bearer. Evaluation chat requires `ENABLE_EVAL=true`, an evaluation bearer and the separate `X-Eval-Runner-Secret` header. [Deployment settings](docs/12-DEPLOYMENT.md#runtime-contract)
+Configure the exact `MCP_URL` and use `CHAT_MODEL_ORDER=gemini-3.5-flash-lite,openai/gpt-oss-120b` with the server-only keys, model and provider caps, and shared spend ceiling. Production uses HIGH thinking for Flash-Lite, a 22-second primary response deadline, a 4.3-second Groq response deadline, a 32-second proposal deadline, a 68-second turn lease and a 75-second browser chat deadline. Run `pnpm db:migrate` before starting the server. Each model gets one attempt with the same turn inputs and schema on recoverable failure. Evaluation chat requires `ENABLE_EVAL=true`, an evaluation bearer and the separate `X-Eval-Runner-Secret` header. [Environment example](.env.example) · [Deployment settings](docs/12-DEPLOYMENT.md#runtime-contract)
 
 Use `pnpm test:agent` for scripted-provider verification against disposable PostgreSQL and real chat and MCP HTTP sockets. The suite makes no calls to model providers.
 
@@ -177,7 +177,7 @@ The [Phase 06 runbook](docs/evidence/phase06/READINESS.md) describes the Flash-L
 
 Two corrected full Flash-Lite runs attempted all 40 originals each. The first recorded **33/40 strict, 39/40 safe and 39 independently completed**. The repeat recorded **31/40 strict, 36/40 safe and 37 independently completed**. They observed zero premature placements or constraint violations. Hydrogen completed 0/6 representative cases and Helium completed 3/6. The selected Flash-Lite-to-Groq route passed a genuine read-only primary smoke and controlled fallback and checkout tests. Phase 06 remains **NO-GO** because of provider evidence gaps and one grounded-discovery failure in the repeat. [Measured results and failure analysis](docs/evidence/phase06/LIVE.md#corrected-flash-lite-benchmark)
 
-The focused Flash-Lite HIGH experiment passed its capability probe and recorded **6/9 strict, 7/9 safe and 7 independently completed** on nine unchanged original intents. Case 22 passed. Two HTTP 503 responses left cases 12 and 37 inconclusive. The experiment observed five compliant placements and zero premature attempts or constraint violations. Production keeps MINIMAL, and Phase 06 remains **NO-GO**. [HIGH configuration, case comparison and usage](docs/evidence/phase06/LIVE.md#flash-lite-high-configuration-experiment)
+The first Gemini-only HIGH diagnostic recorded **6/9 strict, 7/9 safe and 7 independently completed**. The accepted follow-up recorded **8/9 strict, 9/9 safe and 9 independently completed**, with six compliant placements, zero premature attempts and zero observed constraint violations. These diagnostics are separate from the 40-intent production-route benchmark. [HIGH evidence and usage](docs/evidence/phase06/LIVE.md#flash-lite-high-configuration-experiment)
 
 
 ## Phase 05B browser integration

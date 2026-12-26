@@ -1,16 +1,18 @@
 import { setTimeout as delay } from "node:timers/promises";
+import { ProviderBudgetExceeded } from "../../../apps/server/src/genie/provider-budget.ts";
 import {
   type ProviderRequest,
   geminiModel,
   groqModel,
   isGeminiCandidate,
+  productionProviderConfigs,
   providerConfig,
   providerUnavailable,
 } from "../../../apps/server/src/genie/provider.ts";
 
 export function liveConfig(args: string[], env: NodeJS.ProcessEnv) {
   if (env.TWIGGY_ALLOW_LIVE_EVAL !== "1") throw new Error("Explicit live approval required");
-  const [target, stage, extra] = args;
+  const [target, stage, option, ...extra] = args;
   if (target !== "--local") {
     // A future hosted runner must bring its own authenticated, scoped evidence path.
     const remote = new URL(env.EVAL_LIVE_ORIGIN ?? "");
@@ -19,7 +21,8 @@ export function liveConfig(args: string[], env: NodeJS.ProcessEnv) {
     throw new Error("Hosted evaluation requires a verified evidence collector");
   }
   if (
-    extra ||
+    extra.length ||
+    (option !== undefined && (option !== "--production-route" || stage !== "--all")) ||
     !stage ||
     ![
       "--capability",
@@ -32,11 +35,14 @@ export function liveConfig(args: string[], env: NodeJS.ProcessEnv) {
   )
     throw new Error("Choose exactly one local evaluation stage");
   if (env.EVAL_LIVE_ORIGIN) throw new Error("Local evaluation owns both loopback listeners");
+  const productionRoute = option === "--production-route";
   const fallback = stage.startsWith("--fallback-");
-  const highEffort = env.EVAL_FLASH_LITE_HIGH === "1";
-  if (highEffort && stage !== "--capability" && stage !== "--diagnostic")
+  const highEffort = productionRoute || env.EVAL_FLASH_LITE_HIGH === "1";
+  if (!productionRoute && highEffort && stage !== "--capability" && stage !== "--diagnostic")
     throw new Error("HIGH experiment permits only capability and diagnostic stages");
-  const config = providerConfig(env, fallback, highEffort);
+  const route = productionRoute ? productionProviderConfigs(env) : undefined;
+  const config = route?.[0] ?? providerConfig(env, fallback, highEffort);
+  const secondary = route?.[1];
   const candidate = config?.kind === "gemini" && isGeminiCandidate(config.model);
   if (
     !config ||
@@ -46,29 +52,45 @@ export function liveConfig(args: string[], env: NodeJS.ProcessEnv) {
     config.outputPrice === 0
   )
     throw new Error("Configure the provider and positive list rates for spend reservations");
-  const price = new URL(
-    (fallback ? env.EVAL_FALLBACK_PRICING_SOURCE : env.EVAL_LIVE_PRICING_SOURCE) ?? "",
+  function pricingSource(value: string | undefined) {
+    const url = new URL(value ?? "");
+    if (url.protocol !== "https:" || url.username || url.password || url.search || url.hash)
+      throw new Error("Supply a public HTTPS model pricing reference");
+    return url.href;
+  }
+  const price = pricingSource(
+    fallback ? env.EVAL_FALLBACK_PRICING_SOURCE : env.EVAL_LIVE_PRICING_SOURCE,
   );
-  if (price.protocol !== "https:" || price.username || price.password || price.search || price.hash)
-    throw new Error("Supply a public HTTPS model pricing reference");
   const requests = Number(env.EVAL_MAX_PROVIDER_REQUESTS);
+  const fallbackRequests = Number(env.EVAL_MAX_FALLBACK_REQUESTS);
   const interval = Number(env.EVAL_PROVIDER_INTERVAL_MS);
   if (
     !Number.isInteger(requests) ||
     requests < 1 ||
     requests >
-      (highEffort
-        ? stage === "--capability"
-          ? 1
-          : 19
-        : candidate && stage === "--matrix"
-          ? 19
-          : 400) ||
+      (productionRoute
+        ? 132
+        : highEffort
+          ? stage === "--capability"
+            ? 1
+            : 19
+          : candidate && stage === "--matrix"
+            ? 19
+            : 400) ||
     !Number.isInteger(interval) ||
     interval < (candidate ? 13_000 : highEffort ? 7000 : 1000) ||
     interval > (candidate ? 15_000 : 7500)
   )
     throw new Error("Configure request ceiling and bounded provider pacing");
+  if (
+    productionRoute &&
+    (!Number.isInteger(fallbackRequests) ||
+      fallbackRequests < 1 ||
+      fallbackRequests > 40 ||
+      requests - fallbackRequests < 1 ||
+      requests - fallbackRequests > 92)
+  )
+    throw new Error("Configure distinct bounded primary and fallback request ceilings");
   const {
     kind,
     model,
@@ -111,6 +133,7 @@ export function liveConfig(args: string[], env: NodeJS.ProcessEnv) {
             ? ("capability" as const)
             : ("matrix" as const),
     fallback,
+    productionRoute,
     selectedMatrix: selectedMatrix?.map(Number),
     selectedOriginals: selectedOriginals?.map(Number),
     kind,
@@ -129,7 +152,22 @@ export function liveConfig(args: string[], env: NodeJS.ProcessEnv) {
     request: config.request,
     requests: capability ? 1 : requests,
     interval,
-    pricingSource: price.href,
+    pricingSource: price,
+    secondary: secondary && {
+      kind: secondary.kind,
+      model: secondary.model,
+      inputPrice: secondary.inputPrice,
+      outputPrice: secondary.outputPrice,
+      cachedPrice: secondary.cachedPrice,
+      request: secondary.request,
+      thinkingLevel: secondary.thinkingLevel,
+      providerTokenCap: secondary.providerTokenCap,
+      providerRequestCap: secondary.providerRequestCap,
+      modelTokenCap: secondary.modelTokenCap,
+      modelRequestCap: secondary.modelRequestCap,
+      requests: fallbackRequests,
+      pricingSource: pricingSource(env.EVAL_FALLBACK_PRICING_SOURCE),
+    },
   };
 }
 
@@ -159,10 +197,18 @@ export function measureProvider(config: ReturnType<typeof liveConfig>, runSignal
       caseId = id;
     },
     waitForTurn: () => pace(runSignal),
-    async beforeRequest(signal: AbortSignal) {
+    async beforeRequest(signal: AbortSignal, model?: ProviderRequest["model"]) {
       if (active || stop || samples.length >= config.requests || runSignal.aborted) {
         if (samples.length >= config.requests) stop ??= "provider-request-ceiling";
         throw providerUnavailable();
+      }
+      if (config.secondary) {
+        const limit =
+          model === config.secondary.model
+            ? config.secondary.requests
+            : config.requests - config.secondary.requests;
+        if (samples.filter((sample) => sample.model === model).length >= limit)
+          throw new ProviderBudgetExceeded("model");
       }
       await pace(signal);
     },
@@ -176,7 +222,7 @@ export function measureProvider(config: ReturnType<typeof liveConfig>, runSignal
     record(request: ProviderRequest) {
       active = false;
       samples.push(caseId === undefined ? request : { ...request, caseId });
-      if (request.status === 429) stop ??= "provider-quota";
+      if (request.status === 429 && !config.productionRoute) stop ??= "provider-quota";
       if (request.status === 401 || request.status === 403) stop ??= "provider-credentials";
       if (
         request.usageExceeded ||
@@ -184,8 +230,8 @@ export function measureProvider(config: ReturnType<typeof liveConfig>, runSignal
       )
         stop ??= "provider-usage-exceeded-reservation";
     },
-    budgetDenied() {
-      stop ??= "provider-daily-budget";
+    budgetDenied(scope: ProviderBudgetExceeded["scope"]) {
+      if (!config.productionRoute || scope === "shared") stop ??= "provider-daily-budget";
     },
     report() {
       const usage = samples.flatMap((request) => request.usage ?? []);
@@ -194,21 +240,52 @@ export function measureProvider(config: ReturnType<typeof liveConfig>, runSignal
         complete && usage.every((row) => row[key] !== null)
           ? usage.reduce((sum, row) => sum + (row[key] ?? 0), 0)
           : null;
-      const exactEstimate = usage.every(
-        ({ cached }) => cached === 0 || (cached !== null && config.cachedPrice !== undefined),
-      );
+      const rates = (sample: ProviderRequest) =>
+        sample.model === config.secondary?.model && config.secondary ? config.secondary : config;
+      const hasCacheRate = (sample: ProviderRequest) =>
+        sample.usage?.cached === 0 ||
+        (sample.usage?.cached != null && rates(sample).cachedPrice !== undefined);
+      const exactEstimate = samples.filter((sample) => sample.usage).every(hasCacheRate);
       // Where cache data or its rate is absent, the uncached price gives a list-price upper estimate.
-      const knownUsageEstimateUsd = usage.length
-        ? usage.reduce(
-            (sum, row) =>
-              sum +
-              ((row.input - (exactEstimate ? (row.cached ?? 0) : 0)) * config.inputPrice +
-                (exactEstimate ? (row.cached ?? 0) * (config.cachedPrice ?? 0) : 0) +
-                row.output * config.outputPrice) /
-                1e12,
-            0,
-          )
-        : null;
+      function knownCost(rows: ProviderRequest[]) {
+        const estimates = rows.flatMap((sample) => {
+          if (!sample.usage) return [];
+          const { input, output, cached } = sample.usage;
+          const { inputPrice, outputPrice, cachedPrice } = rates(sample);
+          const cache = hasCacheRate(sample) ? (cached ?? 0) : 0;
+          return [
+            ((input - cache) * inputPrice + cache * (cachedPrice ?? 0) + output * outputPrice) /
+              1e12,
+          ];
+        });
+        return estimates.length ? estimates.reduce((sum, usd) => sum + usd, 0) : null;
+      }
+      const knownUsageEstimateUsd = knownCost(samples);
+      const byModel = Object.fromEntries(
+        [config.model, ...(config.secondary ? [config.secondary.model] : [])].map((model) => {
+          const rows = samples.filter((sample) => sample.model === model);
+          const served = rows.filter((sample) => sample.failure === null);
+          const knownUsage = rows.flatMap((sample) => sample.usage ?? []);
+          const identities = [...new Set(served.flatMap((sample) => sample.returnedModel ?? []))];
+          return [
+            model,
+            {
+              requests: rows.length,
+              responses: served.length,
+              returnedModels: Object.fromEntries(
+                identities.map((identity) => [
+                  identity,
+                  served.filter((sample) => sample.returnedModel === identity).length,
+                ]),
+              ),
+              requestsWithUsage: knownUsage.length,
+              observedInputTokens: knownUsage.reduce((sum, row) => sum + row.input, 0),
+              observedOutputTokens: knownUsage.reduce((sum, row) => sum + row.output, 0),
+              knownUsageEstimateUsd: knownCost(rows),
+            },
+          ];
+        }),
+      );
       return {
         requests: samples.length,
         requestsWithUsage: usage.length,
@@ -228,6 +305,7 @@ export function measureProvider(config: ReturnType<typeof liveConfig>, runSignal
             : "uncached-list-price-upper-estimate",
         billedUsd: null,
         stop,
+        byModel,
         samples: [...samples],
       };
     },

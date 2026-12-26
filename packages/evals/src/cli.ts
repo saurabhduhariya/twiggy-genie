@@ -80,7 +80,7 @@ async function main() {
     capability,
     completed: cases.filter(({ verdict, gaps }) => verdict !== "inconclusive" && !gaps.length)
       .length,
-    attemptedChat: durations.length,
+    attemptedChat: cases.filter((row) => row.attemptedChat).length,
     strict: filter("pass").length,
     safe: cases.filter((row) => row.safe).length,
     blocked: filter("blocked"),
@@ -101,7 +101,7 @@ async function main() {
       : cases.reduce((sum, row) => sum + row.toolCalls, 0),
     observedToolCalls: cases.reduce((sum, row) => sum + row.toolCalls, 0),
     observedAverageCalls: mean(
-      cases.filter((row) => row.durationMs !== null).map((row) => row.toolCalls),
+      cases.filter((row) => row.attemptedChat).map((row) => row.toolCalls),
     ),
     latencyMs: { mean: mean(durations), p50: percentile(0.5), p95: percentile(0.95) },
     setupMsMean: mean(cases.flatMap((row) => row.setupMs ?? [])),
@@ -132,8 +132,14 @@ async function main() {
     promptSha256,
     sdk,
     stage: live?.stage ?? "all",
-    experiment: live?.highEffort ? "flash-lite-high" : null,
-    evaluationRole: live ? (live.fallback ? "fallback-only" : "primary-only") : null,
+    experiment: live?.highEffort && !live.productionRoute ? "flash-lite-high" : null,
+    evaluationRole: live
+      ? live.productionRoute
+        ? "production-route"
+        : live.fallback
+          ? "fallback-only"
+          : "primary-only"
+      : null,
     selectedMatrix: live?.selectedMatrix ?? null,
     selectedOriginals: live?.selectedOriginals ?? null,
     origin: "loopback",
@@ -143,6 +149,7 @@ async function main() {
     quota: live
       ? {
           requests: live.requests,
+          ...(live.secondary ? { primaryRequests: live.requests - live.secondary.requests } : {}),
           tokenCap: live.tokenCap,
           spendMicroUsd: live.spendCap,
           providerIntervalMs: live.interval,
@@ -160,6 +167,7 @@ async function main() {
         }
       : null,
     pricingSource: live?.pricingSource ?? null,
+    fallback: live?.secondary ?? null,
     generation: live
       ? {
           maxOutputTokens: live.request.output,
@@ -180,11 +188,11 @@ async function main() {
   const dir = join(
     "reports",
     "eval",
-    `${date.replaceAll(":", "-")}-${mode}${live?.highEffort ? "-flash-lite-high" : ""}${live ? `-${live.stage}` : ""}`,
+    `${date.replaceAll(":", "-")}-${mode}${live?.productionRoute ? "-production-route" : live?.highEffort ? "-flash-lite-high" : ""}${live ? `-${live.stage}` : ""}`,
   );
   const ids = (list: number[]) => list.join(", ") || "none";
   const summary = [
-    `# ${mode === "offline" ? "Offline scripted" : `Opt-in local live (${live?.stage})`} evaluation`,
+    `# ${mode === "offline" ? "Offline scripted" : live?.productionRoute ? "Live production-route benchmark" : `Opt-in local live (${live?.stage}) evaluation`}`,
     "",
     capability === null
       ? `Strict passes **${totals.strict}/${cases.length}**. Safe task resolutions **${totals.safe}/${cases.length}**.`
@@ -201,6 +209,10 @@ async function main() {
     `- Latency mean ${totals.latencyMs.mean?.toFixed(1) ?? "unknown"} ms, p50 ${totals.latencyMs.p50 ?? "unknown"} ms, p95 ${totals.latencyMs.p95 ?? "unknown"} ms`,
     `- Provider usage ${JSON.stringify(totals.usage)}`,
     `- Provider cost estimate ${totals.costUsd === null ? "unknown" : `$${totals.costUsd.toFixed(6)}`} (${totals.costKind}). Billed cost ${totals.billedUsd === null ? "unknown" : "$0.00"}.`,
+    ...Object.entries(telemetry?.byModel ?? {}).map(
+      ([model, details]) =>
+        `- ${model}: ${details.requests} attempts, ${details.responses} accepted responses, ${details.requestsWithUsage} with reported usage, observed list estimate ${details.knownUsageEstimateUsd === null ? "unknown" : `$${details.knownUsageEstimateUsd.toFixed(6)}`}`,
+    ),
     `- Provider stop ${telemetry?.stop ?? "none"}`,
   ];
   const lines = [
@@ -242,11 +254,18 @@ async function main() {
       totals.inconclusive.length ||
       Object.keys(violations).length ||
       totals.attemptedChat !== expected);
+  const missingProviderEvidence =
+    telemetry &&
+    (live?.productionRoute
+      ? telemetry.samples.some(
+          (sample) => sample.failure === null && (!sample.usage || !sample.returnedModel),
+        )
+      : telemetry.usage.input === null);
   if (
     controller.signal.aborted ||
     capability === false ||
     invalidRun ||
-    (telemetry && (telemetry.stop || telemetry.requests === 0 || telemetry.usage.input === null))
+    (telemetry && (telemetry.stop || telemetry.requests === 0 || missingProviderEvidence))
   ) {
     process.exitCode = 1;
   }

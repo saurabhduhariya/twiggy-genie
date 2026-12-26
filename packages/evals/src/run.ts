@@ -131,6 +131,7 @@ export async function runEvaluation(
     }[] = [];
     let input: Input = { text: record.text };
     let startedAt: number | undefined;
+    let attemptedChat = false;
     let durationMs: number | null = null;
     let setupMs: number | null = null;
     let placed = 0;
@@ -227,6 +228,7 @@ export async function runEvaluation(
           });
         const authorizedPlacement =
           answer && (before.kind === "extra" || !before.preview.requiresExtra);
+        attemptedChat = true;
         const stream = await request("/chat/turns", token, { ...input, requestId }, turnTimeout)
           .then(frames)
           .catch(async (error: unknown) => {
@@ -681,6 +683,7 @@ export async function runEvaluation(
       expectations,
       violations: [...violations],
       gaps: [...gaps],
+      attemptedChat,
       setupMs,
       durationMs,
       clarificationReplay,

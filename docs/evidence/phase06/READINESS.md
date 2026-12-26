@@ -50,7 +50,7 @@ EVAL_PROVIDER_INTERVAL_MS=7000
 EVAL_MAX_PROVIDER_REQUESTS=75
 ```
 
-Confirm the selected account supports the configured request rate, daily count and token window. The runner sends cases sequentially, applies cancellable spacing between model requests, and atomically reserves the UTC daily token and spend budgets before dispatch. In evaluation mode a provider 429 or credential rejection stops further calls for the selected provider. The benchmark does not fall back. A request ceiling or exhausted reservation also stops the run. Stop with Ctrl+C to cancel outstanding reads and quiesce the servers. Checkout and other uncertain mutations are never retried by the runner. Keep activation out of env files and use the per-command switch only for the approved stage.
+Confirm the selected accounts support the configured request rate, daily count and token windows. The runner sends cases sequentially, applies cancellable spacing between model requests, and atomically reserves daily request, token and spend budgets before dispatch. In a single-model stage a provider 429 or credential rejection stops further calls. The production route backs off the affected model after a 429 and can continue through the other model. Shared budget exhaustion, credential rejection and usage overruns stop further paid-capable dispatch. Stop with Ctrl+C to cancel outstanding reads and quiesce the servers. Checkout and other uncertain mutations are never retried by the runner. Keep activation out of env files and use the per-command switch only for the approved stage.
 
 ## Execution after approval
 
@@ -74,4 +74,14 @@ Before any stage, use only the confirmed free allowance. Stop on quota exhaustio
 
 On an approved and backed-up local campaign target, set `EVAL_FLASH_LITE_HIGH=1`, `MODEL_PROVIDER=gemini`, `MODEL_ID=gemini-3.5-flash-lite` and a verified request interval of 7,000–7,500 ms. If the Flash-Lite model thinking variable is set, use `CHAT_MODEL_GEMINI_3_5_FLASH_LITE_THINKING_LEVEL=HIGH`. The experiment uses the same bounded prompt and schema. It reserves 6,000 input tokens and sets `maxOutputTokens=4096`, retaining the 64 KiB body limit. The provider response deadline is 22 seconds, the proposal deadline 32 seconds, the turn lease 68 seconds and the evaluator HTTP deadline 75 seconds. Reported reasoning counts toward generated usage once. The run stops if reported use exceeds either reserved side.
 
-Run one primary-only `--capability` with `EVAL_MAX_PROVIDER_REQUESTS=1`. On success run `--diagnostic` with approved original case IDs and at most the remaining 19 requests. Verify available provider quota and the existing ledger before each command and keep the same clean source SHA. Use the authorized cumulative provider request ceiling so the two stages share their allowance. Keep the private reports and database snapshots. Production keeps MINIMAL and its 35-second turn lease.
+The historical primary-only HIGH stages used `--capability` with `EVAL_MAX_PROVIDER_REQUESTS=1` and `--diagnostic` with approved original case IDs and at most 19 requests. Keep the private reports and database snapshots with their original scope.
+
+## Full production-route benchmark
+
+Use both approved free-tier keys and the production model order and rates. Check both provider dashboards, query the protected ledger read-only, and take a private backup before dispatch. Set `EVAL_MAX_PROVIDER_REQUESTS` to the combined run limit and `EVAL_MAX_FALLBACK_REQUESTS` to its Groq portion. For the final 40-original campaign the upper bound is 92 Flash-Lite requests, including up to two model calls on each original and each of six separate clarification continuations, plus 40 Groq fallback requests. Add the resulting reservation bounds to existing ledger totals in their respective UTC and Pacific windows. Each Groq request has a reservation bound of 3,800 tokens and 1,558 microUSD at the documented rates. Use `EVAL_PROVIDER_INTERVAL_MS=7000`, and set `EVAL_LIVE_PRICING_SOURCE` and `EVAL_FALLBACK_PRICING_SOURCE` to the public model price pages.
+
+```sh
+TWIGGY_ALLOW_LIVE_EVAL=1 pnpm eval:live -- --local --all --production-route
+```
+
+The stage uses the production provider factory, chat route and MCP ingress with ordinary ETA rules on loopback. The report includes model IDs returned upstream, per-case requests, separate attempt and success counts, cost estimates at each model's configured rate and all oracle outcomes. A recoverable upstream error can lack usage. A successful provider response without usage or model identity fails the evidence gate. The run uses a single clean implementation SHA. Preserve the previous Gemini-only reports and retain the first full production-route result.

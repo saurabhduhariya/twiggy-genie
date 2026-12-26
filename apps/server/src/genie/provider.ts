@@ -96,6 +96,7 @@ const modelEnvPrefix = (model: Model) =>
 const thinkingLevels = z.enum(["MINIMAL", "LOW", "MEDIUM", "HIGH"]);
 
 const standardRequest = { input: 3000, output: 800, timeoutMs: 10_000 };
+const orderedRequest = { ...standardRequest, timeoutMs: 4300 };
 export const flashLiteHighRequest = {
   input: 6000,
   output: 4096,
@@ -254,10 +255,10 @@ export function providerUsage(gemini: boolean, result: unknown): ProviderUsage |
 }
 
 type Monitoring = {
-  beforeRequest: (signal: AbortSignal) => Promise<void>;
+  beforeRequest: (signal: AbortSignal, model: Model) => Promise<void>;
   dispatch: () => void;
   record: (request: ProviderRequest) => void;
-  budgetDenied: () => void;
+  budgetDenied: (scope: ProviderBudgetExceeded["scope"]) => void;
 };
 
 type FailureReason =
@@ -408,7 +409,7 @@ function buildProvider(
 
     try {
       if (inputTokens > config.request.input) throw new ProviderFailure("request-rejected");
-      await monitoring?.beforeRequest(signal);
+      await monitoring?.beforeRequest(signal, model);
       signal.throwIfAborted();
       await reserveProviderBudget(pool, kind, tokens, spend, config);
       reserved = true;
@@ -442,7 +443,7 @@ function buildProvider(
       monitoring?.dispatch();
       dispatched = true;
       dispatchedAt = performance.now();
-      timeout = AbortSignal.timeout(log ? 4300 : config.request.timeoutMs);
+      timeout = AbortSignal.timeout(config.request.timeoutMs);
       const deadline = AbortSignal.any([signal, timeout]);
       let response: Response;
       try {
@@ -543,7 +544,7 @@ function buildProvider(
       );
       return proposal;
     } catch (error) {
-      if (error instanceof ProviderBudgetExceeded) monitoring?.budgetDenied();
+      if (error instanceof ProviderBudgetExceeded) monitoring?.budgetDenied(error.scope);
       failure = signal.aborted
         ? "cancelled"
         : timeout?.aborted
@@ -613,7 +614,13 @@ function buildProvider(
           proposalTimeoutMs: flashLiteHighRequest.proposalTimeoutMs,
           turnLeaseMs: flashLiteHighRequest.turnLeaseMs,
         }
-      : { proposalTimeoutMs: monitoring ? 26_000 : Math.max(10_000, route.length * 4_800) }),
+      : {
+          proposalTimeoutMs: log
+            ? Math.max(10_000, route.length * 4_800)
+            : monitoring
+              ? 26_000
+              : 10_000,
+        }),
     interpret: (text, context, signal) => propose("interpret", { text, context }, signal),
     compose: (facts, signal) => propose("compose", facts, signal),
   };
@@ -636,7 +643,12 @@ export function productionProviderFromEnv(
   env: NodeJS.ProcessEnv,
   fetcher: typeof fetch = fetch,
   log: (event: ProviderLog) => void = logProvider,
+  monitoring?: Monitoring,
 ): Provider {
+  return buildProvider(pool, productionProviderConfigs(env), fetcher, monitoring, log);
+}
+
+export function productionProviderConfigs(env: NodeJS.ProcessEnv) {
   if (
     env.CHAT_MODEL_ORDER !== undefined &&
     env.CHAT_MODEL_ORDER.split(",")
@@ -644,7 +656,7 @@ export function productionProviderFromEnv(
       .join(",") !== `${geminiModel},${groqModel}`
   )
     throw new Error("Production Genie requires Flash-Lite followed by Groq GPT-OSS 120B");
-  return orderedProviderFromEnv(pool, env, fetcher, log);
+  return orderedConfigs(env, true);
 }
 
 export function orderedProviderFromEnv(
@@ -653,6 +665,10 @@ export function orderedProviderFromEnv(
   fetcher: typeof fetch,
   log: (event: ProviderLog) => void,
 ): Provider {
+  return buildProvider(pool, orderedConfigs(env, false), fetcher, undefined, log);
+}
+
+function orderedConfigs(env: NodeJS.ProcessEnv, highEffort: boolean) {
   if (env.CHAT_MODEL_ORDER !== undefined) {
     const order = env.CHAT_MODEL_ORDER.split(",").map((model) => model.trim());
     if (
@@ -665,13 +681,22 @@ export function orderedProviderFromEnv(
     const route = order.map((model) => {
       const providerPrefix = model === groqModel ? "CHAT_GROQ_" : "CHAT_GEMINI_";
       const prefix = modelEnvPrefix(model);
-      return modelConfig(env, model, providerPrefix, prefix, prefix, true);
+      const config = modelConfig(
+        env,
+        model,
+        providerPrefix,
+        prefix,
+        prefix,
+        true,
+        highEffort && model === geminiModel,
+      );
+      return config.highEffort ? config : { ...config, request: orderedRequest };
     });
     if (route.some(({ inputPrice, outputPrice }) => inputPrice === 0 || outputPrice === 0))
       throw new Error("Genie requires positive rates for spend reservations");
-    return buildProvider(pool, route, fetcher, undefined, log);
+    return route;
   }
-  const primary = providerConfig(env);
+  const primary = providerConfig(env, false, highEffort);
   const fallback = providerConfig(env, true);
   if (primary?.model !== geminiModel || fallback?.model !== groqModel)
     throw new Error("Genie requires Gemini primary and Groq fallback");
@@ -683,5 +708,8 @@ export function orderedProviderFromEnv(
     [primary.inputPrice, primary.outputPrice, fallback.inputPrice, fallback.outputPrice].includes(0)
   )
     throw new Error("Genie requires positive rates for spend reservations");
-  return buildProvider(pool, [primary, fallback], fetcher, undefined, log);
+  return [
+    primary.highEffort ? primary : { ...primary, request: orderedRequest },
+    { ...fallback, request: orderedRequest },
+  ];
 }

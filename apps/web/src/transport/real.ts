@@ -159,7 +159,7 @@ export function createRealTransport(config: PublicAuthConfig): TwiggyTransport {
     },
     async *turn(input, signal) {
       const [body] = parse(operations.turn.args, [input]);
-      const timeout = AbortSignal.timeout(45000);
+      const timeout = AbortSignal.timeout(75_000);
       const scoped = signal ? AbortSignal.any([signal, timeout]) : timeout;
       try {
         const reply = await request("/chat/turns", { method: "POST", body }, scoped, true);

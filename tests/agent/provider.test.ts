@@ -351,17 +351,47 @@ it("moves past a model returned as unavailable by the endpoint", async () => {
   expect(called).toEqual(orderedModels.slice(0, 2));
 });
 
-it("restricts the production order and keeps the HIGH profile out of the production adapter", () => {
+it("requires the selected production pair and rejects a lower primary thinking level", () => {
   expect(() => productionProviderFromEnv(db.runtime, routeEnv)).toThrow(
     /Flash-Lite followed by Groq/,
   );
   expect(() =>
     productionProviderFromEnv(db.runtime, {
       ...providerEnv,
-      CHAT_MODEL_GEMINI_3_5_FLASH_LITE_THINKING_LEVEL: "HIGH",
+      CHAT_MODEL_GEMINI_3_5_FLASH_LITE_THINKING_LEVEL: "MINIMAL",
     }),
   ).toThrow(/thinking level/);
 });
+
+it("lets a production HIGH request outlast the old deadline and bounds its fallback", async () => {
+  const timeout = vi.spyOn(AbortSignal, "timeout");
+  const attempts: string[] = [];
+  try {
+    const provider = productionProviderFromEnv(
+      db.runtime,
+      providerEnv,
+      async (url, options) => {
+        attempts.push(requestedModel(url));
+        if (!isGemini(url)) return groq();
+        expect(JSON.parse(String(options?.body)).generationConfig).toMatchObject({
+          maxOutputTokens: 4096,
+          thinkingConfig: { thinkingLevel: "HIGH" },
+        });
+        await new Promise((resolve) => setTimeout(resolve, 4400));
+        options?.signal?.throwIfAborted();
+        return new Response(null, { status: 503 });
+      },
+      () => {},
+    );
+    expect(provider).toMatchObject({ proposalTimeoutMs: 32_000, turnLeaseMs: 68_000 });
+    await expect(provider.interpret("Find noodles", context, signal())).resolves.toEqual(browse);
+    expect(attempts).toEqual(["gemini-3.5-flash-lite", "openai/gpt-oss-120b"]);
+    expect(timeout).toHaveBeenCalledWith(22_000);
+    expect(timeout).toHaveBeenCalledWith(4300);
+  } finally {
+    timeout.mockRestore();
+  }
+}, 10_000);
 
 it.each([false, true])(
   "reserves HIGH token bounds and rejects usage above a bound (%s)",

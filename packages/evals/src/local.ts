@@ -7,6 +7,7 @@ import { createGenie } from "../../../apps/server/src/genie/controller.ts";
 import type { Provider } from "../../../apps/server/src/genie/provider.ts";
 import {
   flashLiteHighRequest,
+  productionProviderFromEnv,
   Proposal,
   providerFromEnv,
 } from "../../../apps/server/src/genie/provider.ts";
@@ -46,14 +47,9 @@ export async function evaluateLocal(
     if (!(await isReady(evidence.pool))) throw new Error("Disposable catalogue is not ready");
     let provider: Provider;
     if (monitor) {
-      const configured = providerFromEnv(
-        evidence.pool,
-        env,
-        fetcher,
-        monitor,
-        live?.fallback,
-        live?.highEffort,
-      );
+      const configured = live?.productionRoute
+        ? productionProviderFromEnv(evidence.pool, env, fetcher, undefined, monitor)
+        : providerFromEnv(evidence.pool, env, fetcher, monitor, live?.fallback, live?.highEffort);
       if (!configured) throw new Error("Missing selected provider");
       provider = configured;
     } else {

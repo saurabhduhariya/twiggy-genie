@@ -18,6 +18,23 @@ const env = {
   EVAL_MAX_PROVIDER_REQUESTS: "100",
 };
 
+const productionEnv = {
+  ...env,
+  MODEL_FALLBACK_PROVIDER: "groq",
+  MODEL_FALLBACK_ID: "openai/gpt-oss-120b",
+  GROQ_API_KEY: "fallback-placeholder",
+  CHAT_PROVIDER_DAILY_TOKEN_CAP: "1000000",
+  CHAT_PROVIDER_DAILY_REQUEST_CAP: "92",
+  CHAT_FALLBACK_DAILY_TOKEN_CAP: "152000",
+  CHAT_FALLBACK_DAILY_REQUEST_CAP: "40",
+  CHAT_FALLBACK_INPUT_MICROUSD_PER_MILLION: "330000",
+  CHAT_FALLBACK_OUTPUT_MICROUSD_PER_MILLION: "710000",
+  EVAL_FALLBACK_PRICING_SOURCE: "https://example.test/fallback",
+  EVAL_PROVIDER_INTERVAL_MS: "7000",
+  EVAL_MAX_PROVIDER_REQUESTS: "132",
+  EVAL_MAX_FALLBACK_REQUESTS: "40",
+};
+
 describe("local evaluation admission", () => {
   it("requires explicit approval, a selected provider and matching credentials", () => {
     expect(() => liveConfig(["--local", "--all"], {})).toThrow(/approval/);
@@ -85,6 +102,29 @@ describe("local evaluation admission", () => {
     ).toMatchObject({ stage: "diagnostic", selectedOriginals: [2, 13], fallback: false });
     expect(() => liveConfig(["--local", "--all"], { ...env, EVAL_ORIGINAL_CASES: "13" })).toThrow(
       /diagnostics/,
+    );
+  });
+
+  it("admits the selected production route only for the full original benchmark", () => {
+    const args = ["--local", "--all", "--production-route"];
+    expect(liveConfig(args, productionEnv)).toMatchObject({
+      productionRoute: true,
+      model: "gemini-3.5-flash-lite",
+      thinkingLevel: "HIGH",
+      requests: 132,
+      secondary: { model: "openai/gpt-oss-120b", requests: 40, request: { timeoutMs: 4300 } },
+    });
+    expect(() => liveConfig(["--local", "--matrix", "--production-route"], productionEnv)).toThrow(
+      /stage/,
+    );
+    expect(() => liveConfig(args, { ...productionEnv, EVAL_ORIGINAL_CASES: "22" })).toThrow(
+      /diagnostics/,
+    );
+    expect(() => liveConfig(args, { ...productionEnv, GROQ_API_KEY: "" })).toThrow(
+      /provider configuration/,
+    );
+    expect(() => liveConfig(args, { ...productionEnv, EVAL_MAX_FALLBACK_REQUESTS: "41" })).toThrow(
+      /ceilings/,
     );
   });
 
@@ -204,6 +244,38 @@ it("binds an omitted merchant from the typed order clause and refuses conflictin
 });
 
 describe("provider usage and cost", () => {
+  it("accounts for the two serving models and keeps the alternate route available after a primary quota response", async () => {
+    const monitor = measureProvider(
+      liveConfig(["--local", "--all", "--production-route"], productionEnv),
+      new AbortController().signal,
+    );
+    monitor.selectCase(22);
+    const sample = { elapsedMs: 1, reservedTokens: 200, reservedMicroUsd: 100 };
+    monitor.record({
+      ...sample,
+      model: "gemini-3.5-flash-lite",
+      status: 429,
+      usage: null,
+      failure: "rate-limit",
+    });
+    monitor.budgetDenied("model");
+    expect(monitor.stopped()).toBeNull();
+    const usage = { input: 100, cached: 0, output: 20, reasoning: 5 };
+    monitor.record({
+      ...sample,
+      model: "gemini-3.5-flash-lite",
+      status: 200,
+      usage,
+      failure: null,
+    });
+    monitor.record({ ...sample, model: "openai/gpt-oss-120b", status: 200, usage, failure: null });
+    const report = monitor.report();
+    expect(report.samples.map(({ caseId }) => caseId)).toEqual([22, 22, 22]);
+    expect(report.byModel["gemini-3.5-flash-lite"]).toMatchObject({ requests: 2, responses: 1 });
+    expect(report.byModel["openai/gpt-oss-120b"]?.knownUsageEstimateUsd).toBeCloseTo(0.0000472, 10);
+    expect(report.knownUsageEstimateUsd).toBeCloseTo(0.0000714, 10);
+    expect(report.estimateUsd).toBeNull();
+  });
   it("counts Gemini reasoning once and cached tokens as a subset of input", () => {
     expect(
       providerUsage(true, {

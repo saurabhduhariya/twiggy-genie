@@ -47,6 +47,7 @@ export const productionRouteEnv = {
   ...routeEnv,
   CHAT_MODEL_ORDER: productionModelOrder.join(","),
   CHAT_MODEL_GEMINI_3_5_FLASH_LITE_DAILY_REQUEST_CAP: "6",
+  CHAT_MODEL_GEMINI_3_5_FLASH_LITE_DAILY_TOKEN_CAP: "60000",
   CHAT_MODEL_OPENAI_GPT_OSS_120B_DAILY_REQUEST_CAP: "6",
 };
 export const requestedModel = (url: URL | Request | string) =>
