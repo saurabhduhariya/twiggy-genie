@@ -14,7 +14,7 @@ The owner authorized C22 preparation while Phase 06 remains NO-GO. The historica
 
 | Requirement | Evidence at preparation | Owner action before submission |
 | --- | --- | --- |
-| Created after challenge unlock | Authenticated repository metadata reports creation at **2026-12-21 14:19:22 UTC**. The supplied brief requires creation after unlock and gives no unlock timestamp. | Obtain the organizer's official unlock time and timezone. Verify that UTC repository creation is strictly later. If it is ineligible, obtain organizer guidance. |
+| Created after challenge unlock | Authenticated repository metadata reports creation at **2026-12-21 14:19:22 UTC** (19:49:22 IST). AccioJob gives December 21 as the unlock date without the clock time for this brief. [Organizer rules](https://acciojob.com/aiopen/rules) | Obtain the exact unlock time from the organizer's portal or notice. Verify that repository creation is strictly later. If it is ineligible, obtain organizer guidance. |
 | Dataset redistribution | The supplied brief links the ZIP and authorizes challenge use. The supplied files do not state redistribution terms. | Confirm permission to include the supplied ZIP and extracted data in a public repository or distribute them separately. Keep the original archive and IDs intact. |
 | Public repository and anonymous clone | GitHub reports private visibility. Anonymous repository API returned 404. | Approve and perform visibility change only after verifying eligibility and rights. From a fresh environment with credential lookup and prompting disabled, run `GIT_TERMINAL_PROMPT=0 git -c credential.helper= ls-remote https://github.com/saurabhduhariya/twiggy-genie.git`, then clone and verify README, ARCHITECTURE, lockfile and published SHA. |
 | README and architecture | Both are tracked, with the token recipe, model attribution, limits and hosting runbook. | Add the final public HTTPS origin and exact release SHA after the authorized deploy. |
@@ -23,7 +23,7 @@ The owner authorized C22 preparation while Phase 06 remains NO-GO. The historica
 | Test-token contract | `POST /api/eval/token` returns one fresh evaluator bearer scoped to the supplied profile. | Enable evaluator minting on the approved judging instance and exercise it anonymously from a different network. |
 | Judging and demo | The [rehearsal above](#release-rehearsal) and the deployment and recovery steps are ready for review. | Approve use of verified test accounts, SMTP, providers and resources. Rehearse browser, Inspector, restart and rollback without exposing keys. |
 
-Provisioning a service or database, publishing a registry image, changing repository visibility, deploying, merging and submission each require the owner's separate authorization. Hosted CI on the preparation branch is a code and packaging check.
+The public rules list **December 26 at 11:59 p.m. IST** as the Round 2 submission deadline and require the live link to stay available through January 31. Confirm the deadline and unlock time against the candidate portal. Provisioning a service or database, publishing a registry image, changing repository visibility, deploying, merging and submission each require the owner's separate authorization. Hosted CI on the preparation branch is a code and packaging check. [Organizer rules](https://acciojob.com/aiopen/rules)
 
 ### External Inspector and end-to-end procedure
 
