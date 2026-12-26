@@ -3,9 +3,9 @@
 ```mermaid
 flowchart LR
   Clients -->|TLS| Edge[Public HTTPS ingress]
-  Edge --> App[Always-on Node container]
-  App -->|remote self-call| Edge
-  App -->|TLS pool| PG[(Supabase PostgreSQL)]
+  Edge --> App[Render Free Docker web service]
+  App -->|Delegated MCP over loopback| App
+  App -->|TLS pool| PG[(Neon Free PostgreSQL 17)]
   App --> Auth[Supabase Auth]
   App --> Provider[Selected model API]
   CI[GitHub Actions] --> Image[Versioned build]
@@ -29,11 +29,11 @@ Each request atomically reserves model and provider requests and tokens, plus sh
 
 The controlled failover check injected a Gemini 503 at the provider boundary. One genuine Groq GPT-OSS 120B request returned a valid proposal and recorded the expected fallback reason. The probe made zero commerce writes. The local primary benchmark and separate Groq stage are documented in the [Phase 06 evidence](evidence/phase06/LIVE.md).
 
-Prefer one always-on container with TLS ingress, outbound self-access and SSE, close to DB, on already authorized compute or approved non-sleeping Render instance. [Render Free](https://render.com/docs/free) sleeps after 15 idle minutes, cold starts risk judge timeouts. [Vercel duration](https://vercel.com/docs/functions/configuring-functions/duration) Hobby 300s limit makes indefinite streams and background scheduling unsuitable. Static-only Vercel optional after checking plan eligibility. [Supabase Free](https://supabase.com/pricing) 500 MB DB, pause after one inactive week. Verify awake, capacity and backups before judging. Prefer [direct TLS or session pooler](https://supabase.com/docs/guides/database/connecting-to-postgres/pooling-and-limits) for persistent process, start max 5 clients per replica within project limits, migrations direct. Check certificate, IPv4 reachability and proxy buffering in staging.
+The preferred release target uses Render Free, Neon Free PostgreSQL 17, the existing Supabase Free Auth project, the existing Gemini and Groq free API allowances, and GitHub with Actions. Check account-level headroom and plan selection before release. [Hosting and network](#hosting-and-network)
 
 ## Runtime contract
 
-Expose only `VITE_SUPABASE_URL` and `VITE_SUPABASE_PUBLISHABLE_KEY` to the browser build. Server configuration uses `.env.example` or a secret manager. Set `MODEL_PROVIDER=gemini`, `MODEL_ID=gemini-3.5-flash-lite`, `MODEL_FALLBACK_PROVIDER=groq`, `MODEL_FALLBACK_ID=openai/gpt-oss-120b`, `GOOGLE_GENERATIVE_AI_API_KEY` and `GROQ_API_KEY`. Configure the `CHAT_PROVIDER_*` and `CHAT_FALLBACK_*` daily limits, the shared `CHAT_DAILY_*` limits and the appropriate list rates. Migration 006 adds operational provider counters and retains all reservations already made in the shared ledger. The daily reservation is scoped to this database. Provider accounts may have consumption from other clients.
+Expose only `VITE_SUPABASE_URL` and `VITE_SUPABASE_PUBLISHABLE_KEY` to the browser build. Server configuration uses `.env.example` or a secret manager. Set the server-only `GOOGLE_GENERATIVE_AI_API_KEY` and `GROQ_API_KEY` and use the ordered route below. Migration 006 adds operational provider counters and retains all reservations already made in the shared ledger. The daily reservation is scoped to this database. Provider accounts may have consumption from other clients.
 
 To configure the ordered form, set `CHAT_MODEL_ORDER=gemini-3.5-flash-lite,openai/gpt-oss-120b`, the shared `CHAT_DAILY_*` ceilings, the aggregate `CHAT_GEMINI_DAILY_*` and `CHAT_GROQ_DAILY_*` caps, and the per-model caps and list rates shown in [.env.example](../.env.example). Migration 007 adds model reservations and 429 backoff state. Existing provider and shared ledger rows continue to enforce their original windows. Model rows count only reservations made after the migration, so consult provider quotas for prior or external usage.
 
@@ -43,32 +43,32 @@ Migration 008 supports the 68-second production turn lease. Flash-Lite reserves 
 
 ## Runbook
 
-1. Docker Compose PostgreSQL 17 for local parity target, verify managed major. pnpm install --frozen-lockfile, pnpm db:up, pnpm db:migrate, pnpm db:seed, pnpm dev (SPA proxy to API, loopback MCP). pnpm build packages static assets and server, pnpm start serves both. Register API and MCP before SPA fallback. No filesystem order storage.
+1. Use Docker Compose PostgreSQL 17 for local parity. The compiled Express entry serves the Vite SPA, API and MCP on one origin. Follow the [local integrated runbook](../README.md#run-the-integrated-application-locally).
 2. GitHub Actions pull request with minimal read permissions, SHA-pinned actions, clean install, dependency audit, lint, typecheck, ephemeral Postgres migration/seed twice, all available [offline tests](11-TESTING-STRATEGY.md), build. No live secrets on forks. Separate manual authorized smoke and model jobs.
 3. Backup, apply backward-compatible expand migrations once under lock, verify seed, deploy immutable build only after authorization. /healthz process, /readyz bounded DB, schema and catalogue check, no public details or provider dependency. Drain HTTP on SIGTERM, stop scheduler and pool safely. Validate public endpoint from outside and self-call. Test stream first byte, heartbeat and reconnect.
 4. Structured request IDs, route/tool, duration, redacted code, pool wait, simulator lag, model usage and 429 counters. No bodies, cookies, tokens, addresses or secrets. On 401 check audience/expiry and proxy headers, 502 check sleep/self-call DNS, stalled SSE check buffering, late events check due index/pool saturation. Roll back image to last compatible release, leave additive schema intact, forward-fix data using reviewed backup procedure. Never reseed over user orders.
 
 ## C22 release runbook
 
-Run hosted commands only after separate approval for the release, registry and resources.
+Run hosted steps only after separate approval for deployment and resources. Managed-platform compatibility remains pending.
 
 ### Hosting and network
 
-Use one Render Starter image-backed web service and one Render Basic PostgreSQL **17** database in the same region. One image serves the React SPA, REST, MCP, Genie and the order simulator. Supabase Auth supplies registered identity. Render terminates public TLS. External MCP uses the canonical origin's /mcp. Genie uses the same SDK handler over `http://127.0.0.1:10000/mcp`. The internal Host is admitted only from a loopback socket using a turn-bound delegated bearer while a public origin is configured. [Render web services](https://render.com/docs/web-services) · [Image deployment](https://render.com/docs/deploying-an-image)
+Use one Git-backed Render Free Docker web service for the SPA, REST, MCP, Genie and order simulator. Locate the service near the Neon project. Supabase Auth provides registered identity and Render terminates public TLS. External MCP uses the canonical origin’s `/mcp`. Genie uses the same SDK handler at `http://127.0.0.1:10000/mcp`. The internal Host is admitted only from a loopback socket with a turn-bound delegated bearer. [Render Docker](https://render.com/docs/docker) · [Web services](https://render.com/docs/web-services)
 
-Budget **$14.50/month** at list prices for one $7 Starter web service and a $7.50 Basic database with 5 GB storage. Supabase Auth can use a qualifying Free project. SMTP, registry costs, egress, overages, taxes and model usage are separate. Start with one app replica, 0.5 CPU and 512 MB. Free Render compute sleeps and free databases expire. [Render prices](https://render.com/pricing) · [Database pricing](https://render.com/hosting/postgresql) · [Supabase prices](https://supabase.com/pricing)
-
-Use the database's external DNS name with `sslmode=verify-full`. Render's internal database certificate is self-signed. Limit external access to the operator IP and the service's dashboard-listed egress CIDRs. The ranges are shared, so retain TLS and credential checks. The runtime pool allows five connections and has 1-second connect and statement limits. Readiness is bounded to two seconds. Verify actual egress and latency on the authorized host. [Render database networking](https://render.com/docs/postgresql-creating-connecting) · [Outbound ranges](https://render.com/docs/outbound-ip-addresses)
-
-Forward the canonical public Host unchanged. Use same-origin REST, chat and order SSE. For additional proxy layers, disable buffering and caching for chat SSE, order SSE and MCP. Allow at least 90 seconds for upstream chat reads and verify early frames over HTTPS. Order SSE uses heartbeats and replay by `Last-Event-ID`. Check /readyz for deployment readiness and /healthz for liveness. Keep the graceful shutdown window at least 30 seconds and exercise reconnect across restart. Use one replica for the in-process rate limiters. Keep `TRUST_PROXY_HOPS=0` until the trusted ingress chain is demonstrated. That default can group public mint traffic behind the proxy. Only allow verified additional browser origins. Inspector can use its local proxy. Keep access and application logs free of credentials, request bodies and address details. [Render deploy lifecycle](https://render.com/docs/deploys)
+- **Render capacity.** A Free instance has 0.1 CPU and 512 MB, spins down after 15 idle minutes and can take about one minute to wake. There are 750 Free instance-hours per workspace per month, plus workspace bandwidth and build limits. Check the workspace’s usage and billing settings and stay within the included allowances. Measure real memory and concurrency under chat, MCP and order streams. The earlier 0.5 CPU image rehearsal does not establish performance at 0.1 CPU. The filesystem is ephemeral. [Render Free](https://render.com/docs/free) · [Compute plans](https://render.com/docs/compute-plans)
+- **Chat, order streams and MCP.** Keep one replica and one public origin, and forward the canonical Host. Set Render’s health check to credential-free `/healthz` and check `/readyz` separately before opening the browser or connecting a judge client. A cold first request can miss the browser or MCP deadline. Verify cold wake, early SSE frames, buffering, disconnect, order replay with `Last-Event-ID`, both MCP protocol eras and the internal delegated call through hosted ingress. Allow at least 90 seconds for upstream chat reads at any added proxy. Keep `TRUST_PROXY_HOPS=0` until the ingress chain is verified. [Render health checks](https://render.com/docs/health-checks) · [Render SSE](https://render.com/articles/sse-vs-websockets-llm-streaming)
+- **Neon quota.** The documented Free allowance is 100 CU-hours, 1 GB storage and 5 GB public transfer per project per month. Compute suspends after five minutes idle. The simulator queries every second while the app is up, even with an empty queue. Probing `/readyz` also uses the DB. At 0.25 CU, 100 CU-hours buys about 400 active hours before autoscaling, compared with 180–186 CU-hours for a continuously awake 30–31-day month. Avoid synthetic keep-alives and measure compute, egress and scale-to-zero between demo sessions. Test the existing 1-second runtime connect and statement limits and 2-second readiness deadline across Neon wake. If measured usage cannot cover the judging window, resolve that before declaring deployment GO. [Neon plans](https://neon.com/docs/introduction/plans) · [Scale to zero](https://neon.com/docs/introduction/scale-to-zero)
 
 ### Managed database and Auth
 
-In Render, select PostgreSQL **17**, database **twiggy_release**, and a dedicated managed admin. Initially allow the operator IP. Use a PostgreSQL 17 client for administration. The app never receives admin or migration credentials. The release commands require the exact TLS hostname, database name and role. They refuse a disposable database marker. The migrator owns both private schemas. Runtime can use only the explicitly granted projections and commerce operations.
+Select PostgreSQL **17** in a dedicated Neon Free project. Create `twiggy_release` with the designated Neon admin as database owner. Verify the admin can create roles and manage the `public` schema. Create the two application logins with `ops/release/roles.sql`. Console- or API-created roles can receive `neon_superuser` membership. The guarded SQL roles must have no memberships and no elevated attributes. The database owner can administer the migrator, which owns the two private application schemas. Runtime has only explicit grants. Leave Neon’s Data API disabled. [Neon PostgreSQL compatibility](https://neon.com/docs/reference/compatibility) · [Neon security](https://neon.com/docs/security/security-overview)
+
+Use the same **direct** Neon DNS endpoint for administration, migrations and the existing five-connection runtime pool. Use `sslmode=verify-full` and the platform’s trusted CA bundle. The Node parser permits only `sslmode` as a URL parameter, so use the direct host and the proper role credentials with that single parameter in place of a generated Neon URL query string. The release commands require that host, database and role and refuse a disposable marker. Keep admin and migration credentials on the operator machine. PostgreSQL 17 non-superuser ownership and grants passed a local check. Neon authentication, TLS, grants, migration, seed and restore still need managed verification. [Neon verified TLS](https://neon.com/docs/connect/connect-securely)
 
 | Operator variable | Value |
 | --- | --- |
-| `RELEASE_DATABASE_HOST` | Exact external PostgreSQL DNS name |
+| `RELEASE_DATABASE_HOST` | Exact direct Neon PostgreSQL DNS name |
 | `RELEASE_ADMIN_DATABASE_URL` | Managed admin URL on `/twiggy_release?sslmode=verify-full`, bootstrap only |
 | `MIGRATION_DATABASE_URL` | Dedicated `twiggy_migrator` URL with the same host, database and TLS |
 | `DATABASE_URL` | Dedicated `twiggy_runtime` URL with the same host, database and TLS |
@@ -86,7 +86,7 @@ node ops/release/db.ts verify
 
 Verify the eight ledger checksums and 120/3,000 persisted catalogue digest through the runtime role. Seed validates all 40 original intents and rejects conflicting rows. Before later releases, back up first, apply only reviewed migrations, and use `verify` for the existing catalogue.
 
-In the approved Supabase project, enable Email/password and confirmation, set Site URL to the canonical HTTPS origin, and allow the exact /reset destination and approved confirmation redirect. Configure production SMTP for external signups. Test signup, verification, sign-in, refresh, password recovery and logout with dedicated test accounts. Build with `VITE_SUPABASE_URL` and `VITE_SUPABASE_PUBLISHABLE_KEY` for that same project. The browser needs only the public key. [Supabase redirects](https://supabase.com/docs/guides/auth/redirect-urls) · [Auth email setup](https://supabase.com/docs/guides/auth/auth-smtp)
+In the approved Supabase project, enable Email/password and confirmation, set Site URL to the canonical HTTPS origin, and allow the exact /reset destination and approved confirmation redirect. Confirm an approved no-cost custom SMTP route for external signups and password recovery. The built-in service is restricted to project-team addresses. Test signup, verification, sign-in, refresh, password recovery and logout with dedicated test accounts. Build with `VITE_SUPABASE_URL` and `VITE_SUPABASE_PUBLISHABLE_KEY` for that same project. The browser needs only the public key. [Supabase redirects](https://supabase.com/docs/guides/auth/redirect-urls) · [Auth email setup](https://supabase.com/docs/guides/auth/auth-smtp)
 
 ### Service environment
 
@@ -115,51 +115,13 @@ Use the ordered configuration and leave the legacy selectors unset. Set explicit
 
 ### Build, deployment and rollback
 
-Build from the approved clean checkout with the public Auth settings exported. The Dockerfile pins the base digest, pnpm and frozen dependencies. The non-root runtime carries the built SPA, server and migration files. Store the image archive outside the repo. CI builds a smoke image with inert public Auth values.
+After approval, connect the private GitHub repository to one **Free** Render web service with Docker runtime and auto-deploy disabled. Use the repository-root Dockerfile and its default command. Deploy the CI-verified commit and set the Docker build argument `RELEASE_SHA` to the same full Git SHA in Render’s environment settings. Configure the two Vite build values for the existing Supabase project. Only those public values and the SHA are consumed by the Dockerfile. Supply database and provider credentials only in the service’s secret settings. Git-backed builds avoid publishing a container to a registry. [Docker environment settings](https://render.com/docs/docker#environment-variable-translation) · [Deploys](https://render.com/docs/deploys)
 
-```sh
-test -z "$(git status --porcelain)"
-release_sha="$(git rev-parse HEAD)"
-image="ghcr.io/saurabhduhariya/twiggy-genie:$release_sha"
-docker build --platform linux/amd64 --tag "$image" \
-  --build-arg "RELEASE_SHA=$release_sha" \
-  --build-arg VITE_SUPABASE_URL --build-arg VITE_SUPABASE_PUBLISHABLE_KEY .
-bash ops/release/smoke-image.sh "$image"
-umask 077
-docker save "$image" | gzip -n > "$RELEASE_ARCHIVE_PATH"
-sha256sum "$RELEASE_ARCHIVE_PATH"
-```
-
-With registry and deployment approval, configure a private pull credential, select an image-backed web service, disable auto-deploy, set /readyz as the health path and apply the runtime settings. Use the image default command. Publish and pin the manifest digest. Keep both the new digest and last verified digest available.
-
-```sh
-docker push "$image"
-docker pull "$image"
-RELEASE_IMAGE_DIGEST="$(docker image inspect "$image" |
-  jq -er '.[0].RepoDigests[] | select(startswith("ghcr.io/saurabhduhariya/twiggy-genie@sha256:"))')"
-```
-
-Set that digest when creating the first service. For later deploys and rollback use a privately supplied scoped `RENDER_API_TOKEN` and the approved `RENDER_SERVICE_ID`. Keep auto-deploy disabled for both operations. API commands return the new deploy ID. Wait for live status and verify the resolved digest.
-
-```sh
-jq -nc --arg imageUrl "$RELEASE_IMAGE_DIGEST" '{imageUrl:$imageUrl}' |
-  curl -fsS -X POST --header @<(printf 'Authorization: Bearer %s\n' "$RENDER_API_TOKEN") \
-    -H 'Content-Type: application/json' --data-binary @- \
-    "https://api.render.com/v1/services/$RENDER_SERVICE_ID/deploys" | jq '{id,status}'
-```
-
-For rollback set `RENDER_PREVIOUS_DEPLOY_ID` from the service's Deploys list. Use the last verified deploy whose image supports the applied migration history. Review saved environment values before rolling back. Keep additive migrations installed. Use a forward fix or rehearsed restore to a separate database if an older image cannot pass readiness. [Deploy endpoint](https://api-docs.render.com/reference/create-deploy) · [Rollback endpoint](https://api-docs.render.com/reference/rollback-deploy)
-
-```sh
-jq -nc --arg deployId "$RENDER_PREVIOUS_DEPLOY_ID" '{deployId:$deployId}' |
-  curl -fsS -X POST --header @<(printf 'Authorization: Bearer %s\n' "$RENDER_API_TOKEN") \
-    -H 'Content-Type: application/json' --data-binary @- \
-    "https://api.render.com/v1/services/$RENDER_SERVICE_ID/rollback" | jq '{id,status}'
-```
+Verify the deploy commit and image revision, `/healthz`, `/readyz`, latency and memory before judging. Record the successful deploy and settings to support rollback. Use Render’s dashboard to roll back to a previously verified deploy compatible with the current migrations. Review the environment after rollback and reverify readiness, auth and streaming. Keep applied migrations in place and use a forward fix or the separately rehearsed restore when needed. [Render rollbacks](https://render.com/docs/rollbacks)
 
 ### Backup, restore and verify externally
 
-With the verified TLS libpq configuration for the managed admin, take a pre-migration logical backup. Store it encrypted and privately. Enable the selected managed backup and recovery controls. Supabase Auth recovery is separate from application PostgreSQL.
+With the verified TLS libpq configuration for the managed admin, take a pre-migration logical backup. Store it encrypted and privately. Verify the Free plan’s available restore window and retain a private logical backup. Verify that the admin can restore object ownership through its migrator membership. Supabase Auth recovery is separate from application PostgreSQL.
 
 ```sh
 umask 077

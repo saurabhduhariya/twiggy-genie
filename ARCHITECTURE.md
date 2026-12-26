@@ -16,13 +16,14 @@ Implementation order and cost are in the [plan](docs/13-IMPLEMENTATION-PLAN.md).
 
 ```mermaid
 flowchart LR
-  Browser[Browser] -->|HTTPS REST and SSE| App[Render web service]
+  Browser[Browser] -->|HTTPS REST and SSE| App[Render Free web service]
   Client[MCP client] -->|HTTPS Streamable HTTP and bearer| App
-  App -->|Verified TLS and restricted runtime role| DB[(Render PostgreSQL 17)]
-  Browser -->|Auth SDK| Auth[Supabase Auth]
+  App -->|Verified TLS and restricted runtime role| DB[(Neon Free PostgreSQL 17)]
+  Browser -->|Auth SDK| Auth[Supabase Free Auth]
   App -->|Verified user lookup| Auth
   App -->|Bounded structured proposals| Models[Gemini and Groq]
   App -->|Delegated SDK call over loopback| App
+  CI[GitHub and Actions] -->|Approved commit and build| App
 ```
 
-The approved image contains the SPA, Express routes and the order simulator. The managed database stores owner state, receipts, ordered lifecycle events and provider reservations. The release operator runs migrations with a separate role outside the app process. A restart uses durable status and approval evidence, and a disconnected browser reconciles the receipt before issuing new mutations. [Deployment and rollback](docs/12-DEPLOYMENT.md#c22-release-runbook)
+The release image contains the SPA, Express routes and the order simulator. The managed database stores owner state, receipts, ordered lifecycle events and provider reservations. The release operator runs migrations with a separate role outside the app process. A restart uses durable status and approval evidence, and a disconnected browser reconciles the receipt before issuing new mutations. Managed-platform compatibility and the free compute budget still need verification. [Deployment and rollback](docs/12-DEPLOYMENT.md#c22-release-runbook)

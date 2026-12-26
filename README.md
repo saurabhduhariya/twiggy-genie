@@ -146,7 +146,7 @@ Mutation responses carry `X-Cart-Committed-Version` for the committed action rec
 
 ## Release preparation
 
-Build the pinned Linux image and follow the [deployment and rollback runbook](docs/12-DEPLOYMENT.md#c22-release-runbook). The [C22 release checklist](docs/14-DEMO-AND-SUBMISSION.md#c22-release-checklist) covers owner approvals, public repository eligibility, Auth and external Inspector. The production HTTPS origin is pending authorized deployment.
+The preferred free setup is one Git-backed Render Free Docker service, Neon Free PostgreSQL 17, the existing Supabase Free Auth project, Gemini and Groq free API allowances, and GitHub Actions. Managed compatibility, quota and the public HTTPS origin still need deployment verification. [Deployment and rollback](docs/12-DEPLOYMENT.md#c22-release-runbook) · [Release checklist](docs/14-DEMO-AND-SUBMISSION.md#c22-release-checklist)
 
 ### Verify compiled lifecycle recovery
 
@@ -184,16 +184,48 @@ The two corrected full Gemini-only MINIMAL runs recorded **33/40 strict and 39/4
 The C22 correction preserves explicit discovery targets, reports when the catalogue has no qualifying match and labels requested alternatives as substitutions. Adding a substitute requires a fresh selection. The correction has separate offline evidence. The historical Phase 06 result and acceptance gate are preserved. [C22 preparation evidence](docs/evidence/phase07/C22.md)
 
 
-## Phase 05B browser integration
+## Run the integrated application locally
 
-Set `VITE_SUPABASE_URL` and `VITE_SUPABASE_PUBLISHABLE_KEY` in your build environment or in ignored `apps/web/.env.local`. Match the server-side `SUPABASE_URL` and `SUPABASE_PUBLISHABLE_KEY`. The build accepts a Supabase publishable key or legacy anon key. The browser uses the Supabase SDK in memory and automatically refreshes sessions. A full reload requires sign-in again, and an owned deep link can resume after sign-in.
+From the repository root with Node 24.24.0, pnpm 12.30.1 and Docker Compose available, prepare the development database.
+
+```sh
+pnpm install --frozen-lockfile
+pnpm db:up
+pnpm db:migrate
+pnpm db:seed
+```
+
+`db:up` creates ignored `.env.db` and `.env.runtime` if missing. The latter starts with only the restricted development `DATABASE_URL`. Edit the existing `.env.runtime` privately and keep that local DB setting. Supply `SUPABASE_URL`, `SUPABASE_PUBLISHABLE_KEY`, `GOOGLE_GENERATIVE_AI_API_KEY`, `GROQ_API_KEY` and the exact ordered model, reasoning, cap and rate variables under [Service environment](docs/12-DEPLOYMENT.md#service-environment). Use your current verified free allowances for the caps. Remove legacy `MODEL_PROVIDER`, `MODEL_ID`, `MODEL_FALLBACK_PROVIDER` and `MODEL_FALLBACK_ID` selectors. Keep one line per setting. For loopback set these values in `.env.runtime`.
+
+```dotenv
+BIND_HOST=127.0.0.1
+PORT=3000
+MCP_URL=http://127.0.0.1:3000/mcp
+TRUST_PROXY_HOPS=0
+ENABLE_EVAL=false
+DEMO_CLOCK=false
+CHAT_MODEL_ORDER=gemini-3.5-flash-lite,openai/gpt-oss-120b
+CHAT_MODEL_GEMINI_3_5_FLASH_LITE_THINKING_LEVEL=HIGH
+CHAT_MODEL_OPENAI_GPT_OSS_120B_THINKING_LEVEL=LOW
+```
+
+Leave `PUBLIC_ORIGIN` and `ALLOWED_ORIGINS` unset for the default loopback setup. Enable `ENABLE_EVAL=true` only for local evaluator bearer minting, or use a per-user MCP grant in settings. Set `DEMO_CLOCK=true` and restart locally to test the 60-second lifecycle for new orders. Keep private values in mode-0600 files.
+
+Set `VITE_SUPABASE_URL` and `VITE_SUPABASE_PUBLISHABLE_KEY` in ignored `apps/web/.env.local` or the build environment. They must match the server’s Supabase values. Vite accepts a publishable key or legacy anon key. Keep provider keys in the server runtime file. The root `.env` is not loaded by the compiled invocation below.
 
 ```sh
 pnpm build
-node --env-file-if-exists=.env.runtime apps/server/dist/main.js
+node --env-file=.env.runtime apps/server/dist/main.js
 ```
 
-The compiled Express process serves the SPA from `apps/web/dist`. Browser commerce goes through relative `/api` endpoints. Genie sends checkout and tool actions over authenticated MCP. The browser can issue and revoke grants in settings without invoking MCP. Use `pnpm dev:web:mock` for explicit fixture playback.
+In a second terminal verify both checks, then open **http://127.0.0.1:3000/**.
+
+```sh
+curl -fsS http://127.0.0.1:3000/healthz
+curl -fsS http://127.0.0.1:3000/readyz
+```
+
+Expect `{"status":"ok"}` and `{"status":"ready"}`. The compiled process serves the built SPA, relative `/api` routes and authenticated `/mcp` from that origin. For local email confirmation or recovery, the Supabase project must permit the exact loopback redirect, including `http://127.0.0.1:3000/reset` for recovery. Stop the application with Ctrl-C and repeat the compiled command to restart. Rebuild after code or browser Auth configuration changes. To stop the development DB while keeping its volume, run `docker compose --env-file .env.db stop postgres`.
 
 For loopback integration, seed the marked disposable database and install Playwright Chromium, then run `pnpm test:e2e`. This suite starts its own Express process on port 3201, builds a separate production bundle in a temporary directory, and uses controlled Auth and model responses with the real MCP transport, database and simulator.
 
