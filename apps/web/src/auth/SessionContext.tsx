@@ -63,6 +63,7 @@ export function SessionProvider({
       replaceAddress: controller.replaceAddress,
       archiveAddress: controller.archiveAddress,
       loadCart: controller.loadCart,
+      resetCart: controller.resetCart,
       applyCartSnapshot: controller.applyCartSnapshot,
     }),
     [snapshot, controller],

@@ -302,6 +302,14 @@ export function createGenie(pool: Pool, endpoint: string, provider: Provider) {
               active.cartVersion === cart.version &&
               active.candidates.find((candidate) => candidate.dish.id === dishId);
             if (!selected) throw changed();
+            if (cart.restaurantId && selected.restaurant.id !== cart.restaurantId) {
+              await publishCart(cart);
+              throw new HttpError(
+                422,
+                "MIXED_RESTAURANT",
+                "Your cart can hold dishes from one restaurant. Remove the current items to order from another restaurant.",
+              );
+            }
             if (
               action.kind === "select" &&
               turn.context.pendingQuantity !== undefined &&
@@ -365,6 +373,7 @@ export function createGenie(pool: Pool, endpoint: string, provider: Provider) {
             throw invalidApproval();
           }
           await publishCart(updated);
+          if (action.kind === "setQuantity") return { state: "Editing" };
           return review(updated, merchant);
         }
         if (/["“”'‘’].*(?:yes|confirm)|\b(?:yes|confirm)\b.*\b(?:and|then)\b/i.test(text))
@@ -468,7 +477,7 @@ export function createGenie(pool: Pool, endpoint: string, provider: Provider) {
             Math.round(parsed.limits.max_total * 100) > cart.budgetPaise
           )
             return question(
-              "Would you like to keep the current budget or review a cart reset in Settings?",
+              "Would you like to keep the current budget or use Clear cart to start a new order?",
             );
           if (
             parsed.intent === "tighten" ||
@@ -611,7 +620,10 @@ export function createGenie(pool: Pool, endpoint: string, provider: Provider) {
             candidates = await matches(undefined, undefined, true);
             substitution = candidates.length > 0;
           }
-          if (!substitution) return { state: cart.items.length ? "Editing" : "Browse" };
+          if (!substitution) {
+            await publishCart(cart);
+            return { state: cart.items.length ? "Editing" : "Browse" };
+          }
         }
         const first = candidates[0];
         if (!first) throw new Error("Missing verified candidate");
@@ -653,12 +665,18 @@ export function createGenie(pool: Pool, endpoint: string, provider: Provider) {
           readSignal.throwIfAborted();
           await store.assertActive(actor, turn, credential.id);
         }
+        const onlySeparateOrders =
+          cart.restaurantId !== null &&
+          ranked.every(({ restaurant }) => restaurant.id !== cart.restaurantId);
+        await publishCart(cart);
         await say(
           substitution
             ? " These are substitutions within your current limits. Which option, if any, would you like to add?"
             : parsed.intent === "order"
               ? "Which of these matching options would you like to add?"
-              : "Here are eligible options for the filters I could verify.",
+              : onlySeparateOrders
+                ? "These dishes match your filters and are available for a separate order."
+                : "Here are eligible options for the filters I could verify.",
         );
         return {
           state: "Browse",

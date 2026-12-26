@@ -69,6 +69,7 @@ export function Input({
 type TextareaProps = Omit<TextareaHTMLAttributes<HTMLTextAreaElement>, "id"> &
   BaseFieldProps & {
     id?: string;
+    ref?: Ref<HTMLTextAreaElement>;
   };
 
 export function Textarea({

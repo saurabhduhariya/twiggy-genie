@@ -1,7 +1,7 @@
 import type { Grant, TwiggyTransport } from "@twiggy/contracts";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useSession } from "../auth/SessionContext";
-import { Dialog } from "../components";
+import { Button, Dialog } from "../components";
 import { formatTimestamp } from "../orders/OrderTrackingTimeline";
 import { isAbortedError, normalizeError } from "../auth/errors";
 
@@ -365,13 +365,13 @@ export function McpSettingsScreen({ now = Date.now }: McpSettingsScreenProps) {
               onFocus={(event) => event.currentTarget.select()}
               className="min-w-0 flex-1 rounded-lg border border-accent/30 bg-surface px-3 py-2 font-mono text-xs text-ink"
             />
-            <button
-              type="button"
+            <Button
+              size="sm"
               onClick={() => void handleCopy("token", issuedSecret.token)}
-              className="shrink-0 rounded-lg bg-accent px-3 py-2 text-xs font-semibold text-white transition hover:opacity-90"
+              className="shrink-0"
             >
               {copiedKey === "token" ? "Copied token" : "Copy token"}
-            </button>
+            </Button>
           </div>
           <p className="mt-2 text-xs text-ink-soft">
             For your security, this raw token is never saved in browser storage and disappears as
@@ -392,20 +392,19 @@ export function McpSettingsScreen({ now = Date.now }: McpSettingsScreenProps) {
               Raw secrets are never stored or retrievable after creation.
             </p>
           </div>
-          <button
-            type="button"
-            disabled={issuing || loading || issueNeedsReconciliation}
+          <Button
+            size="sm"
+            disabled={loading || issueNeedsReconciliation}
+            loading={issuing}
+            loadingLabel="Creating grant…"
             onClick={() => void handleIssueGrant()}
-            className="rounded-lg bg-accent px-4 py-2 text-xs font-semibold text-white transition hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50"
           >
-            {issuing
-              ? "Creating grant…"
-              : issueNeedsReconciliation
-                ? "Reload grants before creating"
-                : loading
-                  ? "Loading grants…"
-                  : "Create MCP grant"}
-          </button>
+            {issueNeedsReconciliation
+              ? "Reload grants before creating"
+              : loading
+                ? "Loading grants…"
+                : "Create MCP grant"}
+          </Button>
         </div>
 
         {loading && grants.length === 0 ? (
@@ -443,14 +442,16 @@ export function McpSettingsScreen({ now = Date.now }: McpSettingsScreenProps) {
                       {expired ? "Expired" : "Expires"} {formatTimestamp(grant.expiresAt)}
                     </p>
                   </div>
-                  <button
-                    type="button"
+                  <Button
+                    size="sm"
+                    variant="secondary"
                     disabled={revokingId !== null}
+                    loading={revokingId === grant.id}
+                    loadingLabel="Revoking…"
                     onClick={() => setPendingRevoke(grant)}
-                    className="rounded-lg border border-danger/40 bg-danger-soft px-3 py-1.5 text-xs font-semibold text-danger transition hover:bg-danger hover:text-white disabled:opacity-50"
                   >
-                    {revokingId === grant.id ? "Revoking…" : "Revoke"}
-                  </button>
+                    Revoke
+                  </Button>
                 </li>
               );
             })}
@@ -478,14 +479,15 @@ export function McpSettingsScreen({ now = Date.now }: McpSettingsScreenProps) {
               >
                 Cancel
               </button>
-              <button
-                type="button"
-                disabled={revokingId !== null}
+              <Button
+                size="sm"
+                variant="destructive"
+                loading={revokingId !== null}
+                loadingLabel="Revoking…"
                 onClick={() => void handleConfirmRevoke()}
-                className="rounded-lg bg-danger px-4 py-2 text-xs font-semibold text-white hover:opacity-90 disabled:opacity-50"
               >
-                {revokingId !== null ? "Revoking…" : "Confirm revoke"}
-              </button>
+                Confirm revoke
+              </Button>
             </div>
           </div>
         ) : null}

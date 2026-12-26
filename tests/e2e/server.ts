@@ -26,8 +26,8 @@ try {
 
 const provider: Provider = {
   async interpret(text) {
-    const match = /mysore masala dosa|paneer/i.exec(text);
-    const merchant = /chaat hub 1/i.exec(text);
+    const match = /mysore masala dosa|idli sambar|chole bhature|paneer/i.exec(text);
+    const merchant = /chaat hub 1|dosa co 25/i.exec(text);
     const span = (hit: RegExpExecArray | null) =>
       hit ? { start: hit.index, end: hit.index + hit[0].length, text: hit[0] } : null;
     const intent = /^make\b/i.test(text)

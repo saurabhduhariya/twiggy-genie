@@ -20,21 +20,31 @@ test("R4 cart selection, quantity update, budget conflict, swap, and remove flow
   await expect(page.getByRole("region", { name: "Checkout order review" })).toBeVisible();
   await expect(page.getByRole("button", { name: /Confirm & place order \(₹343\)/ })).toBeVisible();
 
-  // 2. Increase quantity -> updated review total (₹686)
+  // 2. Increase quantity in the cart, then request a fresh review.
   await page.goto("/chat?devScenario=r4-m04-quantity");
   await page.getByRole("button", { name: "Order 1 Mysore Masala Dosa from Chaat Hub 1" }).click();
   await expect(page.getByRole("region", { name: "Checkout order review" })).toBeVisible();
   await page.getByRole("button", { name: "Increase quantity of Mysore Masala Dosa" }).click();
+  await expect(page.getByLabel("Quantity of Mysore Masala Dosa: 2")).toBeVisible();
+  await expect(page.getByRole("region", { name: "Checkout order review" })).toHaveCount(0);
+  await expect(page.getByRole("region", { name: "Conversation transcript" }).getByText(/Increase Mysore/)).toHaveCount(0);
+  await page.getByRole("button", { name: "Review order" }).click();
   await expect(page.getByRole("button", { name: /Confirm & place order \(₹686\)/ })).toBeVisible();
 
   // 3. Budget conflict on setQuantity(2) -> shows error and reconciles cart back to 1x
+  await page.setViewportSize({ width: 360, height: 800 });
   await page.goto("/chat?devScenario=r4-m03-budget");
   await page.getByRole("button", { name: "Order 1 Mysore Masala Dosa from Chaat Hub 1" }).click();
-  await page.getByRole("button", { name: "Increase quantity of Mysore Masala Dosa" }).click();
-  await expect(page.getByRole("alert").filter({ hasText: /BUDGET_EXCEEDED/ })).toBeVisible();
-  await expect(page.getByLabel("Quantity of Mysore Masala Dosa: 1")).toBeVisible();
+  await page.getByRole("button", { name: "Open cart" }).click();
+  const cart = page.getByRole("dialog", { name: "Order cart" });
+  await cart.getByRole("button", { name: "Increase quantity of Mysore Masala Dosa" }).click();
+  await expect(cart.getByRole("alert")).toContainText("That quantity exceeds the ₹500 cart cap.");
+  await expect(cart.getByLabel("Quantity of Mysore Masala Dosa: 1")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("region", { name: "Conversation transcript" }).getByText(/BUDGET_EXCEEDED|Increase Mysore/)).toHaveCount(0);
 
   // 4. Swap & remove item
+  await page.setViewportSize({ width: 1280, height: 800 });
   await page.goto("/chat?devScenario=r4-m04-swap-remove");
   await page.getByRole("button", { name: "Order 1 Mysore Masala Dosa from Chaat Hub 1" }).click();
   const composer = page.getByLabel("Ask Twiggy Genie");

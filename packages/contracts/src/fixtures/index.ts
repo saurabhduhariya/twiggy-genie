@@ -312,6 +312,7 @@ export const scenarios = {
       [
         ...trace("view_cart", 1),
         ...trace("search_restaurants", 2),
+        cart(empty),
         delta("Try "),
         delta("Mysore Masala Dosa."),
       ],
@@ -323,7 +324,7 @@ export const scenarios = {
     turn(
       0,
       "Dinner under ₹50",
-      [...trace("search_restaurants", 2), delta("No matching dishes.")],
+      [...trace("search_restaurants", 2), cart(empty), delta("No matching dishes.")],
       "Browse",
     ),
   ],
@@ -373,10 +374,17 @@ export const scenarios = {
     turn(
       1,
       { kind: "setQuantity", dishId: dosa.id, quantity: 2, cartVersion: 1 },
-      [...trace("update_cart_item", 6), cart(two), ...trace("preview_order", 7)],
+      [...trace("update_cart_item", 6), cart(two)],
+      "Editing",
+      null,
+      normal.ref,
+    ),
+    turn(
+      2,
+      { kind: "review", cartVersion: 2 },
+      [...trace("preview_order", 7)],
       "Review",
       review(two, 32),
-      normal.ref,
     ),
   ],
   M05: [standard, turn(1, { kind: "first" }, success(placed, 50000), "Tracking", null, normal.ref)],

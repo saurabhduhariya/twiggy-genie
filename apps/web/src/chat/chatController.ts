@@ -23,6 +23,7 @@ const CART_RECONCILE_ERROR_CODES = new Set([
   "BUDGET_EXCEEDED",
   "CART_CHANGED",
   "CONFIRMATION_EXPIRED",
+  "MIXED_RESTAURANT",
 ]);
 
 const REJECTED_STALE_TURN_CODES = new Set([
@@ -86,6 +87,7 @@ export type SendTextResult = SendTurnResult;
 export type ChatController = {
   getSnapshot: () => ChatStoreState;
   subscribe: (listener: () => void) => () => void;
+  startNewConversation: () => boolean;
   sendText: (rawText: string) => Promise<SendTurnResult>;
   sendAction: (action: Action, options?: { label?: string }) => Promise<SendTurnResult>;
   stopWaiting: () => void;
@@ -548,7 +550,7 @@ export function createChatController(options: ChatControllerOptions): ChatContro
     }
   }
 
-  async function reconcileCartAfterConflict(opId: number) {
+  async function refreshCartSnapshot(opId: number) {
     if (!isCurrent(opId)) return;
     const prevStatus = getState().status;
     const prevStatusMessage = getState().statusMessage;
@@ -683,7 +685,7 @@ export function createChatController(options: ChatControllerOptions): ChatContro
       }
 
       if (terminalErrorCode && CART_RECONCILE_ERROR_CODES.has(terminalErrorCode)) {
-        await reconcileCartAfterConflict(opId);
+        await refreshCartSnapshot(opId);
       }
       if (terminalErrorCode && ORDER_RECONCILE_ERROR_CODES.has(terminalErrorCode) && targetOrderId) {
         await reconcileOrderById(opId, targetOrderId, controller.signal);
@@ -809,6 +811,12 @@ export function createChatController(options: ChatControllerOptions): ChatContro
       return () => {
         listeners.delete(listener);
       };
+    },
+
+    startNewConversation() {
+      if (checkSubmissionLock()) return false;
+      setState({ ...createInitialChatState(), latestCart: state.latestCart });
+      return true;
     },
 
     async sendText(rawText: string): Promise<SendTurnResult> {
@@ -1027,6 +1035,7 @@ export function createChatController(options: ChatControllerOptions): ChatContro
         status: "recovering",
         statusMessage: "Restoring conversation…",
         lastError: null,
+        lastActionKind: null,
       });
 
       try {
@@ -1039,9 +1048,15 @@ export function createChatController(options: ChatControllerOptions): ChatContro
         });
         const guarded = applyInvalidationGuard(recovered, startEpoch);
         setState(guarded);
-        if (guarded.latestCart) {
-          onCartSnapshot?.(guarded.latestCart, sessionGeneration);
-        }
+        if (guarded.latestCart) onCartSnapshot?.(guarded.latestCart, sessionGeneration);
+        const needsRecommendationCart =
+          guarded.prompt?.kind === "recommend" &&
+          (!guarded.latestCart || guarded.latestCart.version < guarded.prompt.cartVersion);
+        const needsEditCart =
+          !guarded.latestCart &&
+          !guarded.lastUncertainRequestId &&
+          (guarded.lastActionKind === "setQuantity" || guarded.lastError?.code === "MIXED_RESTAURANT");
+        if (needsRecommendationCart || needsEditCart) await refreshCartSnapshot(opId);
       } catch (err) {
         if (!isCurrent(opId) || isAbortedError(err)) return;
         const norm = normalizeError(err);

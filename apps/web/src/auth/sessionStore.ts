@@ -49,6 +49,7 @@ export type SessionActions = {
   ) => Promise<Address>;
   archiveAddress: (id: string, version: number) => Promise<void>;
   loadCart: () => Promise<Cart | null>;
+  resetCart: (version: number) => Promise<Cart>;
   applyCartSnapshot: (snapshot: Cart, expectedGeneration: number) => void;
 };
 
@@ -482,6 +483,23 @@ export function createSessionController(
         if (!state.cart || snapshot.id !== state.cart.id || snapshot.version >= state.cart.version) {
           updateState({ cart: snapshot });
         }
+        return snapshot;
+      } catch (err) {
+        if (disposed || gen !== generation) throw ABORTED_TRANSPORT_ERROR;
+        throw err;
+      } finally {
+        cleanup();
+      }
+    },
+
+    async resetCart(version) {
+      if (disposed) throw ABORTED_TRANSPORT_ERROR;
+      const gen = generation;
+      const { controller, cleanup } = trackController(accountControllers);
+      try {
+        const snapshot = await transport.resetCart(version, controller.signal);
+        if (disposed || gen !== generation) throw ABORTED_TRANSPORT_ERROR;
+        controllerApi.applyCartSnapshot(snapshot, gen);
         return snapshot;
       } catch (err) {
         if (disposed || gen !== generation) throw ABORTED_TRANSPORT_ERROR;

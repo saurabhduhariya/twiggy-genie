@@ -93,7 +93,7 @@ test("R2 M01 full auth, verification pending, setup, profile reload, and logout 
   await expect(page.getByLabel("Ask Twiggy Genie")).toBeVisible();
   await expect(page.getByText("second@example.invalid")).toHaveCount(0);
   await expect(page.getByText(/Excludes Peanut/)).toHaveCount(0);
-  await page.getByRole("button", { name: "Check cart snapshot" }).click();
+  await page.getByRole("button", { name: "Refresh cart" }).click();
   await expect(page.getByText("Your cart is empty")).toBeVisible();
 
   expect(consoleErrors).toEqual([]);
@@ -176,7 +176,7 @@ test("R2 account isolation wipes first account cart and profile on logout", asyn
   await page.goto("/chat?devScenario=isolation");
 
   await expect(page.getByLabel("Ask Twiggy Genie")).toBeVisible();
-  await page.getByRole("button", { name: "Check cart snapshot" }).click();
+  await page.getByRole("button", { name: "Refresh cart" }).click();
   await expect(page.getByText("1× Mysore Masala Dosa")).toBeVisible();
 
   await page.getByRole("button", { name: "Sign out" }).click();
@@ -210,7 +210,7 @@ test("R2 mobile setup handles denied browser geolocation and offers a keyboard m
   await page.setViewportSize({ width: 360, height: 800 });
   await page.goto("/chat?devScenario=isolation");
   await page.getByRole("button", { name: "Open cart" }).click();
-  await page.getByRole("button", { name: "Check cart snapshot" }).click();
+  await page.getByRole("button", { name: "Refresh cart" }).click();
   await page.keyboard.press("Escape");
   await page.getByRole("button", { name: "Sign out" }).click();
   await page.getByLabel("Email address").fill("second@example.invalid");

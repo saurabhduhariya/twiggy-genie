@@ -19,6 +19,7 @@ type RecommendationCardProps = {
   candidate: Candidate;
   cartVersion?: number;
   disabled?: boolean;
+  separateOrder?: boolean;
   onSelect?: (dishId: string, quantity: number, dishName: string) => void;
   swapFromDish?: { id: string; name: string } | null;
   onSwap?: (fromDishId: string, toDishId: string, fromName: string, toName: string) => void;
@@ -27,6 +28,7 @@ type RecommendationCardProps = {
 export function RecommendationCard({
   candidate,
   disabled = false,
+  separateOrder = false,
   onSelect,
   swapFromDish = null,
   onSwap,
@@ -68,7 +70,11 @@ export function RecommendationCard({
         )}
       </div>
 
-      {onSelect && (
+      {separateOrder ? (
+        <p className="text-xs leading-relaxed text-[var(--color-ink-secondary)]">
+          For a separate order. Your cart already uses another restaurant.
+        </p>
+      ) : onSelect ? (
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="inline-flex items-center gap-1.5">
             <label
@@ -113,7 +119,7 @@ export function RecommendationCard({
             </Button>
           </div>
         </div>
-      )}
+      ) : null}
     </article>
   );
 }

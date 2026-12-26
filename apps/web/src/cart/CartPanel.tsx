@@ -1,4 +1,5 @@
 import type { Action, Cart, Dish, Profile } from "@twiggy/contracts";
+import { useState } from "react";
 import {
   Alert,
   BagIcon,
@@ -9,7 +10,7 @@ import {
   EmptyState,
   SectionHeading,
 } from "../components";
-import { formatBudgetInr, getAllergenLabel, getDietLabel } from "../profile/validation";
+import { getAllergenLabel, getDietLabel } from "../profile/validation";
 import { formatPaiseInr } from "./formatters";
 
 type CartPanelProps = {
@@ -21,8 +22,14 @@ type CartPanelProps = {
   hasActiveReview: boolean;
   cartRefreshing: boolean;
   cartError: string | null;
+  clearCartDisabled: boolean;
+  clearCartBusy: boolean;
+  clearCartFeedback: { tone: "success" | "error"; message: string } | null;
+  quantityStatus: "updating" | "uncertain" | null;
   swapCandidates?: readonly Dish[];
   onRefreshCart: () => void;
+  onClearCart: (version: number) => void;
+  onReconcileQuantity: () => void;
   onAction: (action: Action, label: string) => void;
 };
 
@@ -35,20 +42,35 @@ export function CartPanel({
   hasActiveReview,
   cartRefreshing,
   cartError,
+  clearCartDisabled,
+  clearCartBusy,
+  clearCartFeedback,
+  quantityStatus,
   swapCandidates = [],
   onRefreshCart,
+  onClearCart,
+  onReconcileQuantity,
   onAction,
 }: CartPanelProps) {
+  const [cartToClear, setCartToClear] = useState<Cart | null>(null);
+  const confirmingClear =
+    cartToClear !== null &&
+    cartToClear.id === cart?.id &&
+    cartToClear.version === cart.version;
   const itemCount = cart?.items.reduce((sum, item) => sum + item.quantity, 0) ?? 0;
   const totalPaise = cart?.totalPaise ?? 0;
   const totalLabel = formatPaiseInr(totalPaise);
 
-  const budgetPaise =
-    cart?.budgetPaise ?? (profile && profile.budget !== null ? profile.budget * 100 : null);
+  const budgetPaise = cart
+    ? cart.budgetPaise
+    : profile && profile.budget !== null
+      ? Math.round(profile.budget * 100)
+      : null;
+  const orderBudget = cart?.limits.maxTotal;
   const remainingPaise = budgetPaise !== null ? budgetPaise - totalPaise : null;
   const overBudget = remainingPaise !== null && remainingPaise < 0;
 
-  const actionsDisabled = !hasActiveConversation || chatBusy || chatUncertain;
+  const actionsDisabled = !hasActiveConversation || chatBusy || chatUncertain || cartRefreshing;
   const canReview =
     Boolean(cart && cart.items.length > 0 && cart.violations.length === 0) &&
     !actionsDisabled &&
@@ -61,18 +83,16 @@ export function CartPanel({
         subtitle={
           budgetPaise !== null
             ? `Cap ${formatPaiseInr(budgetPaise)}`
-            : profile
-              ? `Cap ${formatBudgetInr(profile.budget)}`
-              : "No budget cap"
+            : "No budget cap"
         }
-        action={
+        action={cart && (
           <div className="flex items-center gap-1.5">
-            {cart && <Badge tone="neutral">v{cart.version}</Badge>}
+            <Badge tone="neutral">v{cart.version}</Badge>
             <Badge tone="teal">
               {itemCount} {itemCount === 1 ? "item" : "items"}
             </Badge>
           </div>
-        }
+        )}
       />
 
       {profile && (
@@ -84,12 +104,60 @@ export function CartPanel({
         </p>
       )}
 
+      {orderBudget !== undefined && (
+        <p className="mt-2 text-xs text-[var(--color-ink-secondary)]">
+          This order has a saved limit of {formatPaiseInr(Math.round(orderBudget * 100))}.
+        </p>
+      )}
+
       <Divider />
 
       {cartError && (
         <div className="mb-3">
           <Alert tone="error">{cartError}</Alert>
         </div>
+      )}
+
+      {clearCartFeedback && (clearCartFeedback.tone === "error" || itemCount === 0) && (
+        <div className="mb-3">
+          <Alert tone={clearCartFeedback.tone}>{clearCartFeedback.message}</Alert>
+        </div>
+      )}
+
+      {cart && (cart.items.length > 0 || Object.keys(cart.limits).length > 0) && (
+        <fieldset className="mb-3 flex flex-col items-start gap-2" aria-label="Cart reset">
+          {confirmingClear && (
+            <p className="text-sm text-[var(--color-ink-secondary)]">
+              Clear all items and saved limits for this order? Your profile preferences still apply.
+            </p>
+          )}
+          <div className="flex flex-wrap gap-2">
+            <Button
+              variant="secondary"
+              size="sm"
+              disabled={clearCartDisabled && !confirmingClear}
+              loading={clearCartBusy}
+              loadingLabel="Clearing cart…"
+              aria-expanded={confirmingClear}
+              onClick={() => setCartToClear(confirmingClear ? null : cart)}
+            >
+              {confirmingClear ? "Keep cart" : "Clear cart"}
+            </Button>
+            {confirmingClear && (
+              <Button
+                variant="destructive"
+                size="sm"
+                disabled={clearCartDisabled}
+                onClick={() => {
+                  setCartToClear(null);
+                  onClearCart(cart.version);
+                }}
+              >
+                Clear cart and start over
+              </Button>
+            )}
+          </div>
+        </fieldset>
       )}
 
       {cart && cart.violations.length > 0 && (
@@ -100,12 +168,33 @@ export function CartPanel({
         </div>
       )}
 
-      {chatUncertain && (
+      {quantityStatus === "updating" && (
+        <p role="status" className="mb-3 text-sm text-[var(--color-ink-secondary)]">
+          Updating quantity…
+        </p>
+      )}
+
+      {quantityStatus === "uncertain" ? (
+        <div className="mb-3">
+          <Alert tone="warning" title="Quantity update unconfirmed">
+            Check whether the update went through before trying again.
+            <Button className="mt-2" variant="secondary" size="sm" onClick={onReconcileQuantity}>
+              Check quantity update
+            </Button>
+          </Alert>
+        </div>
+      ) : chatUncertain ? (
         <div className="mb-3">
           <Alert tone="warning">
             Cart controls are locked until the uncertain turn is reconciled.
           </Alert>
         </div>
+      ) : null}
+
+      {itemCount > 0 && (
+        <p className="mb-2 text-xs text-[var(--color-ink-secondary)]">
+          You can add more dishes from this restaurant before checkout.
+        </p>
       )}
 
       {cart && cart.items.length > 0 ? (
@@ -246,7 +335,7 @@ export function CartPanel({
           description={
             cart
               ? "Select an eligible recommendation in chat or ask Genie to add dishes."
-              : "Ask Genie for dishes or check your saved cart snapshot."
+              : "Refresh to see what’s in your saved cart."
           }
         />
       )}
@@ -257,7 +346,7 @@ export function CartPanel({
             variant="primary"
             size="sm"
             disabled={!canReview}
-            loading={chatBusy}
+            loading={chatBusy && quantityStatus === null}
             loadingLabel="Updating cart…"
             onClick={() =>
               onAction(
@@ -277,45 +366,48 @@ export function CartPanel({
           variant="secondary"
           size="sm"
           loading={cartRefreshing}
-          loadingLabel="Loading cart…"
+          loadingLabel="Refreshing cart…"
           disabled={chatBusy}
           onClick={onRefreshCart}
           className="w-full"
         >
-          Check cart snapshot
+          Refresh cart
         </Button>
       </div>
 
-      <Divider />
-
-      <div className="flex flex-col gap-1.5 text-sm">
-        <div className="flex items-center justify-between">
-          <span className="text-[var(--color-ink-muted)]">Server total</span>
-          <span className="tabular-price font-bold text-[var(--color-ink)]">{totalLabel}</span>
-        </div>
-        {cart && remainingPaise !== null && (
-          <div className="flex items-center justify-between text-xs">
-            <span className="text-[var(--color-ink-muted)]">
-              {overBudget ? "Over budget by" : "Remaining budget"}
-            </span>
-            <span
-              className={`tabular-price font-semibold ${
-                overBudget ? "text-[var(--color-error)]" : "text-[var(--color-teal)]"
-              }`}
-            >
-              {formatPaiseInr(Math.abs(remainingPaise))}
-            </span>
+      {cart && (
+        <>
+          <Divider />
+          <div className="flex flex-col gap-1.5 text-sm">
+            <div className="flex items-center justify-between">
+              <span className="text-[var(--color-ink-muted)]">Server total</span>
+              <span className="tabular-price font-bold text-[var(--color-ink)]">{totalLabel}</span>
+            </div>
+            {remainingPaise !== null && (
+              <div className="flex items-center justify-between text-xs">
+                <span className="text-[var(--color-ink-muted)]">
+                  {overBudget ? "Over budget by" : "Remaining budget"}
+                </span>
+                <span
+                  className={`tabular-price font-semibold ${
+                    overBudget ? "text-[var(--color-error)]" : "text-[var(--color-teal)]"
+                  }`}
+                >
+                  {formatPaiseInr(Math.abs(remainingPaise))}
+                </span>
+              </div>
+            )}
+            {cart.etaMinutes !== null && (
+              <div className="flex items-center justify-between text-xs">
+                <span className="text-[var(--color-ink-muted)]">Estimated delivery</span>
+                <span className="tabular-price font-medium text-[var(--color-ink-secondary)]">
+                  {cart.etaMinutes} min
+                </span>
+              </div>
+            )}
           </div>
-        )}
-        {cart?.etaMinutes !== null && cart?.etaMinutes !== undefined && (
-          <div className="flex items-center justify-between text-xs">
-            <span className="text-[var(--color-ink-muted)]">Estimated delivery</span>
-            <span className="tabular-price font-medium text-[var(--color-ink-secondary)]">
-              {cart.etaMinutes} min
-            </span>
-          </div>
-        )}
-      </div>
+        </>
+      )}
     </Card>
   );
 }

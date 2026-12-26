@@ -22,6 +22,9 @@ test("R3 M02 recommendation flow streams tool traces, assistant text, and recomm
     .getByText(/Eligible for your profile/)).toHaveCount(0);
   await expect(page.getByText("₹343")).toBeVisible();
   await expect(page.getByText("2 tool checks completed")).toBeVisible();
+  const cart = page.getByRole("region", { name: "Cart summary panel" });
+  await expect(cart.getByText("Your cart is empty")).toBeVisible();
+  await expect(cart.getByText("0 items", { exact: true })).toBeVisible();
   await expect(page).toHaveURL(new RegExp(`/chat/${CONV_ID}`));
 
   expect(consoleErrors).toEqual([]);
@@ -78,6 +81,7 @@ test("R3 M07 provider error, lost started lookup recovery, and partial stream re
   await page.getByRole("button", { name: "Show dinner" }).click();
   await expect(page.getByRole("button", { name: "Reconcile conversation" })).toBeVisible();
   await expect(page.getByLabel("Ask Twiggy Genie")).toBeDisabled();
+  await expect(page.getByRole("button", { name: "New chat" })).toBeDisabled();
 
   // Partial stream after started -> conversation (frozen M07partial recover fixture returns status: "unknown")
   await page.goto("/chat?devScenario=r3-m07-partial");

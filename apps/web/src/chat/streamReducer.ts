@@ -82,6 +82,7 @@ export type ChatStoreState = {
   status: ChatLifecycleStatus;
   statusMessage: string | null;
   lastError: { code: string; message: string; retryable: boolean } | null;
+  lastActionKind: Action["kind"] | null;
   latestCart: Cart | null;
   latestOrder: OrderType | null;
   lastUncertainRequestId: string | null;
@@ -130,6 +131,7 @@ export function createInitialChatState(): ChatStoreState {
     status: "idle",
     statusMessage: null,
     lastError: null,
+    lastActionKind: null,
     latestCart: null,
     latestOrder: null,
     lastUncertainRequestId: null,
@@ -207,6 +209,7 @@ export function beginActiveTurn(
     status: "streaming",
     statusMessage: "Waiting for response…",
     lastError: null,
+    lastActionKind: action?.kind ?? null,
     lastUncertainRequestId: null,
     lastUncertainTurnId: null,
     lastUncertainOrderId: null,
@@ -890,6 +893,7 @@ export function applyRecoveredConversation(
             ? "Recovered authoritative conversation state."
             : null,
     lastError,
+    lastActionKind: targetTurn?.action?.kind ?? null,
     lastUncertainRequestId:
       nextStatus === "unknown"
         ? (options?.expectedRequestId ?? targetTurn?.requestId ?? state.lastUncertainRequestId)

@@ -254,6 +254,42 @@ it("keeps the public MCP host boundary while admitting only delegated loopback c
   }
 });
 
+it("shows a saved cart while browsing and rejects a selection from another restaurant", async () => {
+  const token = await mint(db.base, { city: "Bengaluru", diet: "veg" });
+  const setup = await connect(db.base, token, "2026-07-28");
+  try {
+    expect((await tool(setup, "add_to_cart", { dish_id: "D0001" })).ok).toBe(true);
+  } finally {
+    await setup.close();
+  }
+  const run = turnRunner(engine(), await authorize(token));
+  const browse = await run({ text: "Find vegetarian food" });
+  const offer = browse.done.prompt;
+  if (offer?.kind !== "recommend") throw new Error("Missing recommendations");
+  const differentMerchant = offer.candidates.find((candidate) => candidate.restaurant.id !== "R001");
+  if (!differentMerchant) throw new Error("Missing standalone recommendation");
+  const snapshot = browse.events.find((event) => event.type === "cart");
+  expect(snapshot?.payload).toMatchObject({ cart: { restaurantId: "R001", version: offer.cartVersion } });
+
+  const rejected = await run({
+    ...reply(browse),
+    text: "",
+    action: {
+      kind: "select",
+      dishId: differentMerchant.dish.id,
+      cartVersion: offer.cartVersion,
+      quantity: 1,
+    },
+  });
+  expect(rejected.done.outcome).toBe("failed");
+  expect(rejected.events.find((event) => event.type === "error")?.payload).toMatchObject({
+    error: { code: "MIXED_RESTAURANT", message: expect.stringContaining("one restaurant") },
+  });
+  expect(rejected.events.flatMap((event) => event.type === "tool_started" ? [event.payload.tool] : []))
+    .toEqual(["view_cart"]);
+  expect(rejected.events.find((event) => event.type === "cart")?.payload).toEqual(snapshot?.payload);
+});
+
 it("uses the remaining cart budget when looking for a substitution", async () => {
   const token = await mint(db.base, { city: "Bengaluru", budget: 350 });
   const setup = await connect(db.base, token, "2026-07-28");

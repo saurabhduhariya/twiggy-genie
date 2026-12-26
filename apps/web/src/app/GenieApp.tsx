@@ -16,6 +16,7 @@ import {
   BrandWordmark,
   Button,
   Card,
+  Dialog,
   Divider,
   ErrorState,
   LoadingState,
@@ -70,6 +71,7 @@ function ProtectedWorkspace({
     addresses,
     cart: sessionCart,
     loadCart,
+    resetCart,
     signOut,
     sessionGeneration,
     transport,
@@ -80,7 +82,16 @@ function ProtectedWorkspace({
 
   const [cartBusy, setCartBusy] = useState(false);
   const [cartError, setCartError] = useState<string | null>(null);
+  const [cartResetBusy, setCartResetBusy] = useState(false);
+  const [cartResetVersion, setCartResetVersion] = useState<number | null>(null);
+  const [cartResetNeedsRefresh, setCartResetNeedsRefresh] = useState(false);
+  const [cartResetFeedback, setCartResetFeedback] = useState<{
+    source: "cart" | "profile";
+    tone: "success" | "error";
+    message: string;
+  } | null>(null);
   const [signOutBusy, setSignOutBusy] = useState(false);
+  const closeCartReset = useCallback(() => setCartResetVersion(null), []);
 
   const pathRef = useRef(path);
   pathRef.current = path;
@@ -125,11 +136,38 @@ function ProtectedWorkspace({
   useEffect(() => {
     if (previewInvalidationCount !== prevInvalidationRef.current) {
       prevInvalidationRef.current = previewInvalidationCount;
+      const current = chatController.getSnapshot();
       chatController.invalidatePendingPrompt(
         "Your profile or delivery address changed. Request a fresh review before approving.",
       );
+      if (current.latestCart || sessionCart) {
+        setCartBusy(true);
+        setCartError(null);
+        void (async () => {
+          try {
+            const snapshot = await loadCart();
+            chatController.syncExternalCart(snapshot);
+            const latest = chatController.getSnapshot();
+            if (
+              current.prompt &&
+              current.conversationId &&
+              latest.conversationId === current.conversationId &&
+              latest.version === current.version &&
+              latest.status === "idle"
+            ) {
+              await chatController.restoreConversation(current.conversationId);
+            }
+          } catch (err) {
+            if (!isAbortedError(err)) {
+              setCartError("Could not refresh your cart after saving preferences.");
+            }
+          } finally {
+            setCartBusy(false);
+          }
+        })();
+      }
     }
-  }, [previewInvalidationCount, chatController]);
+  }, [previewInvalidationCount, chatController, sessionCart, loadCart]);
 
   useEffect(() => {
     chatController.syncExternalCart(sessionCart);
@@ -155,37 +193,105 @@ function ProtectedWorkspace({
   const chatBusy =
     chat.status === "streaming" || chat.status === "recovering" || chat.activeTurn !== null;
   const chatUncertain = chat.status === "unknown";
+  const cartResetDisabled =
+    cartBusy || cartResetBusy || chatBusy || chatUncertain || cartResetNeedsRefresh;
+  const quantityStatus =
+    chat.lastActionKind === "setQuantity"
+      ? chatUncertain
+        ? "uncertain"
+        : chatBusy
+          ? "updating"
+          : null
+      : null;
   const hasActiveReview =
     (chat.chatState === "Review" && chat.prompt?.kind === "first") ||
     (chat.chatState === "Extra" && chat.prompt?.kind === "extra");
 
   const swapCandidates: Dish[] =
-    chat.prompt?.kind === "recommend"
+    chat.prompt?.kind === "recommend" && chat.prompt.cartVersion === effectiveCart?.version
       ? chat.prompt.candidates.map((c) => c.dish)
       : [];
 
   async function handleLoadCart() {
-    if (cartBusy) return;
+    if (cartBusy || cartResetBusy || chatBusy) return;
     setCartBusy(true);
     setCartError(null);
     try {
       await loadCart();
+      setCartResetNeedsRefresh(false);
+      setCartResetFeedback(null);
     } catch (err) {
       if (isAbortedError(err)) return;
-      setCartError("Could not load cart snapshot.");
+      setCartError("Could not refresh your cart.");
     } finally {
       setCartBusy(false);
     }
   }
 
   async function handleCartAction(action: Action, label: string) {
+    if (cartBusy || cartResetBusy) return;
     setCartError(null);
-    if (!isChatPath) {
+    setCartResetFeedback(null);
+    if (!isChatPath && action.kind !== "setQuantity") {
       onNavigate(chat.conversationId ? `/chat/${chat.conversationId}` : "/chat");
     }
     const result = await chatController.sendAction(action, { label });
     if (!result.ok && result.error) {
       setCartError(result.error);
+    } else if (action.kind === "setQuantity") {
+      showQuantityError();
+    }
+  }
+
+  function showQuantityError() {
+    const current = chatController.getSnapshot();
+    if (current.status === "unknown" || !current.lastError) return;
+    const currentBudget = current.latestCart?.budgetPaise ?? null;
+    const cap = currentBudget === null ? "order budget" : `${formatPaiseInr(currentBudget)} cart cap`;
+    setCartError(
+      current.lastError.code === "BUDGET_EXCEEDED"
+        ? `That quantity exceeds the ${cap}.`
+        : current.lastError.message,
+    );
+  }
+
+  async function handleReconcileQuantity() {
+    setCartError(null);
+    await chatController.reconcile();
+    showQuantityError();
+  }
+
+  async function handleResetCart(version: number, source: "cart" | "profile") {
+    if (cartResetDisabled || effectiveCart?.version !== version) return;
+    setCartResetVersion(null);
+    setCartResetFeedback(null);
+    setCartError(null);
+    setCartResetBusy(true);
+    try {
+      const snapshot = await resetCart(version);
+      chatController.syncExternalCart(snapshot);
+      if (chat.conversationId && chat.prompt) {
+        await chatController.restoreConversation(chat.conversationId);
+      }
+      setCartResetFeedback({
+        source,
+        tone: "success",
+        message: "Cart cleared. Ask Genie for dishes to start a new order.",
+      });
+    } catch (err) {
+      if (isAbortedError(err)) return;
+      setCartResetFeedback({
+        source,
+        tone: "error",
+        message: "Could not confirm the cart was cleared. Check your current cart before trying again.",
+      });
+      try {
+        chatController.syncExternalCart(await loadCart());
+      } catch {
+        setCartResetNeedsRefresh(true);
+      }
+    } finally {
+      setCartResetBusy(false);
     }
   }
 
@@ -206,13 +312,19 @@ function ProtectedWorkspace({
       cart={effectiveCart}
       profile={profile}
       hasActiveConversation={chat.conversationId !== null && chat.version !== null}
-      chatBusy={chatBusy}
+      chatBusy={chatBusy || cartResetBusy}
       chatUncertain={chatUncertain}
       hasActiveReview={hasActiveReview}
       cartRefreshing={cartBusy}
       cartError={cartError}
+      clearCartDisabled={cartResetDisabled}
+      clearCartBusy={cartResetBusy}
+      clearCartFeedback={cartResetFeedback?.source === "cart" ? cartResetFeedback : null}
+      quantityStatus={quantityStatus}
       swapCandidates={swapCandidates}
       onRefreshCart={() => void handleLoadCart()}
+      onClearCart={(version) => void handleResetCart(version, "cart")}
+      onReconcileQuantity={() => void handleReconcileQuantity()}
       onAction={(action, label) => void handleCartAction(action, label)}
     />
   );
@@ -225,6 +337,59 @@ function ProtectedWorkspace({
         : path === "/settings/mcp"
           ? "mcp"
           : "chat";
+
+  const orderBudget = effectiveCart?.limits.maxTotal;
+  const cartSettings = (
+    <>
+      {cartResetFeedback?.source === "profile" && (
+        <Alert tone={cartResetFeedback.tone}>{cartResetFeedback.message}</Alert>
+      )}
+      {effectiveCart && orderBudget !== undefined && (
+        <Card as="section" tone="elevated" aria-label="Current cart settings">
+          <SectionHeading title="Current cart" />
+          <p className="my-3 text-sm text-[var(--color-ink-secondary)]">
+            This cart has a saved order limit of {formatPaiseInr(Math.round(orderBudget * 100))}.
+          </p>
+          <Button
+            size="sm"
+            variant="secondary"
+            loading={cartResetBusy}
+            loadingLabel="Clearing cart…"
+            disabled={cartResetDisabled}
+            onClick={() => setCartResetVersion(effectiveCart.version)}
+          >
+            Start a new cart
+          </Button>
+          <Dialog
+            open={cartResetVersion === effectiveCart.version}
+            onClose={closeCartReset}
+            title="Start a new cart?"
+            footer={
+              <>
+                <Button size="sm" variant="secondary" onClick={closeCartReset}>
+                  Keep cart
+                </Button>
+                <Button
+                  size="sm"
+                  disabled={cartResetDisabled}
+                  onClick={() => {
+                    if (cartResetVersion !== null) void handleResetCart(cartResetVersion, "profile");
+                  }}
+                >
+                  Clear cart and start over
+                </Button>
+              </>
+            }
+          >
+            <p className="text-sm text-[var(--color-ink-secondary)]">
+              This removes the current items and the limits saved for this order. Your profile
+              preferences still apply.
+            </p>
+          </Dialog>
+        </Card>
+      )}
+    </>
+  );
 
   return (
     <AppShell
@@ -245,17 +410,18 @@ function ProtectedWorkspace({
           Sign out
         </Button>
       }
-      cartSummary={{ itemCount, totalLabel }}
+      cartSummary={effectiveCart ? { itemCount, totalLabel } : null}
       cartPanel={cartPanel}
     >
       {path === "/profile" ? (
-        <ProfileScreen />
+        <ProfileScreen cartSettings={cartSettings} />
       ) : isChatPath ? (
         <ChatWorkspace
           controller={chatController}
           orderTracker={orderTracker}
           onNavigate={onNavigate}
           initialConversationId={conversationId}
+          cartChanging={cartResetBusy || cartBusy}
           now={now}
           {...(chatExamples ? { examples: chatExamples } : {})}
         />

@@ -67,15 +67,21 @@ const clarifyFollowUpFrames: Frame[] = [
     },
   },
   {
-    type: "delta",
+    type: "cart",
     turnId: id(301),
     seq: 4,
+    payload: { cart: empty },
+  },
+  {
+    type: "delta",
+    turnId: id(301),
+    seq: 5,
     payload: { text: "Here is a South Indian option: Mysore Masala Dosa." },
   },
   {
     type: "done",
     turnId: id(301),
-    seq: 5,
+    seq: 6,
     payload: {
       conversationId,
       version: 2,
@@ -198,6 +204,7 @@ export const r3Scenarios: Record<R3ScenarioId, readonly Step[]> = {
         },
       ],
     }),
+    step("cart", [], empty),
   ],
 };
 

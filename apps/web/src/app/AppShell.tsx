@@ -40,7 +40,7 @@ type AppShellProps = {
   locationDetail?: string;
   modeBadge?: string;
   headerActions?: ReactNode;
-  cartSummary?: { itemCount: number; totalLabel: string };
+  cartSummary?: { itemCount: number; totalLabel: string } | null;
   cartPanel: ReactNode;
   children: ReactNode;
 };
@@ -53,12 +53,15 @@ export function AppShell({
   locationDetail,
   modeBadge,
   headerActions,
-  cartSummary = { itemCount: 0, totalLabel: "₹0" },
+  cartSummary,
   cartPanel,
   children,
 }: AppShellProps) {
   const [navOpen, setNavOpen] = useState(false);
   const [cartOpen, setCartOpen] = useState(false);
+  const itemLabel = cartSummary
+    ? `${cartSummary.itemCount} ${cartSummary.itemCount === 1 ? "item" : "items"}`
+    : null;
 
   function renderNavItem(item: NavItem, mobile = false) {
     const isActive = item.id === activeRoute;
@@ -177,11 +180,10 @@ export function AppShell({
             </span>
             <div className="min-w-0">
               <p className="truncate text-sm font-semibold text-[var(--color-ink)]">
-                Cart · {cartSummary.itemCount}{" "}
-                {cartSummary.itemCount === 1 ? "item" : "items"}
+                {itemLabel ? `Cart · ${itemLabel}` : "Cart"}
               </p>
               <p className="tabular-price text-xs text-[var(--color-ink-muted)]">
-                Total {cartSummary.totalLabel}
+                {cartSummary ? `Total ${cartSummary.totalLabel}` : "Cart not loaded"}
               </p>
             </div>
           </div>
@@ -212,9 +214,7 @@ export function AppShell({
         onClose={() => setCartOpen(false)}
         title="Order cart"
         panelClassName="paper-theme"
-        description={`${cartSummary.itemCount} ${
-          cartSummary.itemCount === 1 ? "item" : "items"
-        } · ${cartSummary.totalLabel}`}
+        description={cartSummary ? `${itemLabel} · ${cartSummary.totalLabel}` : "Cart not loaded"}
         side="bottom"
       >
         {cartPanel}

@@ -10,7 +10,7 @@ One injected TwiggyTransport interface with two adapters. Use the same script pl
 |---|---|---|
 |session(), signIn(credentials), signUp(credentials), signOut(), requestReset(email), updatePassword(password)|credentials {email,password} strings, session/signIn/signUp → Session, others → void. Session = {state:"anonymous"} or {state:"verificationPending",email} or {state:"authenticated",email}. No passwords retained. Normalize SDK errors to {kind:"auth",code:"invalid" or "unverified" or "rate_limited" or "unavailable",message:string}|Supabase JS email/password and recovery. Subscribe via onSession(listener) → unsubscribe function|
 |profile(), saveProfile(Profile), addresses(), addAddress(input,key), replaceAddress(id,inputWithVersion), archiveAddress(id,version)|GET/PUT /profile → Profile. GET /addresses → {addresses:Address[]}, POST and PUT → Address, DELETE → void. Use HTTP register input shapes. POST key is UUID header|Setup on profile 404, address before profile with version 0. Existing edit sends returned version. Refetch after conflict|
-|search(Filter), menu(restaurantId,Filter), cart(), resetCart(expectedVersion)|GET /restaurants → Search, GET /restaurants/:id/menu → Menu, GET /cart and POST /cart/reset → Cart|Explicit reviewed reset only in settings. Invalidate pending UI on any profile, active address or cart change|
+|search(Filter), menu(restaurantId,Filter), cart(), resetCart(expectedVersion)|GET /restaurants → Search, GET /restaurants/:id/menu → Menu, GET /cart and POST /cart/reset → Cart|Explicit reviewed reset in the cart or Profile. Invalidate pending UI on any profile, active address or cart change|
 |turn(TurnInput), conversation(id), lookupTurn(requestId)|POST /chat/turns → stream of Frame. GET /chat/:conversationId → Conversation. GET /chat/requests/:requestId → {conversationId,turnId} for recovery|Owner only, no-store. Lookup is a narrow read of the existing receipt when first started was lost. No new authority or table|
 |orders({limit?,cursor?}), order(id), events(id,afterSeq)|GET /orders → {orders:Order[],nextCursor:string or null}, GET /orders/:id → Order, GET /orders/:id/events → stream of StatusEvent|Keyset and order SSE below|
 |grants(), issueGrant(), revokeGrant(id)|GET /tokens → {tokens:Grant[]}, POST /tokens {} → Grant plus token:string once, DELETE /tokens/:id → void. Grant = {id,expiresAt}|External MCP bearer, never reused as browser session|
@@ -23,11 +23,17 @@ All object shapes below are exact. Braces list required keys unless suffixed ?. 
 
 Money in pricePaise, unitPaise, linePaise, budgetPaise and totalPaise is integer paise, never floating arithmetic. Profile.budget and input maxTotal/minPrice/maxPrice remain rupee numbers with ≤2 decimals. Cart.limits uses the same Limits units as input. Cart.budgetPaise is the effective cap or null. No UI price submission. Preview = {cart:Cart,address:Address,confirmationId:UUID,expiresAt:Time,requiresExtra:boolean}. Treat confirmationId as sensitive. Render exact merchant via cart.restaurantId and known Restaurant lookup, lines, delivery, budget, amount, ETA, expiry and stage. If essential fields are unavailable, suppress assent and refresh. The browser never sends confirmationId in a chat action.
 
+The cart shows the effective cap and explains any saved order budget in `Cart.limits.maxTotal`. A profile change refreshes the cart and preserves its saved order limit. Clear cart is available in the desktop panel and mobile drawer when the cart has items or saved limits. Confirming the reset clears both through the version-bound endpoint. Profile preferences still apply. The Profile reset uses the same endpoint. Refresh cart reads the current server cart without a turn or mutation.
+
+Use the authoritative `cart` frame to populate the cart during discovery. Display quantities and totals once a cart snapshot is available. Restoring recommendations also reads the cart when the browser lacks the matching snapshot. Users can add dishes from the same restaurant in successive turns. Show dishes from a different restaurant as separate-order options, and enable selection only with the matching cart version and restaurant. Genie verifies the restaurant again when it receives the action.
+
 Setup and Profile use the existing `label` field for delivery address text. New locations come from browser geolocation or an explicitly confirmed map pin. Edits can reuse saved coordinates for the same city. The map loads tiles for the current view from OpenStreetMap with attribution. Using the current location or confirming a pin sends the selected coordinates rounded to five decimal places to Photon for one nearby address suggestion. The user can edit the suggestion or enter the address manually if the lookup fails. Address text and authentication stay out of tile and lookup requests. The address API receives the original browser reading or the confirmed pin. City validation and ETA calculation continue through the existing server paths. [OpenStreetMap tile policy](https://operations.osmfoundation.org/policies/tiles/) · [Photon reverse lookup](https://github.com/komoot/photon/blob/master/docs/api-v1.md#reverse)
 
 ## Turn input and idempotency
 
 POST application/json, Accept text/event-stream. TurnInput = {requestId:UUID,text:string,conversationId?:UUID,expectedVersion?:Version,replyTo?:UUID,action?:Action}. Every new user gesture creates one requestId. First text turn omits conversationId, expectedVersion and replyTo. A new order-detail cancellation request may start with requestCancel. Other actions require existing conversation. Subsequent turns require conversationId and expectedVersion from the last done or authoritative GET. Text-only messages are trimmed 1–2000 characters. Typed action requires text exactly empty. No extra keys. Only one turn in flight per conversation.
+
+New chat sits immediately to the left of Send message. It clears the local conversation and draft, focuses the composer and opens `/chat` in the current session. The existing cart remains available. The server creates the new conversation on the first message. Browser Back can return to the earlier conversation. An in-flight or unresolved turn blocks New chat until it can be reconciled.
 
 Action kind | Exact remaining fields | Binding
 ---|---|---
@@ -43,6 +49,8 @@ requestCancel | orderId:UUID | request separate cancellation question
 confirmCancel | none | replyTo current cancel prompt, order derived server-side
 
 Each Action includes exactly {kind:literal} plus the fields shown. For text or action while any prompt is pending, supply its replyTo, including edits or changes of topic. Otherwise omit replyTo. A plain text yes can advance only the exact displayed approval stage under the [security protocol](../06-SECURITY-AND-THREAT-MODEL.md). Never parse consent in React. New topic or edit invalidates prior approval. For free-text swaps use the normal turn path. Server verifies ownership, version, prompt type, expiry, candidate membership and current cart on every action. Approval references are opaque single-stage server UUIDs distinct from confirmation IDs and turn IDs. No durable approval authority in UI state.
+
+Cart quantity buttons submit `setQuantity` through the same turn protocol. Show progress, quantity updates, rejections and uncertain-outcome recovery beside the cart controls. Omit these typed actions from the displayed conversation, including after a restore. A successful button edit ends in Editing with no prompt. A new review gesture opens checkout. Quantity requests entered as text follow the regular chat flow.
 
 Deduplicate by actor and requestId before checking changing state. Same request with changed body → 409 KEY_REUSED. Identical duplicate returns 409 TURN_ALREADY_ACCEPTED with original requestId for lookup, never replays a mutation. Concurrent different turn → 409 TURN_BUSY. Lookup polls on transient 404 if first receipt may be committing, then shows unresolved state. No automatic resend after timeout. Persist receipt with conversation and turn together. For supported direct REST writes use Idempotency-Key UUID per gesture under HTTP rules. Controller creates distinct stable per-operation UUID keys for MCP mutations supporting them. A requestId never authorizes another action.
 
@@ -82,7 +90,7 @@ S = started, D = delta, C = cart, P = preview, Q = question, O = order, E = erro
 
 Case | Required sequence or recovery
 ---|---
-Recommendation | S → T(view_cart) → T(search_restaurants) → D → Z(Browse,recommend). Empty search yields D and Z(Browse,null)
+Recommendation | S → T(view_cart) → T(search_restaurants) → C → D → Z(Browse,recommend). Empty search yields D, C and Z(Browse,null)
 Ordering selected dish | S → T(view_cart) → T(add_to_cart) → C → T(preview_order) → P(first) → Z(Review,first)
 Ambiguity | S → Q(clarify) → Z(Clarify,clarify). No mutation
 Normal approval | New first action → S → T(place_order) → O → T(view_cart) → C(empty) → Z(Tracking,null)

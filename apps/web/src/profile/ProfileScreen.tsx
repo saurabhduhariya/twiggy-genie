@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import type { Address, Profile } from "@twiggy/contracts";
 import { isAbortedError, isVersionConflictError, normalizeError } from "../auth/errors";
 import { useSession } from "../auth/SessionContext";
@@ -24,7 +24,7 @@ import {
   type ValidatedAddressInput,
 } from "./validation";
 
-export function ProfileScreen() {
+export function ProfileScreen({ cartSettings }: { cartSettings?: ReactNode }) {
   const {
     session,
     profile,
@@ -324,6 +324,8 @@ export function ProfileScreen() {
           onSubmit={(draft) => handleSaveProfile(draft)}
         />
       </Card>
+
+      {cartSettings}
 
       <Card as="section" tone="elevated" aria-labelledby="profile-addresses-heading">
         <SectionHeading

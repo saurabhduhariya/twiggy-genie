@@ -164,7 +164,10 @@ test("R5 MCP grant appears once, can be copied and dismissed, then revoked with 
   await page.goto("/settings/mcp?devScenario=r5-mcp");
   await expect(page.getByRole("heading", { name: "MCP access" })).toBeVisible();
   await expect(page.getByText("/mcp", { exact: true })).toBeVisible();
-  await page.getByRole("button", { name: "Create MCP grant" }).click();
+  const createGrant = page.getByRole("button", { name: "Create MCP grant" });
+  await expect(createGrant).toHaveCSS("background-color", "rgb(7, 91, 78)");
+  await expect(createGrant).toHaveCSS("color", "rgb(255, 255, 255)");
+  await createGrant.click();
   const tokenRegion = page.getByRole("region", { name: "New MCP access token" });
   await expect(tokenRegion).toBeVisible();
   await expect(tokenRegion.getByTestId("mcp-onetime-token")).toHaveValue(
@@ -196,6 +199,8 @@ test("R5 MCP grant appears once, can be copied and dismissed, then revoked with 
   await revoke.press("Enter");
   await expect(dialog).toBeVisible();
   const confirmRevoke = dialog.getByRole("button", { name: "Confirm revoke" });
+  await expect(confirmRevoke).toHaveCSS("background-color", "rgb(163, 36, 36)");
+  await expect(confirmRevoke).toHaveCSS("color", "rgb(255, 255, 255)");
   await confirmRevoke.focus();
   await confirmRevoke.press("Enter");
   await expect(page.getByText("No MCP grants have been created yet.")).toBeVisible();

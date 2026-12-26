@@ -176,15 +176,21 @@ const selectTurn0: Frame[] = [
     payload: { conversationId, requestId: id(270), version: 0 },
   },
   {
-    type: "delta",
+    type: "cart",
     turnId: id(370),
     seq: 2,
+    payload: { cart: empty },
+  },
+  {
+    type: "delta",
+    turnId: id(370),
+    seq: 3,
     payload: { text: "Here are two eligible dishes from Chaat Hub 1." },
   },
   {
     type: "done",
     turnId: id(370),
-    seq: 3,
+    seq: 4,
     payload: {
       conversationId,
       version: 1,
@@ -363,6 +369,24 @@ export const r4Scenarios: Record<R4ScenarioId, readonly Step[]> = {
     ...authPrefix,
     ...scenarios.M05.slice(0, 1),
     step("saveProfile", [{ ...profile, budget: 600 }], updatedProfile),
+    step("cart", [], { ...one, budgetPaise: 60000, version: 2 }),
+    step("conversation", [conversationId], {
+      conversationId,
+      version: 2,
+      state: "Editing",
+      prompt: null,
+      turns: [{
+        turnId: id(300),
+        requestId: id(200),
+        text: "Order 1 Mysore Masala Dosa from Chaat Hub 1",
+        action: null,
+        status: "done",
+        assistantText: "",
+        traces: [],
+        error: null,
+        orderId: null,
+      }],
+    }),
   ],
 };
 

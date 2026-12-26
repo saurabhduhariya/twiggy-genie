@@ -52,6 +52,214 @@ async function readTrace(response: Response) {
     );
 }
 
+test("browsing loads the saved cart and labels dishes from another restaurant", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  const email = id();
+  await login(page, email);
+  await setup(page);
+  const review = await order(page, 1);
+  await expect(review).toBeVisible();
+  await login(page, email);
+
+  const cart = page.getByRole("region", { name: "Cart summary panel" });
+  await expect(cart.getByText("Cart not loaded yet")).toBeVisible();
+  await expect(cart.getByText("0 items", { exact: true })).toHaveCount(0);
+  await expect(cart.getByText("Server total", { exact: true })).toHaveCount(0);
+  await send(page, "Find vegetarian food");
+  await expect(cart.getByText(/1× Mysore Masala Dosa/)).toBeVisible();
+
+  const recommendations = page.getByRole("region", { name: "Food recommendations" });
+  const standalone = recommendations.getByRole("article").filter({ hasText: "For a separate order" });
+  await expect(standalone.first()).toBeVisible();
+  await expect(standalone.getByRole("button", { name: "Add to cart" })).toHaveCount(0);
+
+  const browsingPath = new URL(page.url()).pathname;
+  await login(page, email, browsingPath);
+  await expect(cart.getByText(/1× Mysore Masala Dosa/)).toBeVisible();
+  await expect(standalone.first()).toBeVisible();
+
+  await send(page, "Find vegetarian food from Chaat Hub 1");
+  await recommendations.getByRole("button", { name: "Add to cart" }).first().click();
+  await expect(review).toBeVisible();
+  await expect(cart.getByText("2 items", { exact: true })).toBeVisible();
+  await expect(cart.getByRole("list", { name: "Cart items" }).getByRole("listitem")).toHaveCount(2);
+});
+
+test("Clear cart resets a multi-dish cart before ordering from another restaurant", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await login(page, id());
+  await setup(page);
+  const review = await order(page, 1);
+  await expect(review).toBeVisible();
+  await send(page, "Add 1 Idli Sambar from Chaat Hub 1 under ₹1000");
+  const recommendations = page.getByRole("region", { name: "Food recommendations" });
+  await recommendations.getByRole("article")
+    .filter({ has: page.getByRole("heading", { name: "Idli Sambar (Combo)" }) })
+    .getByRole("button", { name: "Add to cart" })
+    .click();
+  await expect(review.getByText(/Idli Sambar/)).toBeVisible();
+
+  const cart = page.getByRole("region", { name: "Cart summary panel" });
+  await expect(cart.getByText(/1× Mysore Masala Dosa/)).toBeVisible();
+  await expect(cart.getByText(/1× Idli Sambar/)).toBeVisible();
+  await expect(cart.getByText(/This order has a saved limit/)).toBeVisible();
+  const resets: unknown[] = [];
+  page.on("request", (request) => {
+    if (new URL(request.url()).pathname === "/api/cart/reset") resets.push(request.postDataJSON());
+  });
+
+  await cart.getByRole("button", { name: "Clear cart", exact: true }).press("Enter");
+  await expect(cart.getByText(/Clear all items/)).toBeVisible();
+  await cart.getByRole("button", { name: "Keep cart" }).click();
+  await expect(review).toBeVisible();
+  await expect(cart.getByText("2 items", { exact: true })).toBeVisible();
+  expect(resets).toHaveLength(0);
+
+  await page.setViewportSize({ width: 360, height: 800 });
+  await page.getByRole("button", { name: "Open cart" }).click();
+  const drawer = page.getByRole("dialog", { name: "Order cart" });
+  const versionLabel = await drawer.getByText(/^v\d+$/).textContent();
+  await drawer.getByRole("button", { name: "Clear cart", exact: true }).click();
+  await drawer.getByRole("button", { name: "Clear cart and start over" }).click();
+  await expect(drawer.getByText("Your cart is empty")).toBeVisible();
+  await expect(drawer.getByText("No budget cap")).toBeVisible();
+  await expect(drawer.getByRole("status").filter({ hasText: "Cart cleared" })).toBeVisible();
+  await expect(drawer.getByRole("button", { name: "Clear cart", exact: true })).toHaveCount(0);
+  expect(resets).toEqual([{ expectedVersion: Number(versionLabel?.slice(1)) }]);
+  await page.keyboard.press("Escape");
+  await expect(review).toHaveCount(0);
+
+  await send(page, "Find Chole Bhature from Dosa Co 25");
+  const choleBhature = recommendations.getByRole("article").filter({
+    has: page.getByRole("heading", { name: /Chole Bhature/ }),
+    hasText: "Dosa Co 25",
+  });
+  await choleBhature.first().getByRole("button", { name: "Add to cart" }).click();
+  await expect(review.getByText(/Chole Bhature/)).toBeVisible();
+  await expect(review.getByText(/Mysore Masala Dosa|Idli Sambar/)).toHaveCount(0);
+});
+
+test("New chat starts a fresh conversation in the same signed-in tab", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await login(page, id());
+  await setup(page);
+  const review = await order(page, 1);
+  await expect(review).toBeVisible();
+  const originalPath = new URL(page.url()).pathname;
+  expect(originalPath).toMatch(/^\/chat\/[\w-]+$/);
+
+  const composer = page.getByRole("textbox", { name: "Ask Twiggy Genie" });
+  const messageComposer = page.getByRole("region", { name: "Message composer" });
+  const newChat = messageComposer.getByRole("button", { name: "New chat", exact: true });
+  const sendMessage = messageComposer.getByRole("button", { name: "Send message", exact: true });
+  const transcript = page.getByRole("region", { name: "Conversation transcript" });
+  const cart = page.getByRole("region", { name: "Cart summary panel" });
+  const navigations: string[] = [];
+  page.on("request", (request) => {
+    if (request.isNavigationRequest()) navigations.push(new URL(request.url()).pathname);
+  });
+  const expectComposerButtonOrder = async () => {
+    const newChatBox = await newChat.boundingBox();
+    const sendBox = await sendMessage.boundingBox();
+    expect(newChatBox?.y).toBe(sendBox?.y);
+    expect((newChatBox?.x ?? 0) + (newChatBox?.width ?? 0)).toBeLessThan(sendBox?.x ?? 0);
+  };
+
+  await expectComposerButtonOrder();
+  await composer.fill("An unsent draft");
+  await newChat.click();
+  await expect(page).toHaveURL(/\/chat$/);
+  await expect(composer).toHaveValue("");
+  await expect(composer).toBeFocused();
+  await expect(transcript).toHaveCount(0);
+  await expect(review).toHaveCount(0);
+  await expect(cart.getByText(/1× Mysore Masala Dosa/)).toBeVisible();
+
+  await page.goBack();
+  await expect(page).toHaveURL(new RegExp(`${originalPath}$`));
+  await expect(transcript.getByText("Order 1 Mysore Masala Dosa from Chaat Hub 1")).toBeVisible();
+
+  await page.setViewportSize({ width: 360, height: 800 });
+  await expectComposerButtonOrder();
+  await newChat.focus();
+  await newChat.press("Enter");
+  await expect(composer).toBeFocused();
+  const firstTurn = page.waitForRequest((request) => new URL(request.url()).pathname === "/api/chat/turns");
+  await send(page, "Find vegetarian food");
+  expect(Object.keys((await firstTurn).postDataJSON()).sort()).toEqual(["requestId", "text"]);
+  await expect(page).toHaveURL(/\/chat\/[\w-]+$/);
+  expect(new URL(page.url()).pathname).not.toBe(originalPath);
+  await expect(transcript.getByText("Find vegetarian food", { exact: true })).toBeVisible();
+  await expect(transcript.getByText("Order 1 Mysore Masala Dosa from Chaat Hub 1")).toHaveCount(0);
+  expect(navigations).toEqual([]);
+  expect(page.context().pages()).toEqual([page]);
+});
+
+test("cart quantity stays in the cart and a saved order cap survives profile changes until reset", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  const email = id();
+  await login(page, email);
+  await setup(page);
+  const cart = page.getByRole("region", { name: "Cart summary panel" });
+  const transcript = page.getByRole("region", { name: "Conversation transcript" });
+  const review = page.getByRole("region", { name: "Checkout order review" });
+  const profileLink = page.getByRole("link", { name: "Profile" });
+  const budget = page.getByLabel("Optional per-order budget cap (₹ INR)");
+  const saveProfile = page.getByRole("button", { name: "Save profile changes" });
+  const increase = cart.getByRole("button", { name: /Increase quantity of Mysore Masala Dosa/ });
+  const twoDosas = cart.getByText(/2× Mysore Masala Dosa/);
+
+  await profileLink.click();
+  await budget.fill("1000");
+  await saveProfile.click();
+  await expect(page.getByText("Profile saved.")).toBeVisible();
+  await page.goBack();
+  await send(page, "Order 1 Mysore Masala Dosa from Chaat Hub 1 under ₹500");
+  await expect(review).toBeVisible();
+  await expect(cart.getByText("Cap ₹499.99", { exact: true })).toBeVisible();
+  await profileLink.click();
+  await page.getByRole("button", { name: "Remove budget cap" }).click();
+  await saveProfile.click();
+  await expect(page.getByText("Profile saved.")).toBeVisible();
+  await page.goBack();
+  await expect(cart.getByText("Cap ₹499.99", { exact: true })).toBeVisible();
+  await increase.click();
+  await expect(cart.getByRole("alert")).toContainText("That quantity exceeds the ₹499.99 cart cap.");
+  await expect(cart.getByText(/1× Mysore Masala Dosa/)).toBeVisible();
+  await expect(transcript.getByText(/Increase Mysore|BUDGET_EXCEEDED/)).toHaveCount(0);
+
+  await profileLink.click();
+  const startNew = page.getByRole("button", { name: "Start a new cart" });
+  await startNew.click();
+  await page.getByRole("button", { name: "Keep cart" }).click();
+  await expect(cart.getByText(/1× Mysore Masala Dosa/)).toBeVisible();
+  await startNew.click();
+  await page.getByRole("button", { name: "Clear cart and start over" }).click();
+  await expect(cart.getByText("Your cart is empty")).toBeVisible();
+  await expect(cart.getByText("No budget cap")).toBeVisible();
+
+  await page.goBack();
+  await order(page, 1);
+  await expect(review).toBeVisible();
+  await increase.click();
+  await expect(twoDosas).toBeVisible();
+  await expect(increase).toBeEnabled();
+  await expect(review).toHaveCount(0);
+  await expect(transcript.getByText(/Increase Mysore/)).toHaveCount(0);
+
+  const currentConversation = new URL(page.url()).pathname;
+  await login(page, email, currentConversation);
+  await expect(twoDosas).toBeVisible();
+  await expect(transcript.getByText(/Set quantity of|Increase Mysore|BUDGET_EXCEEDED/)).toHaveCount(0);
+
+  await cart.getByRole("button", { name: /Decrease quantity of Mysore Masala Dosa/ }).click();
+  await expect(cart.getByText(/1× Mysore Masala Dosa/)).toBeVisible();
+  await send(page, "Make it two");
+  await expect(transcript.getByText("Make it two", { exact: true })).toBeVisible();
+  await expect(twoDosas).toBeVisible();
+  await expect(review).toBeVisible();
+});
+
 test("production browser uses real HTTP and MCP for multi-turn high-value checkout and terminal tracking", async ({
   page,
 }) => {

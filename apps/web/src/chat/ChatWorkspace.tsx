@@ -49,6 +49,7 @@ type ChatWorkspaceProps = {
   examples?: readonly ChatExamplePrompt[];
   now?: () => number;
   orderTracker?: OrderTrackerRegistry;
+  cartChanging?: boolean;
   onNavigate?: (path: AppPath) => void;
 };
 
@@ -151,6 +152,8 @@ function TurnBubble({
 
   const userDisplayText = turn.userText || turn.actionLabel || "";
   const primaryCartItem = latestCart?.items[0] ?? null;
+  const recommendationCartMatches =
+    activePrompt?.kind === "recommend" && latestCart?.version === activePrompt.cartVersion;
 
   return (
     <article className="flex flex-col gap-3">
@@ -211,18 +214,30 @@ function TurnBubble({
             aria-label="Food recommendations"
             className="mt-1 grid grid-cols-1 gap-3 sm:grid-cols-2"
           >
+            {!recommendationCartMatches && (
+              <p className="text-sm text-[var(--color-ink-secondary)] sm:col-span-2">
+                {latestCart
+                  ? "Your cart changed. Ask Genie for fresh recommendations."
+                  : "Refresh your cart to check which dishes you can add."}
+              </p>
+            )}
             {activePrompt.candidates.map((candidate) => (
               <RecommendationCard
                 key={`${candidate.restaurant.id}-${candidate.dish.id}`}
                 candidate={candidate}
                 cartVersion={activePrompt.cartVersion}
-                disabled={actionsDisabled}
+                disabled={actionsDisabled || !recommendationCartMatches}
+                separateOrder={Boolean(
+                  recommendationCartMatches &&
+                    latestCart?.restaurantId &&
+                    latestCart.restaurantId !== candidate.restaurant.id,
+                )}
                 onSelect={(dishId, quantity, dishName) =>
                   onAction(
                     {
                       kind: "select",
                       dishId,
-                      cartVersion: latestCart?.version ?? activePrompt.cartVersion,
+                      cartVersion: activePrompt.cartVersion,
                       quantity,
                     },
                     `Add ${quantity}× ${dishName} to cart`,
@@ -239,7 +254,7 @@ function TurnBubble({
                       kind: "swap",
                       fromDishId,
                       toDishId,
-                      cartVersion: latestCart?.version ?? activePrompt.cartVersion,
+                      cartVersion: activePrompt.cartVersion,
                     },
                     `Swap ${fromName} for ${toName}`,
                   )
@@ -260,6 +275,7 @@ export function ChatWorkspace({
   examples = DEFAULT_EXAMPLES,
   now = Date.now,
   orderTracker,
+  cartChanging = false,
   onNavigate,
 }: ChatWorkspaceProps) {
   const {
@@ -299,6 +315,10 @@ export function ChatWorkspace({
   const [draft, setDraft] = useState("");
   const [composerError, setComposerError] = useState<string | null>(null);
   const [announcement, setAnnouncement] = useState("");
+  const composerRef = useRef<HTMLTextAreaElement>(null);
+  const cartQuantityTurn = chat.lastActionKind === "setQuantity";
+  const visibleTurns = chat.turns.filter((turn) => turn.action?.kind !== "setQuantity");
+  const visibleActiveTurn = cartQuantityTurn ? null : chat.activeTurn;
   const restoredRef = useRef<string | null>(null);
   const prevInvalidationRef = useRef(previewInvalidationCount);
   const transcriptEndRef = useRef<HTMLDivElement>(null);
@@ -312,8 +332,11 @@ export function ChatWorkspace({
   }, [ownsController, controller]);
 
   useEffect(() => {
+    if (!initialConversationId) {
+      restoredRef.current = null;
+      return;
+    }
     if (
-      initialConversationId &&
       restoredRef.current !== initialConversationId &&
       chat.conversationId !== initialConversationId
     ) {
@@ -332,6 +355,10 @@ export function ChatWorkspace({
   }, [previewInvalidationCount, controller]);
 
   useEffect(() => {
+    if (cartQuantityTurn) {
+      setAnnouncement("");
+      return;
+    }
     if (chat.status === "recovering") {
       setAnnouncement("Recovering authoritative conversation state.");
     } else if (chat.status === "recovered") {
@@ -352,7 +379,15 @@ export function ChatWorkspace({
         setAnnouncement("Genie finished responding.");
       }
     }
-  }, [chat.status, chat.lastError, chat.turns, chat.prompt, chat.latestOrder, chat.chatState]);
+  }, [
+    cartQuantityTurn,
+    chat.status,
+    chat.lastError,
+    chat.turns,
+    chat.prompt,
+    chat.latestOrder,
+    chat.chatState,
+  ]);
 
   useEffect(() => {
     if (typeof window === "undefined") return;
@@ -365,8 +400,8 @@ export function ChatWorkspace({
     return () => window.removeEventListener("scroll", handleScroll);
   }, []);
 
-  const turnCount = chat.turns.length;
-  const activeStreaming = chat.activeTurn !== null;
+  const turnCount = visibleTurns.length;
+  const activeStreaming = visibleActiveTurn !== null;
   useEffect(() => {
     if (!userScrolledUpRef.current && (turnCount > 0 || activeStreaming)) {
       transcriptEndRef.current?.scrollIntoView({ behavior: "auto", block: "nearest" });
@@ -374,10 +409,13 @@ export function ChatWorkspace({
   }, [turnCount, activeStreaming]);
 
   const isBusy =
-    chat.status === "streaming" || chat.status === "recovering" || chat.activeTurn !== null;
+    cartChanging ||
+    chat.status === "streaming" ||
+    chat.status === "recovering" ||
+    chat.activeTurn !== null;
   const isUncertain = chat.status === "unknown";
   const composerLocked = isBusy || isUncertain;
-  const badge = statusBadgeFor(chat.status);
+  const badge = cartQuantityTurn ? null : statusBadgeFor(chat.status);
   const effectiveCart = chat.latestCart ?? sessionCart;
 
   // Authoritative checkout review prompt ONLY — never intermediate SSE preview frames or historical prompts.
@@ -392,6 +430,16 @@ export function ChatWorkspace({
   // Authoritative placed order ONLY after receiving an authoritative order frame in Tracking state.
   const confirmedOrder =
     !isBusy && chat.chatState === "Tracking" && chat.latestOrder ? chat.latestOrder : null;
+
+  function startNewChat() {
+    if (composerLocked || !controller.startNewConversation()) return;
+    setDraft("");
+    setComposerError(null);
+    setAnnouncement("New chat ready.");
+    userScrolledUpRef.current = false;
+    onNavigate?.("/chat");
+    composerRef.current?.focus();
+  }
 
   async function submitText(textToSend: string) {
     if (composerLocked) return;
@@ -436,27 +484,25 @@ export function ChatWorkspace({
         {announcement}
       </div>
 
-      <h1 className="sr-only">Genie chat</h1>
-      {badge && (
-        <div>
-          <Badge tone={badge.tone}>{badge.label}</Badge>
-        </div>
-      )}
+      <header className="flex flex-wrap items-center gap-2">
+        <h1 className="text-lg font-bold text-[var(--color-ink)]">Genie chat</h1>
+        {badge && <Badge tone={badge.tone}>{badge.label}</Badge>}
+      </header>
 
-      {chat.status === "recovering" && (
+      {!cartQuantityTurn && chat.status === "recovering" && (
         <LoadingState
           label={chat.statusMessage ?? "Recovering authoritative conversation state…"}
           lines={2}
         />
       )}
 
-      {chat.status === "recovered" && chat.statusMessage && (
+      {!cartQuantityTurn && chat.status === "recovered" && chat.statusMessage && (
         <Alert tone="success" title="Conversation recovered">
           {chat.statusMessage}
         </Alert>
       )}
 
-      {chat.status === "unknown" && (
+      {!cartQuantityTurn && chat.status === "unknown" && (
         <Alert
           tone="warning"
           title="Request outcome unknown"
@@ -497,13 +543,13 @@ export function ChatWorkspace({
         </Alert>
       )}
 
-      {chat.status === "failed" && chat.turns.length === 0 && chat.lastError && (
+      {!cartQuantityTurn && chat.status === "failed" && chat.turns.length === 0 && chat.lastError && (
         <Alert tone="error" title={`Request failed (${chat.lastError.code})`}>
           {chat.lastError.message}
         </Alert>
       )}
 
-      {chat.turns.length === 0 && !chat.activeTurn && !chat.restoring ? (
+      {turnCount === 0 && !visibleActiveTurn && !chat.restoring ? (
         <Card as="section" tone="canvas" aria-label="Start a conversation with Genie">
           <h2 className="text-lg font-bold text-[var(--color-ink)]">
             What would you like to eat today?
@@ -532,11 +578,11 @@ export function ChatWorkspace({
         </Card>
       ) : (
         <section aria-label="Conversation transcript" className="flex flex-col gap-4">
-          {chat.turns.map((turn, idx) => (
+          {visibleTurns.map((turn) => (
             <TurnBubble
               key={turn.localId}
               turn={turn}
-              isLatest={idx === chat.turns.length - 1 && !chat.activeTurn}
+              isLatest={turn === chat.turns.at(-1) && !chat.activeTurn}
               activePrompt={chat.prompt}
               latestCart={effectiveCart}
               actionsDisabled={composerLocked}
@@ -544,7 +590,7 @@ export function ChatWorkspace({
             />
           ))}
 
-          {chat.activeTurn && (
+          {visibleActiveTurn && (
             <article className="flex flex-col gap-3" aria-label="Active response">
               <div className="flex justify-end">
                 <div className="max-w-[85%] rounded-[var(--radius-lg)] border border-[var(--color-teal-border)] bg-[var(--color-teal-soft)] px-4 py-2.5 text-sm leading-relaxed text-[var(--color-ink)]">
@@ -552,7 +598,7 @@ export function ChatWorkspace({
                     You
                   </p>
                   <p className="whitespace-pre-wrap break-words">
-                    {chat.activeTurn.userText || chat.activeTurn.actionLabel || "Submitting action…"}
+                    {visibleActiveTurn.userText || visibleActiveTurn.actionLabel || "Submitting action…"}
                   </p>
                 </div>
               </div>
@@ -571,11 +617,11 @@ export function ChatWorkspace({
                   </Button>
                 </div>
 
-                <ToolTraceList traces={chat.activeTurn.traces} defaultOpen={true} />
+                <ToolTraceList traces={visibleActiveTurn.traces} defaultOpen={true} />
 
-                {chat.activeTurn.assistantText ? (
+                {visibleActiveTurn.assistantText ? (
                   <p className="whitespace-pre-wrap break-words text-[0.9375rem] leading-relaxed text-[var(--color-ink)]">
-                    {chat.activeTurn.assistantText}
+                    {visibleActiveTurn.assistantText}
                   </p>
                 ) : (
                   <LoadingState
@@ -625,11 +671,14 @@ export function ChatWorkspace({
           )}
 
           <Textarea
+            ref={composerRef}
             id="chat-composer"
             label="Ask Twiggy Genie"
             placeholder={
               isUncertain
-                ? "Reconcile the previous turn before sending a new message…"
+                ? cartQuantityTurn
+                  ? "Check the quantity update in your cart…"
+                  : "Reconcile the previous turn before sending a new message…"
                 : "Ask for a dish, cuisine, spice level, or meal under your budget…"
             }
             rows={2}
@@ -648,17 +697,22 @@ export function ChatWorkspace({
             <span className="tabular-price text-xs text-[var(--color-ink-muted)]">
               {trimmedLength} / 2,000 characters
             </span>
-            <Button
-              type="submit"
-              variant="primary"
-              disabled={composerLocked || trimmedLength === 0}
-              loading={isBusy}
-              loadingLabel={
-                chat.status === "recovering" ? "Recovering…" : "Waiting for Genie…"
-              }
-            >
-              Send message
-            </Button>
+            <div className="ml-auto flex items-center gap-2">
+              <Button variant="secondary" disabled={composerLocked} onClick={startNewChat}>
+                New chat
+              </Button>
+              <Button
+                type="submit"
+                variant="primary"
+                disabled={composerLocked || trimmedLength === 0}
+                loading={isBusy}
+                loadingLabel={
+                  chat.status === "recovering" ? "Recovering…" : "Waiting for Genie…"
+                }
+              >
+                Send message
+              </Button>
+            </div>
           </div>
         </form>
       </Card>
