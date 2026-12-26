@@ -35,7 +35,7 @@ export function RecommendationCard({
   const [quantity, setQuantity] = useState(1);
 
   return (
-    <article className="flex flex-col justify-between gap-3 rounded-[var(--radius-lg)] border border-[var(--color-teal-border)] bg-[var(--color-surface-elevated)] p-4 shadow-[var(--shadow-card)]">
+    <article className="flex flex-col justify-between gap-2.5 rounded-[var(--radius-lg)] border border-[var(--color-border)] p-3.5">
       <div>
         <div className="flex flex-wrap items-start justify-between gap-2">
           <div className="min-w-0">
@@ -61,65 +61,59 @@ export function RecommendationCard({
           <Badge tone="neutral">{restaurant.rating.toFixed(1)}★</Badge>
         </div>
 
-        <p className="mt-2.5 text-xs leading-relaxed text-[var(--color-ink-secondary)]">
-          {dish.allergens.length > 0
-            ? `Declared allergens: ${dish.allergens.map(getAllergenLabel).join(", ")}`
-            : "No listed allergens in catalog (not a medical or cross-contact guarantee)."}
-        </p>
-      </div>
-
-      <div className="flex flex-col gap-2.5 border-t border-[var(--color-border)] pt-2.5">
-        <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[var(--color-ink-muted)]">
-          <span>{restaurant.city} · Eligible for your profile</span>
-        </div>
-
-        {onSelect && (
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="inline-flex items-center gap-1.5">
-              <label
-                htmlFor={`qty-${dish.id}`}
-                className="text-xs font-medium text-[var(--color-ink-secondary)]"
-              >
-                Qty
-              </label>
-              <select
-                id={`qty-${dish.id}`}
-                value={quantity}
-                disabled={disabled}
-                onChange={(e) => setQuantity(Number(e.target.value))}
-                className="rounded-[var(--radius-sm)] border border-[var(--color-border-strong)] bg-[var(--color-surface)] px-2 py-1 text-xs font-semibold text-[var(--color-ink)]"
-              >
-                {[1, 2, 3, 4, 5, 6].map((n) => (
-                  <option key={n} value={n}>
-                    {n}
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            <div className="flex flex-wrap items-center gap-2">
-              {swapFromDish && onSwap && swapFromDish.id !== dish.id && (
-                <Button
-                  variant="secondary"
-                  size="sm"
-                  disabled={disabled}
-                  onClick={() => onSwap(swapFromDish.id, dish.id, swapFromDish.name, dish.name)}
-                >
-                  Swap into cart
-                </Button>
-              )}
-              <Button
-                variant="primary"
-                size="sm"
-                disabled={disabled}
-                onClick={() => onSelect(dish.id, quantity, dish.name)}
-              >
-                Add to cart
-              </Button>
-            </div>
-          </div>
+        {dish.allergens.length > 0 && (
+          <p className="mt-2.5 text-xs leading-relaxed text-[var(--color-ink-secondary)]">
+            Declared allergens: {dish.allergens.map(getAllergenLabel).join(", ")}
+          </p>
         )}
       </div>
+
+      {onSelect && (
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="inline-flex items-center gap-1.5">
+            <label
+              htmlFor={`qty-${dish.id}`}
+              className="text-xs font-medium text-[var(--color-ink-secondary)]"
+            >
+              Qty
+            </label>
+            <select
+              id={`qty-${dish.id}`}
+              value={quantity}
+              disabled={disabled}
+              onChange={(e) => setQuantity(Number(e.target.value))}
+              className="rounded-[var(--radius-sm)] border border-[var(--color-border-strong)] bg-[var(--color-surface)] px-2 py-1 text-xs font-semibold text-[var(--color-ink)]"
+            >
+              {[1, 2, 3, 4, 5, 6].map((n) => (
+                <option key={n} value={n}>
+                  {n}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            {swapFromDish && onSwap && swapFromDish.id !== dish.id && (
+              <Button
+                variant="secondary"
+                size="sm"
+                disabled={disabled}
+                onClick={() => onSwap(swapFromDish.id, dish.id, swapFromDish.name, dish.name)}
+              >
+                Swap into cart
+              </Button>
+            )}
+            <Button
+              variant="primary"
+              size="sm"
+              disabled={disabled}
+              onClick={() => onSelect(dish.id, quantity, dish.name)}
+            >
+              Add to cart
+            </Button>
+          </div>
+        </div>
+      )}
     </article>
   );
 }

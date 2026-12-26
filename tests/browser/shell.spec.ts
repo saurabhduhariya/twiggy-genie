@@ -17,9 +17,12 @@ for (const vp of VIEWPORTS) {
     });
 
     await page.setViewportSize(vp);
-    await page.goto("/");
+    await page.goto("/?devScenario=smoke-m02");
 
     await expect(page.getByRole("banner")).toBeVisible();
+    await expect(
+      page.getByRole("banner").getByText(/Delivery location:|Delivering to/),
+    ).toHaveCount(0);
     await expect(page.getByRole("main")).toBeVisible();
     await expect(page.getByRole("heading", { level: 1, name: "Twiggy Genie" })).toBeVisible();
 
@@ -37,7 +40,7 @@ test("R1 desktop landmarks, favicon, and keyboard dialog focus restoration", asy
   expect(iconRes.ok()).toBe(true);
 
   await page.setViewportSize({ width: 1280, height: 800 });
-  await page.goto("/");
+  await page.goto("/?devScenario=smoke-m02");
 
   await expect(page.getByRole("navigation", { name: "Primary" })).toBeVisible();
   await expect(page.getByRole("complementary", { name: "Order cart" })).toBeVisible();
@@ -58,7 +61,7 @@ test("R1 mobile cart drawer and navigation drawer work via keyboard with reduced
 }) => {
   await page.emulateMedia({ reducedMotion: "reduce" });
   await page.setViewportSize({ width: 360, height: 800 });
-  await page.goto("/");
+  await page.goto("/?devScenario=smoke-m02");
 
   await expect(page.getByRole("complementary", { name: "Order cart" })).toBeHidden();
 

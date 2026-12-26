@@ -25,7 +25,6 @@ import {
   LoadingState,
   Textarea,
 } from "../components";
-import { formatBudgetInr, getAllergenLabel, getDietLabel } from "../profile/validation";
 import { createChatController, type ChatController } from "./chatController";
 import { RecommendationCard } from "./RecommendationCard";
 import type { ChatLifecycleStatus, ChatTurnRecord } from "./streamReducer";
@@ -37,10 +36,10 @@ export type ChatExamplePrompt = {
 };
 
 const DEFAULT_EXAMPLES: readonly ChatExamplePrompt[] = [
-  { label: "Suggest a vegetarian dish", text: "Suggest a vegetarian dish" },
-  { label: "Dinner under ₹50", text: "Dinner under ₹50" },
-  { label: "Something nice", text: "Something nice" },
-  { label: "Show dinner", text: "Show dinner" },
+  { label: "Vegetarian dishes", text: "Find vegetarian food" },
+  { label: "South Indian dishes", text: "Find South Indian food" },
+  { label: "Chinese under ₹350", text: "Find Chinese food under ₹350" },
+  { label: "Idli Sambar", text: "Find Idli Sambar" },
 ];
 
 type ChatWorkspaceProps = {
@@ -166,7 +165,7 @@ function TurnBubble({
         </div>
       )}
 
-      <div className="flex flex-col gap-2.5 rounded-[var(--radius-lg)] border border-[var(--color-border)] bg-[var(--color-surface-elevated)] p-4">
+      <div className="flex flex-col gap-2.5 rounded-[var(--radius-lg)] border border-[var(--color-border)] p-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <span className="text-xs font-bold tracking-wide text-[var(--color-ink-secondary)] uppercase">
             Twiggy Genie
@@ -264,7 +263,6 @@ export function ChatWorkspace({
   onNavigate,
 }: ChatWorkspaceProps) {
   const {
-    session,
     sessionGeneration,
     profile,
     cart: sessionCart,
@@ -375,7 +373,6 @@ export function ChatWorkspace({
     }
   }, [turnCount, activeStreaming]);
 
-  const userEmail = session !== "loading" && session.state === "authenticated" ? session.email : "";
   const isBusy =
     chat.status === "streaming" || chat.status === "recovering" || chat.activeTurn !== null;
   const isUncertain = chat.status === "unknown";
@@ -439,27 +436,12 @@ export function ChatWorkspace({
         {announcement}
       </div>
 
-      <header className="border-b border-[var(--color-border)] pb-4">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex flex-wrap items-center gap-2">
-            {profile && <Badge tone="teal">{getDietLabel(profile.diet)}</Badge>}
-            {profile?.allergens.map((a) => (
-              <Badge key={a} tone="saffron">
-                No {getAllergenLabel(a)}
-              </Badge>
-            ))}
-            {profile && <Badge tone="neutral">{formatBudgetInr(profile.budget)}</Badge>}
-          </div>
-          {badge && <Badge tone={badge.tone}>{badge.label}</Badge>}
+      <h1 className="sr-only">Genie chat</h1>
+      {badge && (
+        <div>
+          <Badge tone={badge.tone}>{badge.label}</Badge>
         </div>
-        <h1 className="mt-3 text-2xl font-bold leading-tight text-[var(--color-ink)] sm:text-3xl">
-          Twiggy Genie
-        </h1>
-        <p className="mt-1 text-sm text-[var(--color-ink-secondary)]">
-          Signed in as <strong className="break-all text-[var(--color-ink)]">{userEmail}</strong>
-          {chat.version !== null && ` · Conversation v${chat.version}`}
-        </p>
-      </header>
+      )}
 
       {chat.status === "recovering" && (
         <LoadingState
@@ -522,7 +504,7 @@ export function ChatWorkspace({
       )}
 
       {chat.turns.length === 0 && !chat.activeTurn && !chat.restoring ? (
-        <Card as="section" tone="elevated" aria-label="Start a conversation with Genie">
+        <Card as="section" tone="canvas" aria-label="Start a conversation with Genie">
           <h2 className="text-lg font-bold text-[var(--color-ink)]">
             What would you like to eat today?
           </h2>
@@ -575,7 +557,7 @@ export function ChatWorkspace({
                 </div>
               </div>
 
-              <div className="flex flex-col gap-2.5 rounded-[var(--radius-lg)] border border-[var(--color-teal-border)] bg-[var(--color-surface-elevated)] p-4">
+              <div className="flex flex-col gap-2.5 rounded-[var(--radius-lg)] border border-[var(--color-teal-border)] p-4">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <span className="text-xs font-bold tracking-wide text-[var(--color-teal)] uppercase">
                     Twiggy Genie · Streaming
@@ -634,7 +616,7 @@ export function ChatWorkspace({
           />
         ) : null)}
 
-      <Card as="section" tone="elevated" aria-label="Message composer">
+      <Card as="section" tone="canvas" aria-label="Message composer">
         <form onSubmit={handleFormSubmit} noValidate className="flex flex-col gap-3">
           {chat.prompt?.kind === "clarify" && (
             <p className="text-xs font-semibold text-[var(--color-teal)]">

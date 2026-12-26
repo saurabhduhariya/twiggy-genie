@@ -42,6 +42,7 @@ export function Button({
   return (
     <button
       type={type}
+      data-button-variant={variant}
       disabled={isDisabled}
       aria-busy={loading || undefined}
       className={[

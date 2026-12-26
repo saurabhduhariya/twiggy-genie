@@ -18,6 +18,8 @@ test("R3 M02 recommendation flow streams tool traces, assistant text, and recomm
 
   await expect(page.getByText("Try Mysore Masala Dosa.")).toBeVisible();
   await expect(page.getByRole("heading", { name: "Mysore Masala Dosa" })).toBeVisible();
+  await expect(page.getByRole("region", { name: "Food recommendations" })
+    .getByText(/Eligible for your profile/)).toHaveCount(0);
   await expect(page.getByText("₹343")).toBeVisible();
   await expect(page.getByText("2 tool checks completed")).toBeVisible();
   await expect(page).toHaveURL(new RegExp(`/chat/${CONV_ID}`));
@@ -74,14 +76,12 @@ test("R3 M07 provider error, lost started lookup recovery, and partial stream re
   // Lost started -> lookupTurn -> conversation (frozen M07lost recover fixture returns status: "unknown")
   await page.goto("/chat?devScenario=r3-m07-lost");
   await page.getByRole("button", { name: "Show dinner" }).click();
-  await expect(page.getByText("Conversation v1")).toBeVisible();
   await expect(page.getByRole("button", { name: "Reconcile conversation" })).toBeVisible();
   await expect(page.getByLabel("Ask Twiggy Genie")).toBeDisabled();
 
   // Partial stream after started -> conversation (frozen M07partial recover fixture returns status: "unknown")
   await page.goto("/chat?devScenario=r3-m07-partial");
   await page.getByRole("button", { name: "Show dinner" }).click();
-  await expect(page.getByText("Conversation v1")).toBeVisible();
   await expect(page.getByRole("button", { name: "Reconcile conversation" })).toBeVisible();
   await expect(page.getByLabel("Ask Twiggy Genie")).toBeDisabled();
 });
@@ -214,7 +214,8 @@ test("R3 live streaming, plain-text XSS safety, account switch isolation, and mo
     window.__twiggyRace?.endStream(streamId);
   }, streamInfo.id);
 
-  await expect(page.getByText("b@example.invalid")).toBeVisible();
+  await expect(composer).toBeEnabled();
+  await expect(composer).toHaveValue("");
   await expect(page.getByText(/Account A secret delta/)).toHaveCount(0);
   await expect(page.getByText(/LEAKED_FRAME/)).toHaveCount(0);
 });

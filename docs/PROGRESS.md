@@ -843,3 +843,35 @@ The prepared topology uses one Render web service and managed PostgreSQL 17 with
 **C22 preparation GO. Phase 06 acceptance, Phase 07 deployment and submission remain NO-GO.** The exact published `e84044d21b678046b2eb76ef799019baad2734cc` passed all three hosted jobs, including the image smoke. Main `96e44689d59d6d31db08341e79d80f1686f40dfc` contains the commerce and frontend integrations via PRs #1 and #2 and is an ancestor of the release branch. The owner authorized integration while the external gates remain open. [Verified CI](https://github.com/saurabhduhariya/twiggy-genie/actions/runs/51906759553)
 
 The final preparation commit updates the free deployment plan and integrated local runbook. The release code and model route are unchanged from the tested checkpoint. `git diff --check`, Git connectivity, protected paths, original ZIP and live results JSON hashes passed. The earlier Markdown summary digest is malformed and the current readback is recorded. A scan of 687 Git history blobs found zero matches to the 17 configured private values checked. The PostgreSQL 17.12 non-superuser role and ownership check passed on an isolated temporary container. The original 638-test and image records remain the offline evidence. Local manual acceptance and documented external release verification are pending. [Closure and evidence](evidence/phase07/C22.md#preparation-closure) · [Free deployment plan](12-DEPLOYMENT.md#c22-release-runbook)
+
+## Local frontend follow-up
+
+Applied the owner's Profile, Delivery address and Genie chat feedback in the working tree on `0d59cc35c4740c04090c41a357a1d4bc43cbfd4a`. The address form uses browser geolocation or a Leaflet pin with OpenStreetMap tiles. The exact dependency pins are in the frozen lockfile. The production image policy permits the tile origin. [Browser address behavior](parallel/FRONTEND-HANDOFF-CONTRACT.md#shape-conventions-and-rest-clarifications)
+
+`pnpm typecheck` and `pnpm build` passed on Node 24.24.0 and pnpm 12.30.1. Vite retained its existing large chunk warning. The owner reserved browser verification for manual acceptance. Browser and live suites were not run, and the release gates remain pending.
+
+The map follow-up found that the running loopback server still served an older image policy that blocked OpenStreetMap. Rebuilt and gracefully restarted the local listener on port 3000. Its response now permits the tile origin and the Photon reverse lookup endpoint. Use current location fills an editable street address where available. It retains the device coordinates and manual entry if lookup fails. `pnpm typecheck` and `pnpm build` passed. A focused mobile Chromium check under the updated resource policy loaded real tiles, confirmed a keyboard-selected pin, filled a street address for a public Bengaluru landmark, and preserved manual entry with the lookup unavailable. No full suites or live evaluations ran. The changes remain local.
+
+Confirming an adjusted map pin now runs the same address lookup as browser location while retaining the chosen city and pin coordinates. `pnpm typecheck` and `pnpm build` passed. A focused Chromium check with stubbed map and lookup responses verified address replacement after moving the pin, continued browser-location lookup, and manual entry on lookup failure. The loopback server returned the updated frontend bundle.
+
+Removed the repeated city and eligibility line from recommendation cards and applied the Orders page canvas color to the chat panels. `pnpm typecheck` and `pnpm build` passed with the existing Vite chunk-size warning. Visual verification remains with the owner.
+
+Applied the Orders detail paper and ink palette across the chat route, including conversation bubbles, controls, badges, notices, and the cart. Status text and icons remain visible. `pnpm typecheck` and `pnpm build` passed with the existing Vite chunk-size warning.
+
+Replaced the default chat starters with explicit diet, cuisine, budget, and dish searches. The former vague starters could trigger the required clarification for ambiguous requests. The development clarification and recovery scenarios still use their scripted prompts. `pnpm typecheck` and `pnpm build` passed with the existing Vite chunk-size warning.
+
+Recommendation cards now show the allergen row only when the catalogue declares allergens. Added rendering coverage for an empty list and a list with declared allergens. `pnpm typecheck` and `pnpm build` passed with the existing Vite chunk-size warning.
+
+Profile now shares the paper and ink palette used in Chat, including the preference and delivery address controls. `pnpm typecheck` and `pnpm build` passed with the existing Vite chunk-size warning.
+
+Removed the delivery address from the shared desktop and mobile header. The shell viewport regression now checks the header for delivery location text. `pnpm typecheck` and `pnpm build` passed with the existing Vite chunk-size warning.
+
+The shared desktop cart, mobile cart bar, and cart drawer now use the paper palette on Orders and MCP Access. Added background assertions to the existing browser regressions. `pnpm typecheck` and `pnpm build` passed with the existing Vite chunk-size warning.
+
+Added a public landing page at `/` with two original food images, locally hosted Newsreader fonts, catalogue coverage, a keyboard-operable example order, and links into the existing protected Genie and MCP Access routes. The homepage loads independently of the authenticated workspace. Existing development scenarios remain available through the explicit mock entry. Verified the displayed catalogue counts and example dish against the original ZIP.
+
+`pnpm typecheck` and `pnpm build` passed on Node 24.24.0 and pnpm 12.30.1. Focused local Chromium checks covered 320, 390, 768, 1280, and 1440 px, light and dark schemes, both images, keyboard controls, protected destinations, and the development mock entry. The homepage loaded without requesting the authenticated app chunks or commerce endpoints. Work remains local.
+
+Removed the extra homepage module request and added responsive, homepage-only image preloads. Gracefully reloaded the loopback server and verified the preload appears in the homepage HTML while protected routes still use the regular document. Lighthouse 12.8.2, simulated mobile against loopback, reported accessibility 100, performance 86, LCP 3.6 s, and CLS 0.001. Type checking, the production build, and the focused viewport checks passed after the final change. No release gate was run.
+
+Fixed the homepage palette to match the desktop preview in both light and dark system settings. Type checking, the production build, and local Chromium assertions for both color preferences passed.

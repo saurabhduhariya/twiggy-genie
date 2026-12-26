@@ -13,7 +13,7 @@ pnpm install --frozen-lockfile
 pnpm dev:web:mock
 ```
 
-Open the Vite preview (local default http://127.0.0.1:5173) and press **Suggest a vegetarian dish**. The development-only shell plays M02. No real order is possible. In a second terminal run `pnpm dev:server` for GET http://127.0.0.1:3000/healthz. The production entry uses the real transport when public Auth configuration is present and reports a connection error when it is missing.
+The public homepage opens at [the Vite preview](http://127.0.0.1:5173/). For the development-only M02 walkthrough, open [the mock shell](http://127.0.0.1:5173/?devScenario=smoke-m02) and press **Suggest a vegetarian dish**. In a second terminal run `pnpm dev:server` for GET http://127.0.0.1:3000/healthz. The production homepage is available without Auth configuration. Protected pages use the real transport when public Auth configuration is present and report a connection error when it is missing.
 
 ### Portable Linux x64 bootstrap
 

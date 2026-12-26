@@ -2,7 +2,13 @@ import type { HTMLAttributes, ReactNode } from "react";
 
 type CardProps = HTMLAttributes<HTMLElement> & {
   as?: "section" | "article" | "div";
-  tone?: "elevated" | "paper";
+  tone?: "elevated" | "paper" | "canvas";
+};
+
+const toneClasses = {
+  elevated: "bg-[var(--color-surface-elevated)] shadow-[var(--shadow-card)]",
+  paper: "bg-[var(--color-surface)]",
+  canvas: "bg-[var(--color-canvas)]",
 };
 
 export function Card({
@@ -17,9 +23,7 @@ export function Card({
     <Tag
       className={[
         "rounded-[var(--radius-lg)] border border-[var(--color-border)] p-4 sm:p-5",
-        tone === "elevated"
-          ? "bg-[var(--color-surface-elevated)] shadow-[var(--shadow-card)]"
-          : "bg-[var(--color-surface)]",
+        toneClasses[tone],
         className,
       ]
         .filter(Boolean)

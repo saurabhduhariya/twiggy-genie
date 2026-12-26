@@ -12,14 +12,16 @@ import {
   MapPinIcon,
   SectionHeading,
 } from "../components";
-import { AddressForm, type ValidatedAddressInput } from "./AddressForm";
+import { AddressForm } from "./AddressForm";
 import { PreferencesForm, type PreferencesDraft } from "./PreferencesForm";
 import {
+  formatAddressError,
   formatBudgetInr,
   getAllergenLabel,
   getDietLabel,
   validateAddressUpdatePayload,
   validateProfilePayload,
+  type ValidatedAddressInput,
 } from "./validation";
 
 export function ProfileScreen() {
@@ -58,7 +60,7 @@ export function ProfileScreen() {
   if (!profile) return null;
 
   const userEmail = session !== "loading" && session.state === "authenticated" ? session.email : "";
-  const activeAddress = addresses.find((a) => a.id === profile.addressId) ?? null;
+  const savedProfile = conflictState?.latest ?? profile;
 
   async function handleSaveProfile(draft: PreferencesDraft, targetVersion?: number) {
     if (!profile) return;
@@ -78,9 +80,9 @@ export function ProfileScreen() {
     setSaveError(null);
     setSaveSuccess(null);
     try {
-      const updated = await saveProfile(validated.value);
+      await saveProfile(validated.value);
       setConflictState(null);
-      setSaveSuccess(`Profile saved (version ${updated.version}).`);
+      setSaveSuccess("Profile saved.");
       setFormKey((k) => k + 1);
     } catch (err) {
       if (isAbortedError(err)) return;
@@ -111,7 +113,7 @@ export function ProfileScreen() {
       if (latest) {
         setConflictState(null);
         setFormKey((k) => k + 1);
-        setSaveSuccess(`Reloaded authoritative profile (version ${latest.version}).`);
+        setSaveSuccess("Profile reloaded.");
       }
     } catch (err) {
       if (isAbortedError(err)) return;
@@ -146,24 +148,16 @@ export function ProfileScreen() {
       setAddrNotice(`Added delivery address "${created.label}" (${created.city}).`);
     } catch (err) {
       if (isAbortedError(err)) return;
-      setAddrError(normalizeError(err).message);
+      setAddrError(formatAddressError(normalizeError(err)));
     } finally {
       setAddrBusy(false);
     }
   }
 
   async function handleEditAddress(target: Address, input: ValidatedAddressInput) {
-    const validated = validateAddressUpdatePayload(
-      {
-        label: input.label,
-        city: input.city,
-        lat: String(input.lat),
-        lng: String(input.lng),
-      },
-      target.version,
-    );
-    if (!validated.ok) {
-      setAddrError("Address update did not pass validation.");
+    const validated = validateAddressUpdatePayload(input, target.version);
+    if (!validated.success) {
+      setAddrError("Check the delivery address and try again.");
       return;
     }
 
@@ -171,14 +165,14 @@ export function ProfileScreen() {
     setAddrError(null);
     setAddrNotice(null);
     try {
-      const updated = await replaceAddress(target.id, validated.value);
+      await replaceAddress(target.id, validated.data);
       setEditingAddress(null);
-      setAddrNotice(`Updated "${updated.label}" to version ${updated.version}.`);
+      setAddrNotice("Delivery address updated.");
     } catch (err) {
       if (isAbortedError(err)) return;
       if (isVersionConflictError(err)) {
         setAddrError(
-          "This address was modified elsewhere (version conflict). Reloading the latest addresses — review the current version before saving again.",
+          "This address changed elsewhere. Review the latest address before editing again.",
         );
         setEditingAddress(null);
         try {
@@ -187,7 +181,7 @@ export function ProfileScreen() {
           // Keep conflict notice visible even if follow-up refresh fails.
         }
       } else {
-        setAddrError(normalizeError(err).message);
+        setAddrError(formatAddressError(normalizeError(err)));
       }
     } finally {
       setAddrBusy(false);
@@ -222,15 +216,10 @@ export function ProfileScreen() {
   }
 
   return (
-    <div className="flex flex-col gap-6">
-      <header className="flex flex-wrap items-start justify-between gap-3 border-b border-[var(--color-border)] pb-4">
+    <div className="flex flex-col gap-4">
+      <header className="flex flex-wrap items-start justify-between gap-3 border-b border-[var(--color-border)] pb-3">
         <div className="min-w-0">
-          <div className="flex flex-wrap items-center gap-2">
-            <Badge tone="teal">Version {profile.version}</Badge>
-            <Badge tone="neutral">{getDietLabel(profile.diet)}</Badge>
-            <Badge tone="neutral">{formatBudgetInr(profile.budget)}</Badge>
-          </div>
-          <h1 className="mt-2.5 text-2xl font-bold leading-tight text-[var(--color-ink)] sm:text-3xl">
+          <h1 className="text-2xl font-bold leading-tight text-[var(--color-ink)] sm:text-3xl">
             Profile &amp; delivery preferences
           </h1>
           <p className="mt-1 break-all text-sm text-[var(--color-ink-secondary)]">
@@ -261,15 +250,13 @@ export function ProfileScreen() {
       </header>
 
       {previewInvalidationCount > 0 && (
-        <Alert tone="info" title="Active previews invalidated">
-          Your preferences or active address changed ({previewInvalidationCount}{" "}
-          {previewInvalidationCount === 1 ? "update" : "updates"} this session). Any prior checkout
-          preview will require a fresh review.
+        <Alert tone="info">
+          Review your cart again before confirming an order with these changes.
         </Alert>
       )}
 
       {saveSuccess && (
-        <Alert tone="success" title="Profile up to date">
+        <Alert tone="success">
           {saveSuccess}
         </Alert>
       )}
@@ -277,7 +264,7 @@ export function ProfileScreen() {
       {conflictState && (
         <Alert
           tone="warning"
-          title="Profile changed elsewhere — review before saving"
+          title="Profile changed elsewhere"
           action={
             <div className="flex flex-wrap gap-2">
               <Button
@@ -288,7 +275,7 @@ export function ProfileScreen() {
                   handleSaveProfile(conflictState.draft, conflictState.latest?.version)
                 }
               >
-                Save my draft on v{conflictState.latest?.version ?? profile.version}
+                Save my draft
               </Button>
               <Button
                 variant="secondary"
@@ -304,43 +291,33 @@ export function ProfileScreen() {
             </div>
           }
         >
-          <p>
-            The server now holds version {conflictState.latest?.version ?? profile.version} (
-            {getDietLabel(conflictState.latest?.diet ?? profile.diet)},{" "}
-            {formatBudgetInr(conflictState.latest?.budget ?? profile.budget)}, allergens:{" "}
-            {(conflictState.latest?.allergens ?? profile.allergens)
-              .map(getAllergenLabel)
-              .join(", ") || "none"}
-            ). Your draft ({getDietLabel(conflictState.draft.diet)},{" "}
-            {formatBudgetInr(conflictState.draft.budget)}, allergens:{" "}
-            {conflictState.draft.allergens.map(getAllergenLabel).join(", ") || "none"}) was
-            preserved so nothing is overwritten silently.
-          </p>
+          <div className="space-y-1">
+            <p>
+              <strong>Saved</strong> · {getDietLabel(savedProfile.diet)},{" "}
+              {formatBudgetInr(savedProfile.budget)}, allergen exclusions{" "}
+              {savedProfile.allergens.map(getAllergenLabel).join(", ") || "none"}
+            </p>
+            <p>
+              <strong>Your draft</strong> · {getDietLabel(conflictState.draft.diet)},{" "}
+              {formatBudgetInr(conflictState.draft.budget)}, allergen exclusions{" "}
+              {conflictState.draft.allergens.map(getAllergenLabel).join(", ") || "none"}
+            </p>
+          </div>
         </Alert>
       )}
 
       <Card as="section" tone="elevated" aria-labelledby="profile-preferences-heading">
-        <SectionHeading
-          title="Dietary, allergen & budget settings"
-          subtitle="Edits are sent with your authoritative profile version."
-        />
+        <SectionHeading title="Dietary, allergen & budget settings" />
         <div id="profile-preferences-heading" className="sr-only">
           Dietary, allergen and budget settings
         </div>
-        <Divider />
+        <Divider className="my-3" />
 
         <PreferencesForm
           key={`${profile.version}-${formKey}`}
           initialDiet={conflictState ? conflictState.draft.diet : profile.diet}
           initialAllergens={conflictState ? conflictState.draft.allergens : profile.allergens}
           initialBudget={conflictState ? conflictState.draft.budget : profile.budget}
-          activeAddressSummary={
-            activeAddress
-              ? `${activeAddress.label} · ${activeAddress.city}`
-              : profile.addressId
-                ? `Address ID ${profile.addressId}`
-                : null
-          }
           submitLabel="Save profile changes"
           busy={saveBusy}
           serverError={saveError}
@@ -351,7 +328,6 @@ export function ProfileScreen() {
       <Card as="section" tone="elevated" aria-labelledby="profile-addresses-heading">
         <SectionHeading
           title="Delivery addresses"
-          subtitle="Manage your saved delivery locations in supported cities."
           action={
             <div className="flex flex-wrap gap-2">
               <Button
@@ -380,7 +356,7 @@ export function ProfileScreen() {
         <div id="profile-addresses-heading" className="sr-only">
           Delivery addresses
         </div>
-        <Divider />
+        <Divider className="my-3" />
 
         {addrNotice && (
           <div className="mb-4">
@@ -410,17 +386,12 @@ export function ProfileScreen() {
 
         {editingAddress && (
           <div className="mb-4 rounded-[var(--radius-md)] border border-[var(--color-border-strong)] bg-[var(--color-surface)] p-4">
-            <p className="mb-3 text-sm font-bold text-[var(--color-ink)]">
-              Edit &ldquo;{editingAddress.label}&rdquo; (v{editingAddress.version})
+            <p className="mb-3 wrap-anywhere text-sm font-bold text-[var(--color-ink)]">
+              Edit &ldquo;{editingAddress.label}&rdquo;
             </p>
             <AddressForm
               key={`${editingAddress.id}-${editingAddress.version}`}
-              initialValue={{
-                label: editingAddress.label,
-                city: editingAddress.city,
-                lat: String(editingAddress.lat),
-                lng: String(editingAddress.lng),
-              }}
+              initialValue={editingAddress}
               submitLabel="Save address changes"
               busy={addrBusy}
               onCancel={() => setEditingAddress(null)}
@@ -450,14 +421,12 @@ export function ProfileScreen() {
                 >
                   <div className="min-w-0">
                     <div className="flex flex-wrap items-center gap-2">
-                      <span className="font-semibold text-[var(--color-ink)]">{item.label}</span>
+                      <span className="min-w-0 wrap-anywhere font-semibold text-[var(--color-ink)]">
+                        {item.label}
+                      </span>
                       <Badge tone="neutral">{item.city}</Badge>
-                      <Badge tone="neutral">v{item.version}</Badge>
                       {isActive && <Badge tone="teal">Active</Badge>}
                     </div>
-                    <p className="tabular-price mt-1 text-xs text-[var(--color-ink-muted)]">
-                      {item.lat}, {item.lng}
-                    </p>
                   </div>
 
                   <div className="flex flex-wrap items-center gap-2">

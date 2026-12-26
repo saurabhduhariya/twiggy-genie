@@ -101,14 +101,13 @@ test("R2.1 obsolete signIn response cannot overwrite a newer authoritative sessi
   const profileBId = await waitForCall(page, "profile");
   await resolveCall(page, profileBId, ACCOUNT_B.profile);
 
-  await expect(page.getByText(ACCOUNT_B.email)).toBeVisible();
-  await expect(page.getByText("No Shellfish")).toBeVisible();
+  await expect(page.getByText("Non-vegetarian · Excludes Shellfish")).toBeVisible();
 
   // Now obsolete signIn(A) finally resolves (transport ignored AbortSignal)
   await resolveCall(page, signInAId, { state: "authenticated", email: ACCOUNT_A.email });
 
   // Account B must remain active and Account A must NOT overwrite or trigger a profile load
-  await expect(page.getByText(ACCOUNT_B.email)).toBeVisible();
+  await expect(page.getByText("Non-vegetarian · Excludes Shellfish")).toBeVisible();
   await expect(page.getByText(ACCOUNT_A.email)).toHaveCount(0);
 });
 
@@ -139,9 +138,9 @@ test("R2.1 stale saveProfile resolution after session switch does not leak succe
   // Late saveProfile from Account A resolves (transport ignored AbortSignal)
   await resolveCall(page, saveAId, ACCOUNT_A.savedProfile);
 
-  // Account B must NOT see Account A's "Profile saved (version 2)." banner or budget 999
-  await expect(page.getByText("Profile saved (version 2).")).toHaveCount(0);
-  await expect(page.getByText("Version 4")).toBeVisible();
+  // Account B must retain its own profile and budget after the late save.
+  await expect(page.getByText("Profile saved.")).toHaveCount(0);
+  await expect(page.getByRole("radio", { name: "Non-vegetarian", exact: true })).toBeChecked();
   await expect(page.getByLabel("Optional per-order budget cap (₹ INR)")).toHaveValue("1200");
 });
 
@@ -167,9 +166,12 @@ test("R2.1 stale addAddress resolution in SetupScreen does not populate Account 
   await expect(page.getByText(ACCOUNT_A.email)).toBeVisible();
 
   // Account A submits Step 1 address (pending)
-  await page.getByLabel("Delivery label").fill("Account A Secret Home");
-  await page.getByLabel("Latitude").fill("12.968");
-  await page.getByLabel("Longitude").fill("77.587");
+  await page.context().grantPermissions(["geolocation"]);
+  await page.context().setGeolocation({ latitude: 12.968, longitude: 77.587 });
+  await page.route("https://photon.komoot.io/reverse?*", (route) => route.fulfill({ status: 503 }));
+  await page.getByLabel("Delivery address", { exact: true }).fill("Account A Secret Home");
+  await page.getByRole("button", { name: "Use current location" }).click();
+  await expect(page.getByText("Delivery location selected.")).toBeVisible();
   await page.getByRole("button", { name: "Save delivery address" }).click();
   const addAddrAId = await waitForCall(page, "addAddress");
 
@@ -234,8 +236,8 @@ test("R2.1 logout invalidates in-flight signIn and resets component drafts acros
 
   // Account A opens the "Add address" form and types an unsaved draft
   await page.getByRole("button", { name: "Add address" }).click();
-  await page.getByLabel("Delivery label").fill("Unsaved Draft A");
-  await expect(page.getByLabel("Delivery label")).toHaveValue("Unsaved Draft A");
+  await page.getByLabel("Delivery address", { exact: true }).fill("Unsaved Draft A");
+  await expect(page.getByLabel("Delivery address", { exact: true })).toHaveValue("Unsaved Draft A");
 
   // Authoritative session invalidation (logout) wipes protected content
   await emitSession(page, { state: "anonymous" });

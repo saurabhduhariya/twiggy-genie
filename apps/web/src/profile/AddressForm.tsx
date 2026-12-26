@@ -1,26 +1,29 @@
-import { useId, useRef, useState, type FormEvent } from "react";
+import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { Alert, Button, Input, MapPinIcon } from "../components";
+import { lookupAddress } from "./addressLookup";
+import { AddressMap } from "./AddressMap";
 import {
+  City,
+  DELIVERY_ADDRESS_MAX_LENGTH,
   SUPPORTED_CITIES,
   validateAddressDraft,
   type AddressDraft,
-  type CityValue,
+  type AddressPosition,
+  type ValidatedAddressInput,
 } from "./validation";
 
-export type ValidatedAddressInput = {
-  label: string;
-  city: CityValue;
-  lat: number;
-  lng: number;
-};
-
 type AddressFormProps = {
-  initialValue?: Partial<AddressDraft>;
+  initialValue?: ValidatedAddressInput;
   submitLabel: string;
   busy?: boolean;
   serverError?: string | null;
   onCancel?: () => void;
   onSubmit: (value: ValidatedAddressInput) => Promise<void> | void;
+};
+
+type LocationRequest = {
+  controller: AbortController;
+  labelRevision: number;
 };
 
 export function AddressForm({
@@ -32,101 +35,99 @@ export function AddressForm({
   onSubmit,
 }: AddressFormProps) {
   const citySelectId = useId();
+  const mapId = useId();
+  const locationHintId = useId();
   const [label, setLabel] = useState(initialValue?.label ?? "");
-  const [city, setCity] = useState<string>(initialValue?.city ?? "Bengaluru");
-  const [lat, setLat] = useState(initialValue?.lat ?? "");
-  const [lng, setLng] = useState(initialValue?.lng ?? "");
+  const [city, setCity] = useState(initialValue?.city ?? "Bengaluru");
+  const [position, setPosition] = useState<AddressPosition | null>(
+    initialValue ? { lat: initialValue.lat, lng: initialValue.lng } : null,
+  );
+  const [showMap, setShowMap] = useState(false);
   const [errors, setErrors] = useState<Partial<Record<keyof AddressDraft, string>>>({});
-  const [geoStatus, setGeoStatus] = useState<{
-    tone: "info" | "warning" | "error";
-    message: string;
-  } | null>(null);
-  const [geoBusy, setGeoBusy] = useState(false);
-
+  const [geoError, setGeoError] = useState<string | null>(null);
+  const [locationBusy, setLocationBusy] = useState(false);
+  const [lookupStatus, setLookupStatus] = useState<"idle" | "loading" | "filled" | "unavailable">("idle");
   const labelRef = useRef<HTMLInputElement>(null);
-  const latRef = useRef<HTMLInputElement>(null);
-  const lngRef = useRef<HTMLInputElement>(null);
+  const locationRef = useRef<HTMLDivElement>(null);
+  const labelEdits = useRef(0);
+  const locationRequest = useRef<LocationRequest | null>(null);
 
-  function handleUseBrowserLocation() {
-    if (geoBusy || busy) return;
+  useEffect(() => () => locationRequest.current?.controller.abort(), []);
 
-    if (lat.trim() !== "" || lng.trim() !== "") {
-      setGeoStatus({
-        tone: "warning",
-        message:
-          "Manual coordinates are already entered. Clear latitude and longitude first before requesting browser location so your values are not overwritten.",
-      });
+  function beginLocationRequest(): LocationRequest | null {
+    if (locationRequest.current || busy) return null;
+
+    const request = { controller: new AbortController(), labelRevision: labelEdits.current };
+    locationRequest.current = request;
+    setGeoError(null);
+    setLookupStatus("idle");
+    setLocationBusy(true);
+    return request;
+  }
+
+  async function selectPosition(
+    nextPosition: AddressPosition,
+    request: LocationRequest,
+    source: "device" | "map",
+  ) {
+    const { signal } = request.controller;
+    if (signal.aborted) return;
+    setPosition(nextPosition);
+    setShowMap(false);
+    setLookupStatus("loading");
+    setErrors((prev) => ({ ...prev, position: "" }));
+    const address = await lookupAddress(nextPosition, signal);
+    if (signal.aborted) return;
+
+    if (source === "device" && address?.city) setCity(address.city);
+    if (address && request.labelRevision === labelEdits.current) {
+      setLabel(address.label);
+      setErrors((prev) => ({ ...prev, label: "" }));
+      setLookupStatus("filled");
+    } else {
+      setLookupStatus(address ? "idle" : "unavailable");
+    }
+    locationRequest.current = null;
+    setLocationBusy(false);
+  }
+
+  function handleUseCurrentLocation() {
+    if (locationRequest.current || busy) return;
+
+    if (!navigator.geolocation) {
+      setGeoError("Location is unavailable. Choose a pin on the map.");
       return;
     }
 
-    if (typeof navigator === "undefined" || !("geolocation" in navigator)) {
-      setGeoStatus({
-        tone: "warning",
-        message:
-          "Browser location is unavailable in this environment. Enter latitude and longitude manually below.",
-      });
-      return;
-    }
-
-    setGeoBusy(true);
-    setGeoStatus({
-      tone: "info",
-      message: "Requesting location permission from your browser…",
-    });
-
+    const request = beginLocationRequest();
+    if (!request) return;
     navigator.geolocation.getCurrentPosition(
-      (position) => {
-        setGeoBusy(false);
-        const nextLat = Number(position.coords.latitude.toFixed(7));
-        const nextLng = Number(position.coords.longitude.toFixed(7));
-        setLat(String(nextLat));
-        setLng(String(nextLng));
-        setErrors((prev) => {
-          const next = { ...prev };
-          delete next.lat;
-          delete next.lng;
-          return next;
-        });
-        setGeoStatus({
-          tone: "info",
-          message:
-            "Coordinates filled from your browser. Review them and save; they are not sent to any external geocoding service.",
-        });
+      ({ coords }) => {
+        void selectPosition({ lat: coords.latitude, lng: coords.longitude }, request, "device");
       },
-      (geoError) => {
-        setGeoBusy(false);
-        if (geoError.code === 1) {
-          setGeoStatus({
-            tone: "warning",
-            message:
-              "Location permission was denied. You can enter latitude and longitude manually below.",
-          });
-        } else if (geoError.code === 3) {
-          setGeoStatus({
-            tone: "warning",
-            message: "Location request timed out. Enter latitude and longitude manually below.",
-          });
-        } else {
-          setGeoStatus({
-            tone: "warning",
-            message: "Could not determine your location. Enter latitude and longitude manually below.",
-          });
-        }
+      (error) => {
+        if (request.controller.signal.aborted) return;
+        locationRequest.current = null;
+        setLocationBusy(false);
+        setGeoError(
+          error.code === 1
+            ? "Location permission was denied. Choose a pin on the map."
+            : "Could not get your location. Try again or choose a pin on the map.",
+        );
       },
-      { enableHighAccuracy: false, timeout: 10000, maximumAge: 60000 },
+      { enableHighAccuracy: true, timeout: 10000, maximumAge: 0 },
     );
   }
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (busy) return;
+    if (busy || locationRequest.current || showMap) return;
 
-    const result = validateAddressDraft({ label, city, lat, lng });
+    const result = validateAddressDraft({ label, city, position });
     if (!result.ok) {
       setErrors(result.errors);
       if (result.errors.label) labelRef.current?.focus();
-      else if (result.errors.lat) latRef.current?.focus();
-      else if (result.errors.lng) lngRef.current?.focus();
+      else if (result.errors.position) locationRef.current?.focus();
       return;
     }
 
@@ -135,7 +136,7 @@ export function AddressForm({
   }
 
   return (
-    <form onSubmit={handleSubmit} noValidate className="flex flex-col gap-4">
+    <form onSubmit={handleSubmit} noValidate className="flex flex-col gap-3">
       {serverError && (
         <Alert tone="error" title="Address could not be saved">
           {serverError}
@@ -145,12 +146,18 @@ export function AddressForm({
       <Input
         ref={labelRef}
         name="label"
-        label="Delivery label"
-        placeholder="Home or Office"
+        label="Delivery address"
+        placeholder="Flat, building, street and locality"
+        autoComplete="street-address"
+        maxLength={DELIVERY_ADDRESS_MAX_LENGTH}
+        required
         value={label}
-        onChange={(e) => setLabel(e.target.value)}
+        onChange={(event) => {
+          labelEdits.current += 1;
+          setLabel(event.target.value);
+          if (errors.label) setErrors((prev) => ({ ...prev, label: "" }));
+        }}
         disabled={busy}
-        hint="Required, up to 160 characters."
         {...(errors.label ? { error: errors.label } : {})}
       />
 
@@ -165,9 +172,16 @@ export function AddressForm({
           id={citySelectId}
           name="city"
           value={city}
-          onChange={(e) => setCity(e.target.value)}
-          disabled={busy}
-          aria-invalid={errors.city ? true : undefined}
+          onChange={(event) => {
+            const selected = City.safeParse(event.target.value);
+            if (!selected.success || selected.data === city) return;
+            setCity(selected.data);
+            setPosition(null);
+            setGeoError(null);
+            setLookupStatus("idle");
+            setErrors({});
+          }}
+          disabled={busy || locationBusy}
           className="min-h-11 w-full rounded-[var(--radius-md)] border border-[var(--color-border-strong)] bg-[var(--color-surface-elevated)] px-3.5 py-2 text-[0.9375rem] text-[var(--color-ink)] hover:border-[var(--color-teal)] disabled:cursor-not-allowed disabled:bg-[var(--color-disabled-bg)] disabled:text-[var(--color-disabled-ink)]"
         >
           {SUPPORTED_CITIES.map((supported) => (
@@ -176,75 +190,95 @@ export function AddressForm({
             </option>
           ))}
         </select>
-        {errors.city && (
-          <p role="alert" className="text-[0.8125rem] font-medium text-[var(--color-error)]">
-            {errors.city}
-          </p>
-        )}
       </div>
 
-      <div className="rounded-[var(--radius-md)] border border-[var(--color-border)] bg-[var(--color-surface)] p-3.5">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="min-w-0">
-            <p className="text-xs font-semibold text-[var(--color-ink)]">
-              Optional browser location
-            </p>
-            <p className="mt-0.5 text-xs text-[var(--color-ink-muted)]">
-              Fills coordinates locally using your browser permission. Never sent to external
-              geocoders.
-            </p>
-          </div>
+      <div
+        ref={locationRef}
+        tabIndex={-1}
+        role="group"
+        aria-label="Delivery location"
+        aria-describedby={locationHintId}
+        className="flex flex-col gap-2"
+      >
+        <div className="flex flex-wrap items-center gap-2">
           <Button
             variant="secondary"
             size="sm"
-            loading={geoBusy}
-            loadingLabel="Locating…"
+            loading={locationBusy}
+            loadingLabel={lookupStatus === "loading" ? "Finding address…" : "Locating…"}
             disabled={busy}
-            onClick={handleUseBrowserLocation}
+            onClick={handleUseCurrentLocation}
+          >
+            Use current location
+          </Button>
+          <Button
+            variant="secondary"
+            size="sm"
+            disabled={busy || locationBusy}
+            aria-expanded={showMap}
+            aria-controls={mapId}
+            onClick={() => setShowMap((open) => !open)}
           >
             <span className="inline-flex items-center gap-1.5">
-              <MapPinIcon size={14} />
-              <span>Use browser location</span>
+              <MapPinIcon size={15} />
+              {showMap ? "Hide map" : position ? "Adjust pin on map" : "Choose pin on map"}
             </span>
           </Button>
         </div>
 
-        {geoStatus && (
-          <div className="mt-3">
-            <Alert tone={geoStatus.tone}>{geoStatus.message}</Alert>
-          </div>
+        <p id={locationHintId} role="status" className="text-xs text-[var(--color-ink-muted)]">
+          {lookupStatus === "loading"
+            ? "Finding a nearby address…"
+            : position
+              ? "Delivery location selected."
+              : "Use your current location or a map pin to find a nearby address with Photon."}
+        </p>
+        {lookupStatus === "filled" && (
+          <p className="text-xs text-[var(--color-ink-muted)]">
+            Review the suggested address and add any missing details.{" "}
+            <a href="https://www.openstreetmap.org/copyright" className="underline">
+              © OpenStreetMap contributors
+            </a>
+          </p>
         )}
+        {lookupStatus === "unavailable" && (
+          <p role="status" className="text-xs text-[var(--color-ink-muted)]">
+            Address lookup is unavailable. Enter your delivery address above to use the selected location.
+          </p>
+        )}
+        {geoError && <Alert tone="warning">{geoError}</Alert>}
+        {errors.position && (
+          <p role="alert" className="text-[0.8125rem] font-medium text-[var(--color-error)]">
+            {errors.position}
+          </p>
+        )}
+
+        <div id={mapId} hidden={!showMap}>
+          {showMap && (
+            <AddressMap
+              key={city}
+              city={city}
+              position={position}
+              disabled={busy || locationBusy}
+              onSelect={(nextPosition) => {
+                const request = beginLocationRequest();
+                if (!request) return;
+                void selectPosition(nextPosition, request, "map");
+                locationRef.current?.focus();
+              }}
+            />
+          )}
+        </div>
       </div>
 
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-        <Input
-          ref={latRef}
-          name="lat"
-          label="Latitude"
-          inputMode="decimal"
-          placeholder="12.9680135"
-          value={lat}
-          onChange={(e) => setLat(e.target.value)}
-          disabled={busy}
-          hint="Between -90 and 90."
-          {...(errors.lat ? { error: errors.lat } : {})}
-        />
-        <Input
-          ref={lngRef}
-          name="lng"
-          label="Longitude"
-          inputMode="decimal"
-          placeholder="77.587095"
-          value={lng}
-          onChange={(e) => setLng(e.target.value)}
-          disabled={busy}
-          hint="Between -180 and 180."
-          {...(errors.lng ? { error: errors.lng } : {})}
-        />
-      </div>
-
-      <div className="flex flex-wrap items-center gap-2 pt-1">
-        <Button type="submit" variant="primary" loading={busy} loadingLabel="Saving address…">
+      <div className="flex flex-wrap items-center gap-2">
+        <Button
+          type="submit"
+          variant="primary"
+          loading={busy}
+          loadingLabel="Saving address…"
+          disabled={locationBusy || showMap}
+        >
           {submitLabel}
         </Button>
         {onCancel && (

@@ -11,9 +11,9 @@ import {
   Divider,
   SectionHeading,
 } from "../components";
-import { AddressForm, type ValidatedAddressInput } from "./AddressForm";
+import { AddressForm } from "./AddressForm";
 import { PreferencesForm, type PreferencesDraft } from "./PreferencesForm";
-import { validateProfilePayload } from "./validation";
+import { formatAddressError, validateProfilePayload, type ValidatedAddressInput } from "./validation";
 
 type SetupScreenProps = {
   modeBadge?: string;
@@ -38,7 +38,7 @@ export function SetupScreen({ modeBadge }: SetupScreenProps) {
       setSavedAddress(created);
     } catch (err) {
       if (isAbortedError(err)) return;
-      setAddressError(normalizeError(err).message);
+      setAddressError(formatAddressError(normalizeError(err)));
     } finally {
       setAddressBusy(false);
     }
@@ -146,7 +146,7 @@ export function SetupScreen({ modeBadge }: SetupScreenProps) {
 
           {savedAddress ? (
             <Alert tone="success" title="Delivery address confirmed">
-              {savedAddress.label} · {savedAddress.city} ({savedAddress.lat}, {savedAddress.lng})
+              <span className="wrap-anywhere">{savedAddress.label} · {savedAddress.city}</span>
             </Alert>
           ) : (
             <AddressForm
@@ -161,7 +161,6 @@ export function SetupScreen({ modeBadge }: SetupScreenProps) {
         <Card as="section" tone="elevated" aria-labelledby="setup-preferences-heading">
           <SectionHeading
             title="Step 2 · Dietary, allergen & budget rules"
-            subtitle="Review your restrictions before saving your profile."
             action={
               savedAddress ? (
                 <Badge tone="teal">Ready</Badge>
@@ -175,22 +174,10 @@ export function SetupScreen({ modeBadge }: SetupScreenProps) {
           </div>
           <Divider />
 
-          {!savedAddress && (
-            <div className="mb-4">
-              <Alert tone="info">
-                Save your delivery address in Step 1 first. Your profile references the confirmed
-                address ID.
-              </Alert>
-            </div>
-          )}
-
           <PreferencesForm
             initialDiet={profile?.diet ?? "veg"}
             initialAllergens={profile?.allergens ?? []}
             initialBudget={profile?.budget ?? null}
-            activeAddressSummary={
-              savedAddress ? `${savedAddress.label} · ${savedAddress.city}` : null
-            }
             submitLabel="Save profile & continue"
             submitDisabled={!savedAddress}
             busy={profileBusy}

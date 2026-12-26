@@ -43,10 +43,25 @@ test("R2 M01 full auth, verification pending, setup, profile reload, and logout 
   await expect(page.getByRole("button", { name: "Save profile & continue" })).toBeDisabled();
 
   // 5. Save address first, then save profile v0 -> v1
-  await page.getByLabel("Delivery label").fill("Home");
+  await page.context().grantPermissions(["geolocation"]);
+  await page.context().setGeolocation({ latitude: 12.9680135, longitude: 77.587095 });
+  await page.route("https://photon.komoot.io/reverse?*", (route) => route.fulfill({
+    json: {
+      features: [{
+        properties: {
+          countrycode: "IN",
+          type: "street",
+          name: "Sample Street",
+          city: "Bengaluru",
+        },
+      }],
+    },
+  }));
   await page.getByLabel("Supported city").selectOption("Bengaluru");
-  await page.getByLabel("Latitude").fill("12.9680135");
-  await page.getByLabel("Longitude").fill("77.587095");
+  await page.getByRole("button", { name: "Use current location" }).click();
+  await expect(page.getByLabel("Delivery address", { exact: true })).toHaveValue("Sample Street, Bengaluru");
+  await expect(page.getByText("Delivery location selected.")).toBeVisible();
+  await page.getByLabel("Delivery address", { exact: true }).fill("Home");
   await page.getByRole("button", { name: "Save delivery address" }).click();
   await expect(page.getByText("Delivery address confirmed")).toBeVisible();
 
@@ -55,9 +70,9 @@ test("R2 M01 full auth, verification pending, setup, profile reload, and logout 
   await page.getByRole("button", { name: "Save profile & continue" }).click();
 
   // 6. Authenticated workspace shows active restrictions
-  await expect(page.getByRole("heading", { level: 1, name: "Twiggy Genie" })).toBeVisible();
-  await expect(page.getByText("No Peanut")).toBeVisible();
-  await expect(page.getByText("₹500", { exact: true })).toBeVisible();
+  await expect(page.getByLabel("Ask Twiggy Genie")).toBeVisible();
+  await expect(page.getByText("Vegetarian · Excludes Peanut")).toBeVisible();
+  await expect(page.getByText("Cap ₹500", { exact: true })).toBeVisible();
 
   // 7. Navigate to /profile and reload profile (M01 step 8)
   await page.getByRole("link", { name: "Profile" }).click();
@@ -65,7 +80,7 @@ test("R2 M01 full auth, verification pending, setup, profile reload, and logout 
     page.getByRole("heading", { level: 1, name: "Profile & delivery preferences" }),
   ).toBeVisible();
   await page.getByRole("button", { name: "Reload profile" }).click();
-  await expect(page.getByText("Reloaded authoritative profile (version 1).")).toBeVisible();
+  await expect(page.getByText("Profile reloaded.")).toBeVisible();
 
   // 8. Sign out -> Sign in as second account -> verify clean isolated state
   await page.getByRole("button", { name: "Sign out" }).first().click();
@@ -75,8 +90,9 @@ test("R2 M01 full auth, verification pending, setup, profile reload, and logout 
   await page.getByLabel("Password").fill("inert-test-input");
   await page.getByRole("button", { name: "Sign in" }).click();
 
-  await expect(page.getByText("second@example.invalid")).toBeVisible();
-  await expect(page.getByText("No Peanut")).toHaveCount(0);
+  await expect(page.getByLabel("Ask Twiggy Genie")).toBeVisible();
+  await expect(page.getByText("second@example.invalid")).toHaveCount(0);
+  await expect(page.getByText(/Excludes Peanut/)).toHaveCount(0);
   await page.getByRole("button", { name: "Check cart snapshot" }).click();
   await expect(page.getByText("Your cart is empty")).toBeVisible();
 
@@ -100,15 +116,15 @@ test("R2 profile editing, address edit, and secondary address archive", async ({
   await page.getByRole("checkbox", { name: "Peanut" }).uncheck();
   await page.getByRole("button", { name: "Remove budget cap" }).click();
   await page.getByRole("button", { name: "Save profile changes" }).click();
-  await expect(page.getByText("Profile saved (version 2).")).toBeVisible();
-  await expect(page.getByText("No budget cap").first()).toBeVisible();
+  await expect(page.getByText("Profile saved.")).toBeVisible();
+  await expect(page.getByLabel("Optional per-order budget cap (₹ INR)")).toHaveValue("");
 
   // Edit Home address
   const homeRow = page.locator("li", { hasText: "Home" });
   await homeRow.getByRole("button", { name: "Edit" }).click();
-  await page.getByLabel("Delivery label").fill("Home (Main Gate)");
+  await page.getByLabel("Delivery address", { exact: true }).fill("Home (Main Gate)");
   await page.getByRole("button", { name: "Save address changes" }).click();
-  await expect(page.getByText('Updated "Home (Main Gate)" to version 2.')).toBeVisible();
+  await expect(page.getByText("Delivery address updated.")).toBeVisible();
 
   // Archive secondary Office address (active Home Archive button remains disabled)
   await expect(page.locator("li", { hasText: "Home (Main Gate)" }).getByRole("button", { name: "Archive" })).toBeDisabled();
@@ -129,11 +145,11 @@ test("R2 stale profile version conflict preserves draft and recovers via explici
   await page.getByLabel("Optional per-order budget cap (₹ INR)").fill("750");
   await page.getByRole("button", { name: "Save profile changes" }).click();
 
-  await expect(page.getByText("Profile changed elsewhere — review before saving")).toBeVisible();
-  await expect(page.getByText(/server now holds version 2/i)).toBeVisible();
+  await expect(page.getByText("Profile changed elsewhere")).toBeVisible();
+  await expect(page.getByLabel("Optional per-order budget cap (₹ INR)")).toHaveValue("750");
 
-  await page.getByRole("button", { name: "Save my draft on v2" }).click();
-  await expect(page.getByText("Profile saved (version 3).")).toBeVisible();
+  await page.getByRole("button", { name: "Save my draft" }).click();
+  await expect(page.getByText("Profile saved.")).toBeVisible();
 });
 
 test("R2 password reset shows generic confirmation and keeps recovery fail-closed", async ({
@@ -159,7 +175,7 @@ test("R2 account isolation wipes first account cart and profile on logout", asyn
   await page.setViewportSize({ width: 1280, height: 800 });
   await page.goto("/chat?devScenario=isolation");
 
-  await expect(page.getByText("demo@example.invalid")).toBeVisible();
+  await expect(page.getByLabel("Ask Twiggy Genie")).toBeVisible();
   await page.getByRole("button", { name: "Check cart snapshot" }).click();
   await expect(page.getByText("1× Mysore Masala Dosa")).toBeVisible();
 
@@ -177,7 +193,7 @@ test("R2 account isolation wipes first account cart and profile on logout", asyn
   await expect(page.getByText("demo@example.invalid")).toHaveCount(0);
 });
 
-test("R2 mobile setup handles denied browser geolocation and preserves manual fallback", async ({
+test("R2 mobile setup handles denied browser geolocation and offers a keyboard map picker", async ({
   page,
 }) => {
   await page.addInitScript(() => {
@@ -205,17 +221,36 @@ test("R2 mobile setup handles denied browser geolocation and preserves manual fa
     page.getByRole("heading", { level: 1, name: "Complete your delivery & dietary profile" }),
   ).toBeVisible();
 
-  await page.getByRole("button", { name: "Use browser location" }).click();
+  await page.getByRole("button", { name: "Use current location" }).click();
   await expect(
-    page.getByText("Location permission was denied. You can enter latitude and longitude manually below."),
+    page.getByText("Location permission was denied. Choose a pin on the map."),
   ).toBeVisible();
 
-  // Invalid coordinates validation
-  await page.getByLabel("Delivery label").fill("Home");
-  await page.getByLabel("Latitude").fill("999");
-  await page.getByLabel("Longitude").fill("77.58");
+  await page.getByLabel("Delivery address", { exact: true }).fill("Home");
   await page.getByRole("button", { name: "Save delivery address" }).click();
-  await expect(page.getByText("Enter a valid latitude between -90 and 90.")).toBeVisible();
+  await expect(page.getByText("Use your current location or choose a pin on the map.")).toBeVisible();
+
+  await page.route("https://tile.openstreetmap.org/**", (route) => route.fulfill({
+    contentType: "image/svg+xml",
+    body: '<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256"/>',
+  }));
+  await page.route("https://photon.komoot.io/reverse?*", (route) => route.fulfill({
+    json: {
+      features: [{
+        properties: {
+          countrycode: "IN",
+          type: "street",
+          name: "Sample Pin Road",
+          city: "Bengaluru",
+        },
+      }],
+    },
+  }));
+  await page.getByRole("button", { name: "Choose pin on map" }).click();
+  await page.getByRole("region", { name: "Bengaluru delivery map" }).press("ArrowRight");
+  await page.getByRole("button", { name: "Use this pin" }).click();
+  await expect(page.getByText("Delivery location selected.")).toBeVisible();
+  await expect(page.getByLabel("Delivery address", { exact: true })).toHaveValue("Sample Pin Road, Bengaluru");
 
   const scrollWidth = await page.evaluate(() => document.documentElement.scrollWidth);
   expect(scrollWidth).toBeLessThanOrEqual(360);

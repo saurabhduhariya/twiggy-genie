@@ -13,32 +13,16 @@ import {
 export type CityValue = (typeof City.options)[number];
 
 export const SUPPORTED_CITIES: readonly CityValue[] = City.options;
+export const DELIVERY_ADDRESS_MAX_LENGTH = 160;
 
 export const DIET_OPTIONS: readonly {
   value: DietValue;
   label: string;
-  description: string;
 }[] = [
-  {
-    value: "veg",
-    label: "Vegetarian",
-    description: "Plant-based and dairy dishes; excludes meat, poultry, fish, and eggs.",
-  },
-  {
-    value: "jain",
-    label: "Jain",
-    description: "Strict vegetarian dishes explicitly marked Jain-friendly.",
-  },
-  {
-    value: "eggetarian",
-    label: "Eggetarian",
-    description: "Vegetarian dishes plus egg-based options.",
-  },
-  {
-    value: "nonveg",
-    label: "Non-vegetarian",
-    description: "All dishes including meat, poultry, fish, and eggs.",
-  },
+  { value: "veg", label: "Vegetarian" },
+  { value: "jain", label: "Jain" },
+  { value: "eggetarian", label: "Eggetarian" },
+  { value: "nonveg", label: "Non-vegetarian" },
 ] as const;
 
 export const ALLERGEN_OPTIONS: readonly {
@@ -95,24 +79,26 @@ export function parseBudgetInput(raw: string): BudgetParseResult {
   return { ok: true, value: parsed.data };
 }
 
+export type ValidatedAddressInput = ReturnType<typeof AddressInput.parse>;
+export type AddressPosition = Pick<ValidatedAddressInput, "lat" | "lng">;
+
 export type AddressDraft = {
   label: string;
   city: string;
-  lat: string;
-  lng: string;
+  position: AddressPosition | null;
 };
 
 export type AddressValidationResult =
-  | { ok: true; value: { label: string; city: CityValue; lat: number; lng: number } }
+  | { ok: true; value: ValidatedAddressInput }
   | { ok: false; errors: Partial<Record<keyof AddressDraft, string>> };
 
 export function validateAddressDraft(draft: AddressDraft): AddressValidationResult {
   const errors: Partial<Record<keyof AddressDraft, string>> = {};
   const label = draft.label.trim();
   if (!label) {
-    errors.label = "Enter a delivery label (for example, Home or Office).";
-  } else if (label.length > 160) {
-    errors.label = "Delivery label must be 160 characters or fewer.";
+    errors.label = "Enter your delivery address.";
+  } else if (label.length > DELIVERY_ADDRESS_MAX_LENGTH) {
+    errors.label = "Delivery address must be 160 characters or fewer.";
   }
 
   const cityCheck = City.safeParse(draft.city);
@@ -120,16 +106,8 @@ export function validateAddressDraft(draft: AddressDraft): AddressValidationResu
     errors.city = "Choose one of the six supported cities.";
   }
 
-  const latText = draft.lat.trim();
-  const lngText = draft.lng.trim();
-  const lat = Number(latText);
-  const lng = Number(lngText);
-
-  if (!latText || !Number.isFinite(lat) || lat < -90 || lat > 90) {
-    errors.lat = "Enter a valid latitude between -90 and 90.";
-  }
-  if (!lngText || !Number.isFinite(lng) || lng < -180 || lng > 180) {
-    errors.lng = "Enter a valid longitude between -180 and 180.";
+  if (!draft.position) {
+    errors.position = "Use your current location or choose a pin on the map.";
   }
 
   if (Object.keys(errors).length > 0 || !cityCheck.success) {
@@ -139,30 +117,24 @@ export function validateAddressDraft(draft: AddressDraft): AddressValidationResu
   const parsed = AddressInput.safeParse({
     label,
     city: cityCheck.data,
-    lat,
-    lng,
+    ...draft.position,
   });
 
   if (!parsed.success) {
-    return { ok: false, errors: { label: "Check the address fields and try again." } };
+    return { ok: false, errors: { position: "Choose a valid delivery location." } };
   }
 
   return { ok: true, value: parsed.data };
 }
 
-export function validateAddressUpdatePayload(
-  draft: AddressDraft,
-  version: number,
-):
-  | { ok: true; value: { label: string; city: CityValue; lat: number; lng: number; version: number } }
-  | { ok: false; errors: Partial<Record<keyof AddressDraft, string>> } {
-  const base = validateAddressDraft(draft);
-  if (!base.ok) return base;
-  const parsed = AddressUpdate.safeParse({ ...base.value, version });
-  if (!parsed.success) {
-    return { ok: false, errors: { label: "Address version is invalid. Refresh and try again." } };
-  }
-  return { ok: true, value: parsed.data };
+export function validateAddressUpdatePayload(input: ValidatedAddressInput, version: number) {
+  return AddressUpdate.safeParse({ ...input, version });
+}
+
+export function formatAddressError(error: { code?: string; message: string }): string {
+  return error.code === "INVALID_LOCATION"
+    ? "Choose a delivery location closer to the selected city."
+    : error.message;
 }
 
 export function validateProfilePayload(input: {

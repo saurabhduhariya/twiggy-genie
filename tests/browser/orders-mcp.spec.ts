@@ -65,6 +65,10 @@ test("R5 newest-first history deduplicates cursor overlap and resumes interrupte
   await page.setViewportSize({ width: 360, height: 800 });
   await page.goto("/orders?devScenario=r5-orders");
   await expect(page.getByRole("heading", { name: "Your orders" })).toBeVisible();
+  const canvas = await page.locator("body").evaluate((body) => getComputedStyle(body).backgroundColor);
+  await page.getByRole("button", { name: "Open cart" }).click();
+  await expect(page.getByRole("dialog", { name: "Order cart" })).toHaveCSS("background-color", canvas);
+  await page.keyboard.press("Escape");
   const history = page.getByRole("list", { name: "Order history" });
   await expect(history.getByText("Chaat Hub 1")).toBeVisible();
   await page.getByRole("button", { name: "Load older orders" }).click();
@@ -207,6 +211,8 @@ test("R5 expired grants are labeled and issuance failures are not retried", asyn
   await page.setViewportSize({ width: 1280, height: 800 });
   await page.goto("/settings/mcp?devScenario=r5-mcp-expired-error");
   await expect(page.getByRole("heading", { name: "MCP access" })).toBeVisible();
+  const canvas = await page.locator("body").evaluate((body) => getComputedStyle(body).backgroundColor);
+  await expect(page.getByRole("region", { name: "Cart summary panel" })).toHaveCSS("background-color", canvas);
   await expect(page.getByText("Expired", { exact: true })).toBeVisible();
   await page.getByRole("button", { name: "Create MCP grant" }).click();
   await expect(page.getByRole("alert")).toContainText("no retry was sent");

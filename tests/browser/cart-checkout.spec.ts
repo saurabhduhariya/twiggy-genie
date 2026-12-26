@@ -138,7 +138,7 @@ test("R4 interrupted approval recovery, profile invalidation, and back navigatio
   await expect(page.getByRole("heading", { name: "Profile & delivery preferences" })).toBeVisible();
   await page.getByLabel("Optional per-order budget cap (₹ INR)").fill("600");
   await page.getByRole("button", { name: "Save profile changes" }).click();
-  await expect(page.getByText("Profile saved (version 2).")).toBeVisible();
+  await expect(page.getByText("Profile saved.")).toBeVisible();
 
   // Back navigation returns to chat with checkout review invalidated
   await page.goBack();
@@ -251,7 +251,8 @@ test("R4 mobile 360px checkout drawer, double-click safety, and account switch i
     });
   }, CONV_ID);
 
-  await expect(page.getByText("b@example.invalid")).toBeVisible();
+  await expect(composer).toBeEnabled();
+  await expect(composer).toHaveValue("");
   await expect(page.getByText("Order 1 dosa")).toHaveCount(0);
   expect(consoleErrors).toEqual([]);
 });

@@ -7,7 +7,6 @@ import {
   Drawer,
   IconButton,
   KeyIcon,
-  MapPinIcon,
   MenuIcon,
   MessageIcon,
   ReceiptIcon,
@@ -114,24 +113,19 @@ export function AppShell({
   }
 
   return (
-    <div className="flex min-h-dvh flex-col bg-[var(--color-canvas)] text-[var(--color-ink)]">
+    <div
+      className={[
+        "flex min-h-dvh flex-col bg-[var(--color-canvas)] text-[var(--color-ink)]",
+        activeRoute === "chat" || activeRoute === "profile" ? "paper-theme" : "",
+      ].join(" ")}
+    >
       <a href="#main-content" className="skip-link">
         Skip to main content
       </a>
 
       <header className="sticky top-0 z-30 border-b border-[var(--color-border)] bg-[var(--color-canvas)]">
         <div className="mx-auto flex max-w-[var(--shell-max-width)] items-center justify-between gap-2 px-3 py-2.5 sm:px-6">
-          <div className="flex min-w-0 items-center gap-3">
-            <BrandWordmark compact />
-            <div className="hidden items-center gap-1.5 rounded-[var(--radius-pill)] border border-[var(--color-border)] bg-[var(--color-surface)] px-3 py-1 text-xs font-medium text-[var(--color-ink-secondary)] lg:inline-flex">
-              <span className="sr-only">Delivery location: </span>
-              <MapPinIcon size={14} className="shrink-0 text-[var(--color-teal)]" />
-              <span className="truncate">{locationLabel}</span>
-              {locationDetail && (
-                <span className="text-[var(--color-ink-muted)]">· {locationDetail}</span>
-              )}
-            </div>
-          </div>
+          <BrandWordmark compact />
 
           <nav aria-label="Primary" className="hidden items-center gap-1 lg:flex">
             {navItems.map((item) => renderNavItem(item, false))}
@@ -154,18 +148,6 @@ export function AppShell({
             </IconButton>
           </div>
         </div>
-
-        <div className="border-t border-[var(--color-border)] bg-[var(--color-surface)] px-3 py-1.5 lg:hidden">
-          <div className="mx-auto flex max-w-[var(--shell-max-width)] items-center justify-between gap-2 text-xs text-[var(--color-ink-secondary)]">
-            <span className="inline-flex min-w-0 items-center gap-1.5 font-medium">
-              <MapPinIcon size={14} className="shrink-0 text-[var(--color-teal)]" />
-              <span className="truncate">
-                Delivering to <strong className="text-[var(--color-ink)]">{locationLabel}</strong>
-                {locationDetail ? ` · ${locationDetail}` : ""}
-              </span>
-            </span>
-          </div>
-        </div>
       </header>
 
       <div className="mx-auto grid w-full max-w-[var(--shell-max-width)] flex-1 grid-cols-1 gap-6 px-3 pt-5 pb-24 sm:px-6 lg:grid-cols-[minmax(0,1fr)_var(--cart-panel-width)] lg:items-start lg:gap-8 lg:pt-7 lg:pb-12">
@@ -173,7 +155,7 @@ export function AppShell({
           {children}
         </main>
 
-        <aside aria-label="Order cart" className="hidden lg:sticky lg:top-[5.25rem] lg:block">
+        <aside aria-label="Order cart" className="paper-theme hidden lg:sticky lg:top-[5.25rem] lg:block">
           {cartPanel}
         </aside>
       </div>
@@ -181,13 +163,12 @@ export function AppShell({
       <footer className="hidden border-t border-[var(--color-border)] bg-[var(--color-surface)] py-4 text-xs text-[var(--color-ink-muted)] lg:block">
         <div className="mx-auto flex max-w-[var(--shell-max-width)] flex-wrap items-center justify-between gap-2 px-6">
           <span>Twiggy Genie · Simulated food-ordering assistant</span>
-          <span>Dietary, allergen, and budget rules are enforced server-side.</span>
         </div>
       </footer>
 
       <section
         aria-label="Cart summary"
-        className="fixed inset-x-0 bottom-0 z-30 border-t border-[var(--color-border-strong)] bg-[var(--color-surface-elevated)] px-3 py-2.5 shadow-[var(--shadow-overlay)] lg:hidden"
+        className="paper-theme fixed inset-x-0 bottom-0 z-30 border-t border-[var(--color-border-strong)] bg-[var(--color-surface-elevated)] px-3 py-2.5 shadow-[var(--shadow-overlay)] lg:hidden"
       >
         <div className="mx-auto flex max-w-[var(--shell-max-width)] items-center justify-between gap-3">
           <div className="flex min-w-0 items-center gap-2.5">
@@ -230,6 +211,7 @@ export function AppShell({
         open={cartOpen}
         onClose={() => setCartOpen(false)}
         title="Order cart"
+        panelClassName="paper-theme"
         description={`${cartSummary.itemCount} ${
           cartSummary.itemCount === 1 ? "item" : "items"
         } · ${cartSummary.totalLabel}`}

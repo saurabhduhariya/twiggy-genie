@@ -411,6 +411,19 @@ describe("R3 scenarios, route parsing, and safe plain-text rendering", () => {
     expect(normalizePathname("/chat/not-a-uuid")).toBe("/chat");
   });
 
+  it("shows only declared allergens on recommendation cards", () => {
+    const withoutDeclaredAllergens = renderToStaticMarkup(
+      <RecommendationCard candidate={{ restaurant, dish: { ...dosa, allergens: [] } }} />,
+    );
+    expect(withoutDeclaredAllergens).not.toContain("Declared allergens");
+    expect(withoutDeclaredAllergens).not.toContain("No listed allergens");
+
+    const withDeclaredAllergens = renderToStaticMarkup(
+      <RecommendationCard candidate={{ restaurant, dish: { ...dosa, allergens: ["dairy", "gluten"] } }} />,
+    );
+    expect(withDeclaredAllergens).toContain("Declared allergens: Dairy, Gluten");
+  });
+
   it("escapes malicious HTML in dish names and tool summaries as plain text", () => {
     const xss = '<img src=x onerror="alert(1)">';
     const cardHtml = renderToStaticMarkup(

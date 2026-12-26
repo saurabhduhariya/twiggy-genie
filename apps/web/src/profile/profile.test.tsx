@@ -45,8 +45,7 @@ describe("R2 budget, address, and profile validation", () => {
     const ok = validateAddressDraft({
       label: "Home",
       city: "Bengaluru",
-      lat: "12.9680135",
-      lng: "77.587095",
+      position: { lat: 12.9680135, lng: 77.587095 },
     });
     expect(ok).toEqual({
       ok: true,
@@ -56,16 +55,19 @@ describe("R2 budget, address, and profile validation", () => {
     const bad = validateAddressDraft({
       label: "",
       city: "Atlantis",
-      lat: "95",
-      lng: "-190",
+      position: null,
     });
     expect(bad.ok).toBe(false);
     if (!bad.ok) {
       expect(bad.errors.label).toBeTruthy();
       expect(bad.errors.city).toBeTruthy();
-      expect(bad.errors.lat).toBeTruthy();
-      expect(bad.errors.lng).toBeTruthy();
+      expect(bad.errors.position).toBeTruthy();
     }
+    expect(validateAddressDraft({
+      label: "Home",
+      city: "Bengaluru",
+      position: { lat: 95, lng: -190 },
+    }).ok).toBe(false);
   });
 
   it("validates all 4 diets, all 7 allergens, and initial version 0 profile payloads", () => {
@@ -99,12 +101,13 @@ describe("R2 budget, address, and profile validation", () => {
     const addrHtml = renderToStaticMarkup(
       <AddressForm submitLabel="Save address" onSubmit={() => {}} />,
     );
-    expect(addrHtml).toContain("Delivery label");
+    expect(addrHtml).toContain("Delivery address");
     expect(addrHtml).toContain("Supported city");
     expect(addrHtml).toContain("Bengaluru");
-    expect(addrHtml).toContain("Use browser location");
-    expect(addrHtml).toContain("Latitude");
-    expect(addrHtml).toContain("Longitude");
+    expect(addrHtml).toContain("Use current location");
+    expect(addrHtml).toContain("Choose pin on map");
+    expect(addrHtml).not.toContain("Latitude");
+    expect(addrHtml).not.toContain("Longitude");
 
     const prefHtml = renderToStaticMarkup(
       <PreferencesForm
@@ -117,7 +120,7 @@ describe("R2 budget, address, and profile validation", () => {
     );
     expect(prefHtml).toContain("Dietary preference");
     expect(prefHtml).toContain("Allergen exclusions");
-    expect(prefHtml).toContain("Review restrictions before saving");
+    expect(prefHtml).toContain("Allergen cross-contact is still possible.");
     expect(prefHtml).toContain("Remove budget cap");
   });
 });

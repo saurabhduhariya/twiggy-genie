@@ -55,6 +55,7 @@ export function createRealTransport(config: PublicAuthConfig): TwiggyTransport {
       signal: scoped,
       redirect: "error",
       mode: "same-origin",
+      referrerPolicy: "same-origin",
       cache: "no-store",
       credentials: "omit",
       ...(options.body === undefined ? {} : { body: JSON.stringify(options.body) }),

@@ -135,6 +135,7 @@ export function Dialog({ open, onClose, title, description, children, footer }: 
 
 type DrawerProps = OverlayProps & {
   side?: "right" | "bottom";
+  panelClassName?: string;
 };
 
 export function Drawer({
@@ -145,6 +146,7 @@ export function Drawer({
   children,
   footer,
   side = "right",
+  panelClassName = "",
 }: DrawerProps) {
   const titleId = useId();
   const descriptionId = useId();
@@ -181,6 +183,7 @@ export function Drawer({
           isBottom
             ? "max-h-[85dvh] w-full max-w-xl rounded-t-[var(--radius-lg)] border-t"
             : "h-full w-full max-w-sm border-l",
+          panelClassName,
         ].join(" ")}
       >
         <div className="flex items-start justify-between gap-3 border-b border-[var(--color-border)] px-4 py-3.5 sm:px-5">

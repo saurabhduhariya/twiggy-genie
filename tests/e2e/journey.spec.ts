@@ -20,10 +20,13 @@ async function setup(page: Page, label = "Home delivery") {
   await expect(
     page.getByRole("heading", { name: "Complete your delivery & dietary profile" }),
   ).toBeVisible();
-  await page.getByLabel("Delivery label").fill(label);
+  await page.context().grantPermissions(["geolocation"]);
+  await page.context().setGeolocation({ latitude: 12.9680135, longitude: 77.587095 });
+  await page.route("https://photon.komoot.io/reverse?*", (route) => route.fulfill({ status: 503 }));
+  await page.getByLabel("Delivery address", { exact: true }).fill(label);
   await page.getByLabel("Supported city").selectOption("Bengaluru");
-  await page.getByLabel("Latitude").fill("12.9680135");
-  await page.getByLabel("Longitude").fill("77.587095");
+  await page.getByRole("button", { name: "Use current location" }).click();
+  await expect(page.getByText("Delivery location selected.")).toBeVisible();
   await page.getByRole("button", { name: "Save delivery address" }).click();
   await expect(page.getByText("Delivery address confirmed")).toBeVisible();
   await page.getByRole("button", { name: "Save profile & continue" }).click();
@@ -295,7 +298,7 @@ test("second-tab profile changes and expired reviews require fresh approval", as
     ).toBeVisible();
     await other.getByLabel("Optional per-order budget cap (₹ INR)").fill("3000");
     await other.getByRole("button", { name: "Save profile changes" }).click();
-    await expect(other.getByText(/Profile saved \(version 2\)/)).toBeVisible();
+    await expect(other.getByText("Profile saved.")).toBeVisible();
   } finally {
     await otherContext.close();
   }
