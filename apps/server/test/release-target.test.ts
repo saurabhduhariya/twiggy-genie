@@ -19,3 +19,24 @@ it("admits only TLS-verified production credentials for the declared release dat
       /release database target/,
     );
 });
+
+it("accepts only direct port-5432 Neon endpoints for release operations", () => {
+  const direct = "ep-example.c-7.us-east-2.aws.neon.tech";
+  const url = release.DATABASE_URL.replace(release.RELEASE_DATABASE_HOST, direct);
+  expect(
+    releaseTarget({ RELEASE_DATABASE_HOST: direct, DATABASE_URL: url }, "runtime").hostname,
+  ).toBe(direct);
+  const pooled = direct.replace("ep-example", "ep-example-pooler");
+  expect(() =>
+    releaseTarget(
+      { RELEASE_DATABASE_HOST: pooled, DATABASE_URL: url.replace(direct, pooled) },
+      "runtime",
+    ),
+  ).toThrow(/release database target/);
+  expect(() =>
+    releaseTarget(
+      { RELEASE_DATABASE_HOST: direct, DATABASE_URL: url.replace(direct, `${direct}:5433`) },
+      "runtime",
+    ),
+  ).toThrow(/release database target/);
+});

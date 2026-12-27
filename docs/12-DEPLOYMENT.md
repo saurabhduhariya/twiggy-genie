@@ -64,7 +64,9 @@ Use one Git-backed Render Free Docker web service for the SPA, REST, MCP, Genie 
 
 Select PostgreSQL **17** in a dedicated Neon Free project. Create `twiggy_release` with the designated Neon admin as database owner. Verify the admin can create roles and manage the `public` schema. Create the two application logins with `ops/release/roles.sql`. Console- or API-created roles can receive `neon_superuser` membership. The guarded SQL roles must have no memberships and no elevated attributes. The database owner can administer the migrator, which owns the two private application schemas. Runtime has only explicit grants. Leave Neon’s Data API disabled. [Neon PostgreSQL compatibility](https://neon.com/docs/reference/compatibility) · [Neon security](https://neon.com/docs/security/security-overview)
 
-Use the same **direct** Neon DNS endpoint for administration, migrations and the existing five-connection runtime pool. Use `sslmode=verify-full` and the platform’s trusted CA bundle. The Node parser permits only `sslmode` as a URL parameter, so use the direct host and the proper role credentials with that single parameter in place of a generated Neon URL query string. The release commands require that host, database and role and refuse a disposable marker. Keep admin and migration credentials on the operator machine. PostgreSQL 17 non-superuser ownership and grants passed a local check. Neon authentication, TLS, grants, migration, seed and restore still need managed verification. [Neon verified TLS](https://neon.com/docs/connect/connect-securely)
+Use the same **direct** Neon DNS endpoint for administration, migrations and the existing five-connection runtime pool. Use `sslmode=verify-full` and the platform’s trusted CA bundle. The Node parser permits only `sslmode` as a URL parameter, so use the direct host and the proper role credentials with that single parameter in place of a generated Neon URL query string. The release commands require that host, database and role and refuse a disposable marker. Keep admin and migration credentials on the operator machine. [Neon verified TLS](https://neon.com/docs/connect/connect-securely)
+
+Neon terminates TLS at its proxy for direct and pooled connections. `psql` reconnects with full certificate and hostname verification before role provisioning, and the Node release commands verify the authorized TLS socket and peer hostname. Standalone release connections also require PostgreSQL to report TLS for the backend session. Use `\conninfo` to record the negotiated protocol without logging connection details. [Neon TLS verification](https://neon.com/docs/connect/connect-securely#check-that-a-connection-is-encrypted)
 
 | Operator variable | Value |
 | --- | --- |
@@ -73,11 +75,14 @@ Use the same **direct** Neon DNS endpoint for administration, migrations and the
 | `MIGRATION_DATABASE_URL` | Dedicated `twiggy_migrator` URL with the same host, database and TLS |
 | `DATABASE_URL` | Dedicated `twiggy_runtime` URL with the same host, database and TLS |
 
-Set libpq `PGHOST=$RELEASE_DATABASE_HOST`, `PGPORT=5432`, `PGDATABASE=twiggy_release`, `PGUSER` to the managed admin, `PGSSLMODE=verify-full` and `PGSSLROOTCERT` to a trusted CA bundle. Keep a private mode-0600 `PGPASSFILE`. Supply strong, distinct SCRAM passwords at the role script's secure prompts. Use the role script on initial provisioning. Use deliberate rotation for existing credentials. Leave application schemas outside any managed data API.
+Set libpq `PGHOST=$RELEASE_DATABASE_HOST`, `PGPORT=5432`, `PGDATABASE=twiggy_release`, `PGUSER` to the managed admin, `PGSSLMODE=verify-full` and `PGSSLROOTCERT` to a trusted CA bundle. Keep a private mode-0600 `PGPASSFILE`. On standalone PostgreSQL, supply strong, distinct SCRAM passwords at the role script's secure prompts. Use the role script on initial provisioning and use deliberate rotation for existing credentials. Leave application schemas outside any managed data API.
+
+For initial Neon provisioning, `roles.sql` creates and grants the restricted roles. Before assigning any password, set both roles to `NOLOGIN`. With sign-in disabled, use a separate randomly generated throwaway value for each role to initialize its password through verified TLS. Then use the Neon Console or management API to reset each password. Wait for the provider to apply both changes, store the direct URLs with the generated passwords in separate private files, and reenable `LOGIN`. This keeps usable passwords out of SQL and query history. Verify both restricted logins before migration. [Neon managed password procedure](https://neon.com/docs/manage/roles#create-a-restricted-role-without-exposing-its-password)
 
 ```sh
 pnpm install --frozen-lockfile
 psql -X -v ON_ERROR_STOP=1 -f ops/release/roles.sql
+# For Neon, complete the managed password procedure before continuing.
 node ops/release/db.ts bootstrap
 node ops/release/db.ts migrate
 node ops/release/db.ts seed
@@ -121,7 +126,7 @@ Verify the deploy commit and image revision, `/healthz`, `/readyz`, latency and 
 
 ### Backup, restore and verify externally
 
-With the verified TLS libpq configuration for the managed admin, take a pre-migration logical backup. Store it encrypted and privately. Verify the Free plan’s available restore window and retain a private logical backup. Verify that the admin can restore object ownership through its migrator membership. Supabase Auth recovery is separate from application PostgreSQL.
+With the verified TLS libpq configuration for the managed admin, take a pre-migration logical backup. For a verified empty database with no application schemas, omit the schema filters for this first backup. Store it encrypted and privately. Verify the Free plan’s available restore window and retain a private logical backup. Verify that the admin can restore object ownership through its migrator membership. Supabase Auth recovery is separate from application PostgreSQL.
 
 ```sh
 umask 077

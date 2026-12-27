@@ -1,3 +1,4 @@
+import { checkServerIdentity, TLSSocket } from "node:tls";
 import { migrate } from "../../apps/server/src/db/migrate.ts";
 import { createPool, databaseUrl, transaction } from "../../apps/server/src/db/pool.ts";
 import { isReady } from "../../apps/server/src/db/readiness.ts";
@@ -5,6 +6,14 @@ import { seed } from "../../packages/catalogue/src/index.ts";
 import { createPrivateSchemas } from "../db/bootstrap.ts";
 
 type Role = "admin" | "migration" | "runtime";
+
+function isDirectNeonEndpoint(url: URL): boolean {
+  return (
+    (!url.port || url.port === "5432") &&
+    /^ep-[a-z0-9-]+\.(c-[0-9]+\.)?[a-z0-9-]+\.(aws|azure|gcp)\.neon\.tech$/.test(url.hostname) &&
+    !url.hostname.split(".", 1)[0]?.endsWith("-pooler")
+  );
+}
 
 export function releaseTarget(env: NodeJS.ProcessEnv, role: Role) {
   const host = env.RELEASE_DATABASE_HOST;
@@ -21,6 +30,7 @@ export function releaseTarget(env: NodeJS.ProcessEnv, role: Role) {
     url.hostname !== host ||
     url.pathname !== "/twiggy_release" ||
     url.searchParams.get("sslmode") !== "verify-full" ||
+    (host.endsWith(".neon.tech") && !isDirectNeonEndpoint(url)) ||
     (role === "migration" && user !== "twiggy_migrator") ||
     (role === "runtime" && user !== "twiggy_runtime") ||
     (role === "admin" && ["twiggy_migrator", "twiggy_runtime"].includes(user))
@@ -37,18 +47,27 @@ async function run(command: string | undefined) {
     throw new Error("Unknown release database command");
   const role = command === "bootstrap" ? "admin" : command === "verify" ? "runtime" : "migration";
   const target = releaseTarget(process.env, role);
+  if (process.env.NODE_TLS_REJECT_UNAUTHORIZED === "0")
+    throw new Error("TLS certificate verification must be enabled");
   const pool = createPool(target.href, role === "runtime" ? "runtime" : "migration");
   try {
     await transaction(pool, async (client) => {
+      const stream = client.connection.stream;
+      if (
+        !(stream instanceof TLSSocket) ||
+        !stream.authorized ||
+        checkServerIdentity(target.hostname, stream.getPeerCertificate())
+      )
+        throw new Error("Release database TLS verification failed");
       const { rows } = await client.query<{ verified: boolean }>(
         `
         SELECT current_database() = 'twiggy_release'
           AND current_user = $1
           AND current_setting('server_version_num')::int BETWEEN 170000 AND 179999
-          AND EXISTS (SELECT 1 FROM pg_stat_ssl WHERE pid = pg_backend_pid() AND ssl)
+          AND ($2 OR EXISTS (SELECT 1 FROM pg_stat_ssl WHERE pid = pg_backend_pid() AND ssl))
           AND to_regnamespace('twiggy_guard') IS NULL AS verified
       `,
-        [decodeURIComponent(target.username)],
+        [decodeURIComponent(target.username), isDirectNeonEndpoint(target)],
       );
       if (rows[0]?.verified !== true) throw new Error("Release database identity mismatch");
       if (command === "bootstrap") await createPrivateSchemas(client);
