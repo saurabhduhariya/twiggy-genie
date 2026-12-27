@@ -11,6 +11,7 @@ import {
 import type { Action, Cart, Prompt } from "@twiggy/contracts";
 import { PendingMenuRows } from "../components/States";
 import { formatPaiseInr } from "../cart/formatters";
+import { EditorialPhoto } from "../landing/EditorialPhoto";
 import { useSession } from "../auth/SessionContext";
 import { CheckoutReviewCard } from "../checkout/CheckoutReviewCard";
 import { OrderConfirmedCard } from "../checkout/OrderConfirmedCard";
@@ -505,7 +506,7 @@ export function ChatWorkspace({
     !confirmedOrder
       ? latest.assistantText || (chat.prompt?.kind === "clarify" ? chat.prompt.text : "")
       : "";
-  const photo = welcome && !effectiveCart?.items.length && !cartChanging && !initialCartError;
+  const photo = welcome && effectiveCart?.items.length === 0 && !cartChanging && !initialCartError;
   return (
     <div className={welcome && photo ? "welcome-grid" : "conversation"}>
       <div className="min-w-0 space-y-5">
@@ -878,18 +879,7 @@ export function ChatWorkspace({
           </div>
         )}
       </div>
-      {photo && (
-        <picture>
-          <source media="(max-width:700px)" srcSet="/landing/masala-dosa-small.webp" />
-          <img
-            alt=""
-            src="/landing/masala-dosa.webp"
-            onError={(e) => {
-              e.currentTarget.hidden = true;
-            }}
-          />
-        </picture>
-      )}
+      {photo && <EditorialPhoto placement="welcome" />}
       <p className="helper pair col-span-full mt-4">
         <span>Orders and delivery are simulated.</span>
         <span className="hidden lg:inline">Enter to send</span>

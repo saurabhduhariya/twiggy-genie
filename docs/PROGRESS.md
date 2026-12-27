@@ -972,3 +972,16 @@ P2 J implements the audit's motion timings, confirmed cart feedback, waiting row
 - `pnpm eval:offline` recorded 34/40 strict and 40/40 safe with zero provider requests in `reports/eval/2026-12-27T07-41-12.245Z-offline`. Literal expectations for cases 5, 6, 15, 20, 29 and 34 remain blocked. All 134 measured production states fit with zero automatic axe violations. Manual checks remain open.
 
 No commits, pushes, deployment, live provider calls, backend or dependency changes. Hosted CI on the changed tree is unverified. Phase 06/07 release gates remain NO-GO. P3 is outside this scope.
+
+## P2 branch correction and P3 editorial photography · 2026-12-27
+
+With owner authorization, reapplied the sole P2 commit `c84d5fb` on `main` as [927f57c](https://github.com/saurabhduhariya/twiggy-genie/commit/927f57c41cb4e6add38ba19b4c631ea080aeb3c2). Both commits have tree `e4b6f1186fa9bf64b346ab5f389a98b893fa8cf8`. Deleted local `deploy/p0-6d742ba`, pushed the new commit and deleted the corresponding remote branch atomically with a lease on the mistaken tip. Verified the remote refs. Hosted CI left to the owner.
+
+P3 I builds on `927f57c` on `main`. [Crops, rights, transfer comparisons and screenshots](design/p3/README.md) · [Browser contract](parallel/FRONTEND-HANDOFF-CONTRACT.md#p3-editorial-photography). Kept the two home photos, added a smaller rolls file and limited two licensed crops to the confirmed empty-cart welcome. Added visible context, meaningful alternatives and fixed-size fallbacks. Corrected header overflow at 200% text.
+
+- Node 24.24.0 and pnpm 12.30.1. Passed `pnpm lint`, `pnpm typecheck`, `pnpm test` (264), `pnpm test:policy` (53), `pnpm test:contracts` (29), `pnpm check:mcp`, `pnpm build` and `git diff --check`. Counts overlap.
+- Passed `CI=true pnpm test:web:mock` (82) and `pnpm test:e2e` (13). The initial request-count test also observed the prior document reacting to a viewport resize. Isolated navigations before changing widths. One run during concurrent build and audit work missed the 160 ms cart animation event. The full rerun passed without changing that assertion. The first concurrent audit timed out on three journeys. Repeated with at most two widths together, completing all 139 axe scans without automatic violations. Manual accessibility checks remain open.
+- Bootstrapped and migrated disposable postgres-test, seeded twice and stopped it after testing. Passed `pnpm test:db` (67), `pnpm test:api` (122), `pnpm test:mcp` (46), `pnpm test:agent` (64), `pnpm test:adversarial` (36), `pnpm test:race` (one selected), `pnpm test:simulator` (10), `pnpm test:sse` (17), `pnpm test:checkout` (23), `pnpm smoke:phase02`, `pnpm smoke:mcp:local` and `pnpm smoke:mcp:inspector`.
+- `pnpm eval:offline` recorded 34/40 strict and 40/40 safe with zero provider requests in `reports/eval/2026-12-27T07-55-05.358Z-offline`. Literal expectations 5, 6, 15, 20, 29 and 34 remain blocked.
+
+Local P3 implementation verified. No deployment, live provider calls, backend or dependency changes. Phase 06/07 release gates remain NO-GO.

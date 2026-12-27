@@ -839,3 +839,53 @@ test("Voice is opt-in, cancellable and editable, including denied and unsupporte
   await expect(page.getByText("Voice recording is unavailable in this browser.")).toBeVisible();
   await expect(page.getByRole("button", { name: "Send message" })).toBeEnabled();
 });
+
+test("Only the public home preloads one matching local hero and the second photo stays lazy", async ({
+  page,
+  baseURL,
+}) => {
+  const images: string[] = [];
+  page.on("request", (request) => {
+    if (request.resourceType() === "image" && !request.url().endsWith("/favicon.svg"))
+      images.push(request.url());
+  });
+  for (const width of [390, 1440]) {
+    // Resizing a live picture would also request the new crop for the previous document.
+    await page.goto("about:blank");
+    await page.setViewportSize({ width, height: 844 });
+    images.length = 0;
+    await page.goto("/");
+    const hero = page.getByRole("img", { name: /Golden dosa/ });
+    const rolls = page.getByRole("img", { name: /Toasted kathi rolls/ });
+    await expect(hero).toHaveAttribute("fetchpriority", "high");
+    await expect(rolls).toHaveAttribute("loading", "lazy");
+    await rolls.scrollIntoViewIfNeeded();
+    await page
+      .locator("figure img")
+      .evaluateAll((images) =>
+        Promise.all(images.map((image) => (image as HTMLImageElement).decode())),
+      );
+    const active = await page
+      .locator('link[rel="preload"][as="image"]')
+      .evaluateAll((links) =>
+        links.flatMap((link) =>
+          link instanceof HTMLLinkElement && matchMedia(link.media).matches ? [link.href] : [],
+        ),
+      );
+    const lead = new URL(
+      width === 390 ? "/landing/masala-dosa-small.webp" : "/landing/masala-dosa.webp",
+      baseURL,
+    ).href;
+    const secondary = new URL(
+      width === 390 ? "/landing/kathi-rolls-small.webp" : "/landing/kathi-rolls.webp",
+      baseURL,
+    ).href;
+    expect(active).toEqual([lead]);
+    expect(images.sort()).toEqual([lead, secondary].sort());
+  }
+  images.length = 0;
+  await page.goto("/settings/mcp");
+  await expect(page.getByLabel("Email address")).toBeVisible();
+  await expect(page.locator('link[rel="preload"][as="image"]')).toHaveCount(0);
+  expect(images).toEqual([]);
+});

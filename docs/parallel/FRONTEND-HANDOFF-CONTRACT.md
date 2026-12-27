@@ -130,3 +130,9 @@ Order streams use authenticated fetch GET /api/orders/:id/events, event status, 
 - Reveal a current review over 160 ms with at most 4 px of travel. Keep the reviewed amount visible while the approval is pending. A verified order can show a single confirmation mark and a 140 ms receipt transition. Only the current authoritative tracking milestone receives 160 ms of emphasis.
 - A fulfilled clipboard write changes the button label for two seconds without resizing it. Failure keeps manual copy guidance available. Expiry, dismissal and session changes still supersede late clipboard results. Only transient copy success clears on a timer.
 - Fade inline feedback over 100 ms. Reduced motion removes fades, travel, spinning, pulses and transitions. No animation or timer controls input, focus, consent, issuance or replay.
+
+## P3 editorial photography
+
+- Limit food photography to the public home and Genie's initial welcome with a confirmed empty cart. Never derive a photo from a dish, merchant, preference, diet or location. No editorial downloads during cart restoration, checkout, profile or MCP settings.
+- Use local responsive WebP files under `apps/web/public/landing`. On the home route, match the eager hero to the server's existing responsive preload. Load the remaining placements lazily. Keep source credits and size comparisons in the [P3 evidence](../design/p3/README.md).
+- Reserve each frame before image decode. Give each photo a visible “Illustrative photo” caption and descriptive alternative text. On failure replace the photo and caption with a labeled inline illustration in the same frame. Leave controls and keyboard focus in place.

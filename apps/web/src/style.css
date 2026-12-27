@@ -424,10 +424,9 @@ html:has(.app-shell) {
   align-items: center;
   margin-top: 1.5rem;
 }
-.welcome-grid img {
+.editorial-photo--welcome {
   width: 100%;
   aspect-ratio: 0.92;
-  object-fit: cover;
   border-radius: 1rem;
 }
 main h1.welcome-title:not(.sr-only) {
@@ -547,9 +546,8 @@ main h1.welcome-title:not(.sr-only) {
     display: block;
     margin: 0;
   }
-  .welcome-grid img {
+  .editorial-photo--welcome {
     aspect-ratio: 2.6;
-    object-position: 50% 55%;
     margin-top: 1rem;
   }
   .with-cart .docked {

@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { BrandWordmark } from "../components/BrandWordmark";
+import { EditorialPhoto } from "./EditorialPhoto";
 import "./landing.css";
 
 const orderSteps = [
@@ -160,18 +161,7 @@ export function LandingPage() {
               </a>
             </div>
           </div>
-          <div className="landing-hero__media">
-            <picture>
-              <source media="(max-width: 700px)" srcSet="/landing/masala-dosa-small.webp" />
-              <img
-                src="/landing/masala-dosa.webp"
-                width={1200}
-                height={1097}
-                alt="Golden masala dosa with sambar and coconut chutney"
-                fetchPriority="high"
-              />
-            </picture>
-          </div>
+          <EditorialPhoto placement="hero" />
         </section>
 
         <dl className="landing-frame landing-facts" aria-label="Catalogue coverage">
@@ -196,14 +186,7 @@ export function LandingPage() {
           id="connect"
           aria-labelledby="connect-heading"
         >
-          <img
-            src="/landing/kathi-rolls.webp"
-            width={960}
-            height={640}
-            alt="Toasted kathi rolls with paneer and fresh herbs"
-            loading="lazy"
-            decoding="async"
-          />
+          <EditorialPhoto placement="connect" />
           <div className="landing-connect__copy">
             <h2 id="connect-heading">Use your own assistant.</h2>
             <p>
