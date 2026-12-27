@@ -22,6 +22,7 @@ import {
   Button,
   Card,
   Divider,
+  IconButton,
   LoadingState,
   Textarea,
 } from "../components";
@@ -29,6 +30,9 @@ import { createChatController, type ChatController } from "./chatController";
 import { RecommendationCard } from "./RecommendationCard";
 import type { ChatLifecycleStatus, ChatTurnRecord } from "./streamReducer";
 import { ToolTraceList } from "./ToolTraceList";
+import { useVoiceInput } from "./useVoiceInput";
+import { ReadAloudButton, useVoicePlayback, VoiceIcon } from "./voicePlayback";
+import { voiceFormat } from "@twiggy/contracts/voice";
 
 export type ChatExamplePrompt = {
   label: string;
@@ -124,6 +128,7 @@ function TurnBubble({
   latestCart,
   actionsDisabled,
   onAction,
+  voiceControl,
 }: {
   turn: ChatTurnRecord;
   isLatest: boolean;
@@ -131,6 +136,7 @@ function TurnBubble({
   latestCart: Cart | null;
   actionsDisabled: boolean;
   onAction: (action: Action, label: string) => void;
+  voiceControl: React.ReactNode;
 }) {
   const showRecommendations =
     isLatest &&
@@ -173,8 +179,11 @@ function TurnBubble({
           <span className="text-xs font-bold tracking-wide text-[var(--color-ink-secondary)] uppercase">
             Twiggy Genie
           </span>
-          {turn.status === "failed" && <Badge tone="error">Failed</Badge>}
-          {turn.status === "unknown" && <Badge tone="saffron">Outcome unknown</Badge>}
+          <div className="flex items-center gap-2">
+            {turn.status === "failed" && <Badge tone="error">Failed</Badge>}
+            {turn.status === "unknown" && <Badge tone="saffron">Outcome unknown</Badge>}
+            {voiceControl}
+          </div>
         </div>
 
         <ToolTraceList traces={turn.traces} />
@@ -415,6 +424,13 @@ export function ChatWorkspace({
     chat.activeTurn !== null;
   const isUncertain = chat.status === "unknown";
   const composerLocked = isBusy || isUncertain;
+  const playback = useVoicePlayback(initialConversationId);
+  const voice = useVoiceInput(transport.transcribeVoice, initialConversationId, composerLocked, (text) => {
+    setDraft((current) => current.trimEnd() ? `${current.trimEnd()} ${text}` : text);
+    setComposerError(null);
+    composerRef.current?.focus();
+  });
+  const voiceBusy = voice.state !== "idle";
   const badge = cartQuantityTurn ? null : statusBadgeFor(chat.status);
   const effectiveCart = chat.latestCart ?? sessionCart;
 
@@ -433,6 +449,8 @@ export function ChatWorkspace({
 
   function startNewChat() {
     if (composerLocked || !controller.startNewConversation()) return;
+    if (voiceBusy) voice.cancel();
+    playback.stop();
     setDraft("");
     setComposerError(null);
     setAnnouncement("New chat ready.");
@@ -442,7 +460,7 @@ export function ChatWorkspace({
   }
 
   async function submitText(textToSend: string) {
-    if (composerLocked) return;
+    if (composerLocked || voiceBusy) return;
     setComposerError(null);
     const result = await controller.sendText(textToSend);
     if (result.ok) {
@@ -568,7 +586,7 @@ export function ChatWorkspace({
                 key={example.text}
                 variant="secondary"
                 size="sm"
-                disabled={composerLocked}
+                disabled={composerLocked || voiceBusy}
                 onClick={() => void submitText(example.text)}
               >
                 {example.label}
@@ -587,6 +605,13 @@ export function ChatWorkspace({
               latestCart={effectiveCart}
               actionsDisabled={composerLocked}
               onAction={(action, label) => void submitAction(action, label)}
+              voiceControl={turn.assistantText && (
+                <ReadAloudButton
+                  speaking={playback.speakingId === turn.localId}
+                  disabled={voiceBusy}
+                  onToggle={() => playback.toggle(turn.localId, turn.assistantText)}
+                />
+              )}
             />
           ))}
 
@@ -633,6 +658,11 @@ export function ChatWorkspace({
             </article>
           )}
           <div ref={transcriptEndRef} />
+          {playback.message && (
+            <p role="status" className="text-xs text-[var(--color-ink-secondary)]">
+              {playback.message}
+            </p>
+          )}
         </section>
       )}
 
@@ -691,7 +721,45 @@ export function ChatWorkspace({
             disabled={composerLocked}
             hint="Press Enter to send, Shift+Enter for a new line. Max 2,000 characters."
             {...(composerError ? { error: composerError } : {})}
+            trailingControl={
+              transport.transcribeVoice && (
+                <IconButton
+                  variant="secondary"
+                  className="shrink-0"
+                  aria-describedby="chat-voice-status"
+                  label={voice.state === "recording" ? "Stop recording" : "Record voice message"}
+                  disabled={composerLocked || !voice.supported ||
+                    voice.state === "requesting" || voice.state === "transcribing"}
+                  onClick={() => {
+                    if (voice.state === "recording") voice.stop();
+                    else {
+                      playback.stop();
+                      void voice.start();
+                    }
+                  }}
+                >
+                  <VoiceIcon kind={voice.state === "recording" ? "stop" : "microphone"} />
+                </IconButton>
+              )
+            }
           />
+
+          {transport.transcribeVoice && (
+            <div className="flex items-center justify-between gap-2">
+              <p id="chat-voice-status" role="status" className="min-w-0 text-xs text-[var(--color-ink-secondary)]">
+                {!voice.supported ? "Voice recording is unavailable in this browser."
+                  : voice.state === "requesting" ? "Waiting for microphone permission…"
+                  : voice.state === "recording" ? `Recording… up to ${voiceFormat.maxSeconds} seconds.`
+                  : voice.state === "transcribing" ? "Transcribing…"
+                  : voice.message || "Voice clips are sent to Groq for transcription."}
+              </p>
+              {voiceBusy && (
+                <Button variant="ghost" size="sm" className="min-h-11 shrink-0" onClick={voice.cancel}>
+                  Cancel voice
+                </Button>
+              )}
+            </div>
+          )}
 
           <div className="flex flex-wrap items-center justify-between gap-2">
             <span className="tabular-price text-xs text-[var(--color-ink-muted)]">
@@ -704,7 +772,7 @@ export function ChatWorkspace({
               <Button
                 type="submit"
                 variant="primary"
-                disabled={composerLocked || trimmedLength === 0}
+                disabled={composerLocked || voiceBusy || trimmedLength === 0}
                 loading={isBusy}
                 loadingLabel={
                   chat.status === "recovering" ? "Recovering…" : "Waiting for Genie…"

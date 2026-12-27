@@ -24,6 +24,7 @@ import {
   StatusEvent,
 } from "./http";
 import { TurnInput, Frame, Conversation, Lookup } from "./chat";
+import type { VoiceTranscript } from "./voice";
 
 // The positional arguments are the canonical client values before URL encoding.
 // Signals are local cancellation handles, never serialized.
@@ -64,7 +65,10 @@ export type TwiggyTransport = {
   [K in Operation]: (
     ...args: [...Args<K>, signal?: AbortSignal]
   ) => K extends "turn" | "events" ? AsyncIterable<Result<K>> : Promise<Result<K>>;
-} & { onSession(listener: (session: Session) => void): () => void };
+} & {
+  onSession(listener: (session: Session) => void): () => void;
+  transcribeVoice?(audio: Blob, signal?: AbortSignal): Promise<VoiceTranscript>;
+};
 
 const empty = z.strictObject({});
 const idParam = z.strictObject({ id: Id });

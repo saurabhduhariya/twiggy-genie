@@ -5,6 +5,7 @@ import {
   operations,
   type TwiggyTransport,
 } from "@twiggy/contracts";
+import { voiceFormat, VoiceTranscript } from "@twiggy/contracts/voice";
 import { createBrowserAuth, type PublicAuthConfig } from "./auth";
 import { decodeEvents } from "./sse";
 
@@ -12,6 +13,7 @@ type Validator<T> = { parse(value: unknown): T };
 type Payload = {
   method?: "GET" | "POST" | "PUT" | "DELETE";
   body?: unknown;
+  audio?: Blob;
   headers?: HeadersInit;
 };
 const invalid = () => ({ kind: "invalid_response" }) as const;
@@ -41,7 +43,7 @@ export function createRealTransport(config: PublicAuthConfig): TwiggyTransport {
 
   async function request(path: string, options: Payload, signal?: AbortSignal, stream = false) {
     const access = await auth.access(signal);
-    const deadline = stream ? 0 : 12000;
+    const deadline = stream ? 0 : options.audio ? 25_000 : 12_000;
     const scoped = deadline
       ? AbortSignal.any([access.signal, AbortSignal.timeout(deadline)])
       : access.signal;
@@ -49,6 +51,7 @@ export function createRealTransport(config: PublicAuthConfig): TwiggyTransport {
     headers.set("Authorization", `Bearer ${access.token}`);
     headers.set("Accept", stream ? "text/event-stream" : "application/json");
     if (options.body !== undefined) headers.set("Content-Type", "application/json");
+    if (options.audio) headers.set("Content-Type", voiceFormat.contentType);
     const init: RequestInit = {
       method: options.method ?? "GET",
       headers,
@@ -58,7 +61,7 @@ export function createRealTransport(config: PublicAuthConfig): TwiggyTransport {
       referrerPolicy: "same-origin",
       cache: "no-store",
       credentials: "omit",
-      ...(options.body === undefined ? {} : { body: JSON.stringify(options.body) }),
+      body: options.audio ?? (options.body === undefined ? null : JSON.stringify(options.body)),
     };
     const response = await fetch(`/api${path}`, init).catch(() => {
       throw {
@@ -157,6 +160,9 @@ export function createRealTransport(config: PublicAuthConfig): TwiggyTransport {
         method: "POST",
         body: { expectedVersion },
       });
+    },
+    transcribeVoice(audio, signal) {
+      return json(VoiceTranscript, voiceFormat.path, signal, { method: "POST", audio });
     },
     async *turn(input, signal) {
       const [body] = parse(operations.turn.args, [input]);

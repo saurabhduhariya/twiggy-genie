@@ -41,6 +41,14 @@ POST /tokens | W {} | {id,token,expiresAt} | fresh external grant once per call,
 GET /tokens | W none | {tokens:[{id,expiresAt}]} | active metadata only
 DELETE /tokens/:id | W token UUID | 204 | revoke own, repeat 204 for owned revoked token
 
+## Voice transcription
+
+`POST /api/voice/transcriptions` requires a registered W bearer and exactly one allowed `Origin`. Send the recording directly as `audio/wav` with a canonical PCM header and mono, 16-bit samples at 16 kHz. The maximum is 30 seconds and 960,044 bytes. The endpoint accepts no query fields, compressed request encoding, or alternate audio formats. It returns `{text}` with a trimmed transcript of 1 to 2,000 characters and `Cache-Control: no-store`.
+
+The server uses the existing `GROQ_API_KEY` for `whisper-large-v3-turbo` with automatic language detection. Audio is processed in memory and forwarded to Groq. A transcript enters the draft only when it reaches the browser and the user sends it through the existing chat endpoint. The transcription request itself has no chat, cart, or checkout effects.
+
+The single server process allows 3 provider attempts per account per rolling minute and 20 per rolling day, with an overall allowance of 8 per minute and 80 per day. It handles up to 4 simultaneous voice uploads or transcriptions. Attempts that reach Groq count toward the limits, including upstream failures or cancellations. Errors include 400 for invalid WAV or query parameters, 401/403 for credentials or Origin, 413 for body size, 415 for media type or encoding, 422 for an empty transcript, 429 for limits, and 503 when transcription is unavailable.
+
 ## Shared policy pipeline
 
 1. Load profile, active address and request constraints under owner context. Missing setup → PROFILE_REQUIRED. Explicit city must equal active city. SQL parameterize exact city/cuisine and normalized literal name substring (escape wildcards), exact merchant for named orders. Filter by structured flags, price, ratings and bounds on the same dish row. No prose. Search independent alternatives for a new cart using quantity × price and effective limits, label them as standalone. Genie checks remaining budget and same restaurant for additions. Never imply standalone candidates fit an existing cart.

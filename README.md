@@ -230,3 +230,9 @@ Expect `{"status":"ok"}` and `{"status":"ready"}`. The compiled process serves t
 For loopback integration, seed the marked disposable database and install Playwright Chromium, then run `pnpm test:e2e`. This suite starts its own Express process on port 3201, builds a separate production bundle in a temporary directory, and uses controlled Auth and model responses with the real MCP transport, database and simulator.
 
 A separate live Auth check uses the already-verified test account supplied by the operator. Set `SUPABASE_TEST_EMAIL` and `SUPABASE_TEST_PASSWORD` in an ignored local `.env.auth-live`, configure the authorized project in `.env`, and run `pnpm smoke:auth:live --authorized-account`. Commerce evidence stays in the disposable database. The check signs out and verifies revocation of the refresh token it created.
+
+### Voice ordering
+
+In signed-in Genie chat, select the microphone and allow browser access. Speak in English, Hindi, or Hinglish for up to 30 seconds, then stop or let the timer end the recording. Review and edit the transcript in the composer before selecting **Send message**. **Cancel voice** discards the current clip or cancels a pending transcription. The speaker button reads a Genie response with an installed browser voice, and the same button stops playback.
+
+Voice input uses the existing server-side `GROQ_API_KEY` within Groq’s free-plan limits. Use HTTPS or loopback for microphone access. Twiggy Genie processes audio in memory and sends it to Groq for transcription. Provider-side zero retention depends on the account’s Zero Data Retention setting. [Endpoint and quotas](docs/04-COMMERCE-API.md#voice-transcription) · [Groq data controls](https://console.groq.com/docs/your-data)

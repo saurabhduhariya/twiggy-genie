@@ -917,3 +917,15 @@ Full `pnpm test:e2e` passed eight of nine tests. The high-value tracking test re
 Local presentation fix on `a106441f7e61cb7bf76b88ea9d62e86ab903ef7e`. MCP Access uses the shared button styles for grant creation, copying the one-time token, and both revoke actions. The create button has a teal background and the confirmation button has a red background, both with white text. The existing 360 px [grant browser regression](../tests/browser/orders-mcp.spec.ts) now checks the computed foreground and background colors of both buttons.
 
 The web build, lint on the two changed TypeScript files, `git diff --check`, and the single MCP grant mock browser test passed. The loopback app served the rebuilt web bundle. Broader suites remain outside this focused verification.
+
+### Voice ordering bonus
+
+Local implementation on `1fac2054c1a90e10a2c8f09e4115637e02342a8f`. Signed-in Genie chat records up to 30 seconds, inserts the transcript into the editable draft, and sends it only through the existing chat form. The transcription route validates the WAV sample count, upload size, Origin, and registered bearer before forwarding audio to Groq. Rate limits apply by account and across the single server process. Audio stays in memory during processing. Assistant messages can be read using a local browser voice, with a stop control and feedback when a voice is unavailable. [Voice contract](04-COMMERCE-API.md#voice-transcription)
+
+On Node 24.24.0 and pnpm 12.30.1, `pnpm typecheck`, `pnpm build`, and `pnpm exec vitest run tests/api/voice.test.ts` passed. The 12 focused tests use a loopback HTTP listener with stubbed Auth, database access, and Groq. They cover authentication, Host and Origin, size and WAV validation, per-account and overall limits, provider error sanitization, and cancellation. The first loopback run needed sandbox permission. The initial invalid Host assertion used Fetch, which supplied the loopback Host, so the final test writes that header directly over HTTP.
+
+Browser acceptance and live English, Hindi, and Hinglish transcription remain for the owner’s manual test. No full regression, live evaluation, or deployment was run. Phase 07 and bonus acceptance remain open.
+
+The composer now places the microphone against the lower right of the text box. Recording status and Cancel have a row below the field, with Send message in the separate action row. The owner reported voice ordering working before the layout change. [Browser contract](parallel/FRONTEND-HANDOFF-CONTRACT.md)
+
+`pnpm typecheck` and `pnpm build` passed. Focused local Chromium checks with a simulated microphone passed at 320, 390, and 1,280 px. The 320 px touch check confirmed that the composer clears the fixed cart bar and Send message responds to a trial tap after cancellation. No live provider calls or deployment.

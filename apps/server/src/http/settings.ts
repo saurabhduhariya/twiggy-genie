@@ -42,6 +42,9 @@ import {
   Version,
 } from "./contracts.ts";
 import { errorHandler, forbidden, HttpError, unauthorized, unavailable } from "./errors.ts";
+import { voiceFormat } from "@twiggy/contracts/voice";
+import { voiceRoute } from "./voice.ts";
+import type { groqTranscriber } from "./voice.ts";
 
 const empty = z.strictObject({});
 const versionQuery = z.strictObject({
@@ -75,6 +78,7 @@ export interface SettingsConfig {
   allowInternalMcp?: boolean;
   allowedOrigins?: readonly string[];
   chat?: ChatRoutes;
+  transcribeVoice?: ReturnType<typeof groqTranscriber>;
 }
 
 function originValue(value: string): string {
@@ -93,12 +97,18 @@ function originValue(value: string): string {
   }
 }
 
+function isVoiceUpload(req: Request) {
+  return req.method === "POST" && req.path === voiceFormat.path;
+}
+
 export function settingsRouter(
   pool: Pool | undefined,
   config: SettingsConfig,
   streams: OrderStreams,
 ) {
   const router = express.Router();
+  const voice = express.Router({ caseSensitive: true, strict: true });
+  voice.post(voiceFormat.path, voiceRoute(config.transcribeVoice));
   const publicOrigin = config.publicOrigin ? originValue(config.publicOrigin) : undefined;
   const origins = new Set([
     ...(config.allowedOrigins ?? []).map(originValue),
@@ -132,6 +142,11 @@ export function settingsRouter(
       return;
     }
     const origin = req.get("Origin");
+    const voiceUpload = isVoiceUpload(req);
+    if (voiceUpload && (!origin || req.headersDistinct.origin?.length !== 1)) {
+      next(forbidden());
+      return;
+    }
     if (origin) {
       if (
         !origins.has(origin) &&
@@ -151,7 +166,7 @@ export function settingsRouter(
         return;
       }
     }
-    if (["POST", "PUT", "PATCH"].includes(req.method) && !req.is("application/json")) {
+    if (!voiceUpload && ["POST", "PUT", "PATCH"].includes(req.method) && !req.is("application/json")) {
       next(new HttpError(415, "INVALID_REQUEST", "Expected application/json"));
       return;
     }
@@ -181,7 +196,10 @@ export function settingsRouter(
       res.status(200).json(await mintEvaluationToken(pool, profile));
     },
   );
-  router.use(json);
+  router.use((req, res, next) => {
+    if (isVoiceUpload(req)) next();
+    else json(req, res, next);
+  });
   router.use(async (req, res, next) => {
     if (!pool) throw unavailable();
     const headers = req.headersDistinct.authorization;
@@ -206,6 +224,7 @@ export function settingsRouter(
     next();
   });
 
+  router.use(voice);
   if (config.chat) router.use("/chat", config.chat.router);
 
   function route(

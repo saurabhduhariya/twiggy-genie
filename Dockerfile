@@ -34,7 +34,7 @@ COPY --from=production-dependencies /app/packages/contracts/node_modules/ packag
 COPY package.json ./
 COPY apps/server/package.json apps/server/
 COPY packages/contracts/package.json packages/contracts/
-COPY packages/contracts/src/index.ts packages/contracts/src/common.ts packages/contracts/src/chat.ts packages/contracts/src/http.ts packages/contracts/src/mcp.ts packages/contracts/src/
+COPY packages/contracts/src/index.ts packages/contracts/src/common.ts packages/contracts/src/chat.ts packages/contracts/src/http.ts packages/contracts/src/mcp.ts packages/contracts/src/voice.ts packages/contracts/src/
 COPY packages/catalogue/src/cuisines.json packages/catalogue/src/
 COPY db/migrations/ db/migrations/
 COPY --from=build /app/apps/server/dist/ apps/server/dist/

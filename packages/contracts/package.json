@@ -6,6 +6,7 @@
   "exports": {
     ".": "./src/index.ts",
     "./browser": "./src/index.ts",
+    "./voice": "./src/voice.ts",
     "./port": "./src/port.ts",
     "./fixtures": "./src/fixtures/index.ts"
   },

@@ -4,6 +4,7 @@ import { serveWeb } from "./http/web.ts";
 import { createGenie } from "./genie/controller.ts";
 import { productionProviderFromEnv } from "./genie/provider.ts";
 import { createChatRoutes } from "./http/chat.ts";
+import { groqTranscriber } from "./http/voice.ts";
 import { mcpRouter } from "./mcp/transport.ts";
 import { createPool, databaseUrl } from "./db/pool.ts";
 import type { Pool } from "./db/pool.ts";
@@ -76,6 +77,8 @@ if (import.meta.main) {
   if (process.env.PUBLIC_ORIGIN) settings.publicOrigin = process.env.PUBLIC_ORIGIN;
   if (process.env.ALLOWED_ORIGINS)
     settings.allowedOrigins = process.env.ALLOWED_ORIGINS.split(",").map((value) => value.trim());
+  if (process.env.GROQ_API_KEY?.trim())
+    settings.transcribeVoice = groqTranscriber(process.env.GROQ_API_KEY.trim());
   if (pool && (process.env.MODEL_PROVIDER || process.env.CHAT_MODEL_ORDER !== undefined)) {
     if (!process.env.MCP_URL) throw new Error("Genie requires MCP_URL");
     const provider = productionProviderFromEnv(pool, process.env);
