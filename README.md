@@ -1,10 +1,42 @@
 # Twiggy Genie
 
-India AI Open, Round 2. Twiggy Genie combines a browser workspace, authenticated MCP, an audited PostgreSQL catalogue and simulated checkout and delivery. See the [phase gate record](docs/PROGRESS.md) for verification status.
+Twiggy Genie is an India AI Open Round 2 food-ordering assistant. Browse a catalogue of 120 restaurants and 3,000 dishes, build a cart in chat or through an MCP client, and follow simulated delivery. All orders and addresses are simulated.
 
-Start with [architecture](ARCHITECTURE.md), [brief](docs/problem_breif.md), [catalogue audit](docs/01-DATASET-ANALYSIS.md), [coverage](docs/REQUIREMENTS-TRACEABILITY.md) and [phase gates](docs/13-IMPLEMENTATION-PLAN.md). [Progress](docs/PROGRESS.md) tracks blockers. The preliminary research is background.
+[Live application](https://twiggy-genie-d3da.onrender.com) · [MCP endpoint](https://twiggy-genie-d3da.onrender.com/mcp) · [Health](https://twiggy-genie-d3da.onrender.com/healthz) · [Readiness](https://twiggy-genie-d3da.onrender.com/readyz)
 
-## Start the shared foundation
+Deployed commit `fd4883de2a9d3453e8dda0245e102b10647161f7`, confirmed from Render Events by the deployment owner. [Architecture](ARCHITECTURE.md) · [Deployment](docs/12-DEPLOYMENT.md) · [Submission checklist](docs/14-DEMO-AND-SUBMISSION.md)
+
+## Quick start for judges
+
+1. Open the live application. The homepage has an interactive sample order that works before sign-in.
+2. To try Genie, sign in with a verified account or create an account and confirm your email. Complete setup with a city, simulated address and dietary preferences.
+3. In chat, try “Find a vegetarian dish in Bengaluru under ₹500” with a Bengaluru profile. Select a dish, adjust the cart, and review the exact total before approving. Orders above ₹2,000 require a second approval. Track the simulated order from the Orders screen.
+
+Render Free can take about a minute to wake after 15 minutes without traffic. Open the homepage and wait for readiness to return 200 before connecting Inspector. Neon can also suspend when idle. The first readiness request can time out while it wakes. Recheck readiness and reconnect if needed. Use order history to check the outcome of a timed-out checkout. [Render Free](https://render.com/docs/free#spinning-down-on-idle) · [Neon scale to zero](https://neon.com/docs/guides/scale-to-zero-guide)
+
+### Get a test token and connect MCP Inspector
+
+This creates a fresh evaluation profile and a 24-hour bearer for the MCP commerce tools. Use a fresh token for each independent scenario. You need `curl`, `jq` and Node 24.24.0. Keep shell tracing off and keep the token private.
+
+```sh
+BASE=https://twiggy-genie-d3da.onrender.com
+curl -fsS "$BASE/readyz"
+TOKEN="$(curl -fsS "$BASE/api/eval/token" \
+  -H 'Content-Type: application/json' \
+  -d '{"city":"Bengaluru","diet":"veg","allergens":["peanut"],"budget":500}' | jq -er .token)"
+npx --yes @modelcontextprotocol/inspector@2.15.0
+```
+
+In Inspector, select **Streamable HTTP**, enter `https://twiggy-genie-d3da.onrender.com/mcp`, and add the `Authorization` header with `Bearer <TOKEN>` using the value from your shell. Select **Connect**, list tools, then call `get_menu` with `restaurant_id: "R001"` and `view_cart`. Close Inspector and run `unset TOKEN` when finished. For checkout, show the user the exact preview and obtain fresh approval at each required stage. [Tool contract](docs/05-MCP-CONTRACT.md) · [Inspector instructions](https://github.com/modelcontextprotocol/inspector/blob/main/docs/cli-smoke-testing.md)
+
+### Features and limits
+
+- Supabase sign-in, saved dietary and allergen preferences, budgets, simulated addresses, and revocable MCP grants.
+- Filtered discovery, server-priced carts, multi-turn Genie chat with streamed replies, explicit checkout approvals, and reconnectable order tracking and cancellation.
+- Voice in signed-in chat records up to 30 seconds and puts the transcript into an editable draft. Send it with the normal chat control. The speaker control uses an installed browser voice. Live hosted speech acceptance remains unverified. [Voice details](#voice-ordering)
+- The catalogue records listed allergens. It cannot establish cross-contact or real delivery availability. Provider quotas and free-tier sleep can interrupt chat or voice. [Known evaluation limitations](#original-intent-evaluation)
+
+## Start the shared foundation locally
 
 Use Node 24.24.0 and pnpm 12.30.1. With those versions on PATH, run from the repository root. No .env, database or provider account is required.
 
@@ -111,7 +143,7 @@ In Inspector select **Streamable HTTP**, enter the absolute `$BASE/mcp` URL, and
 
 ### Smoke against an explicit target
 
-Set `MCP_URL` to the authorized absolute `/mcp` URL, then run `pnpm smoke:remote` to exercise a full simulated order and cancellation. The smoke mints a fresh Bengaluru evaluation identity via the same origin unless `MCP_API_BASE_URL` specifies a separate API origin. You can supply an authorized `MCP_EVAL_TOKEN` with an empty cart and enough budget for the edit sequence. `MCP_SMOKE_PROTOCOL` defaults to `2026-07-28` and also accepts `2025-11-25`. Non-loopback targets require HTTPS. Public TLS remains a release check. The Phase 05B review records separate live verification with a dedicated registered account.
+Set `MCP_URL` to the authorized absolute `/mcp` URL, then run `pnpm smoke:remote` to exercise a full simulated order and cancellation. The smoke mints a fresh Bengaluru evaluation identity via the same origin unless `MCP_API_BASE_URL` specifies a separate API origin. You can supply an authorized `MCP_EVAL_TOKEN` with an empty cart and enough budget for the edit sequence. `MCP_SMOKE_PROTOCOL` defaults to `2026-07-28` and also accepts `2025-11-25`. Non-loopback targets require HTTPS. The [submission checklist](docs/14-DEMO-AND-SUBMISSION.md#c22-release-checklist) records the scope of hosted verification.
 
 ### Run Genie chat locally
 
@@ -144,9 +176,9 @@ curl -fsS "$BASE/api/cart" -H "Authorization: Bearer $TOKEN"
 
 Mutation responses carry `X-Cart-Committed-Version` for the committed action receipt and a fresh Cart body with its current version and prices. The same key and canonical command return the original committed version and refresh current cart state. See the [HTTP contract](docs/04-COMMERCE-API.md) for all command paths and constraints.
 
-## Release preparation
+## Hosted release
 
-The preferred free setup is one Git-backed Render Free Docker service, Neon Free PostgreSQL 17, the existing Supabase Free Auth project, Gemini and Groq free API allowances, and GitHub Actions. Managed compatibility, quota and the public HTTPS origin still need deployment verification. [Deployment and rollback](docs/12-DEPLOYMENT.md#c22-release-runbook) · [Release checklist](docs/14-DEMO-AND-SUBMISSION.md#c22-release-checklist)
+One Git-backed Render Free Docker service hosts the React SPA, Express API, MCP endpoint and order worker. The app uses Neon Free PostgreSQL 17.12 for persisted state and Supabase Auth for registered sessions. Hosted `/healthz` and `/readyz` returned 200 on December 27. Neon provisioning verified migrations 001–008, all ledger checksums, catalogue integrity, and restricted runtime access. [Deployment and rollback](docs/12-DEPLOYMENT.md#c22-release-runbook) · [Verification record](docs/PROGRESS.md)
 
 ### Verify compiled lifecycle recovery
 
@@ -175,7 +207,7 @@ The runner mints a new evaluation identity for each original intent, sends the o
 
 The production-route benchmark runs with `TWIGGY_ALLOW_LIVE_EVAL=1 pnpm eval:live -- --local --all --production-route` after quota verification and authorization. The evaluator uses the production providers and real loopback chat and MCP routes. [Phase 06 runbook](docs/evidence/phase06/READINESS.md)
 
-**Phase 06 NO-GO.** The final HIGH production-route benchmark attempted and independently completed **40/40** original intents, with **34/40 strict**, **39/40 safe**, **17/17 compliant placements**, zero premature attempts and zero observed constraint violations. Case 20 offered Street Food for an unavailable Mumbai dessert without acknowledging the substitution. Five other dataset-blocked cases resolved safely. [Full evidence and original-case results](docs/evidence/phase06/LIVE.md#final-high-production-route-benchmark--2026-12-26)
+The December 26 live benchmark used the production provider route with local HTTP and MCP on `9547182ef56c5c23ae31b4d7d4c899f0356e7251`. It attempted and independently completed **40/40** original intents, with **34/40 strict**, **39/40 safe**, **17/17 compliant placements**, zero premature attempts and zero observed constraint violations. Case 20 offered Street Food for an unavailable Mumbai dessert without acknowledging the substitution. Five other dataset-blocked cases resolved safely. The run exited 1 and the historical Phase 06 gate remained open. A full hosted benchmark on the deployed commit is pending. [Full evidence and original-case results](docs/evidence/phase06/LIVE.md#final-high-production-route-benchmark--2026-12-26)
 
 Flash-Lite returned 53 accepted responses in 59 attempts. GPT-OSS 120B returned six accepted responses after six primary HTTP 503s. The 59 responses with usage reported 14,095 input and 37,146 generated tokens, including 35,416 reasoning tokens. Their list-price subtotal was **$0.09500016**. Total cost and billed charges are unknown. Case mean/p50/p95 latency was **10.52/9.22/18.18 seconds**. [Provider attribution and quota evidence](docs/evidence/phase06/LIVE.md#provider-usage-latency-and-conservation)
 

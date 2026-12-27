@@ -1,35 +1,36 @@
 # Release rehearsal
 
-1. Verify authenticated GitHub repository metadata (REST GET /repos/saurabhduhariya/twiggy-genie or gh repo view with createdAt,visibility). Record UTC created_at, organizer unlock source and UTC time, require strictly later. Check anonymous clone and public visibility. Local timestamps, ZIP dates and commit dates do not prove eligibility. Obtain permission before publishing or changing repository. Confirm dataset redistribution terms, exclude secrets, traces and private notes as required.
-2. Confirm clean lockfile install, migrations, seed checksum and CI at release SHA. Replace planning status with actual setup, public URLs, supported client version, limitations, measured README results and report links. Check provider quota and DB awake before walkthrough. Keep live credentials out of recordings.
-3. From separate network mint two E tokens, connect Inspector with header, inspect schemas, R001 menu, D0001 add, view and preview. Demonstrate cross-owner denial, stale preview after edit, valid fresh approval and replay rejection. Track and cancel before cutoff. Show closed merchant refusal. Verify all eight names.
-4. Sign up or use verified demo account. Show ambiguous opening, then #1, actual tool calls, budget, ETA and summary. Use a separate funded cart to make two, swap to milder verified candidate, decline and re-preview. Exercise D0001 ×6 with ₹3000 cap and two independent yes events. Show injected R007 cannot exclude competitors. Watch delivery stream after refresh. Demo only verified extras.
-5. Explain why DB-bound single-use preview and UI event checks survive hallucination, where external trust remains, how target uniqueness determines asking, and one real failing case with before/after reports and regression. If provider fails show actual MCP path and disclose outage. Do not pass a recording off as live.
+[Live application](https://twiggy-genie-d3da.onrender.com) · [MCP endpoint](https://twiggy-genie-d3da.onrender.com/mcp) · [Judge quick start](../README.md#quick-start-for-judges)
 
-NO-GO for submission if eligibility, access, mandatory tests, README evidence, confirmation safety or live endpoint fails. Preserve failures and remediate before rescheduling.
+1. Check `/readyz` and allow for a free-tier cold start. Keep tokens and credentials out of recordings.
+2. Use a fresh test token and connect Inspector. Show the schemas, the R001 menu and the empty cart. For an approved ordering rehearsal, add D0001, inspect the preview, ask for approval, place the order, and track or cancel it before the cancellation cutoff.
+3. Use a verified browser account for streamed Genie chat, a cart edit, review, approval, and order tracking after refresh. Use a separate funded cart to demonstrate the two distinct approvals for D0001 ×6 with a ₹3,000 cap. Voice can be shown after an actual microphone and read-aloud check in the judge's browser.
+4. Explain why the single-use confirmation lives in the database, when the agent asks instead of acting, and what happened in evaluation case 20. Show the original failed result and the separate regression evidence. [Case evidence](evidence/phase06/LIVE.md#measured-result) · [Correction](evidence/phase07/C22.md)
 
 ## C22 release checklist
 
-The owner authorized C22 preparation while Phase 06 remains NO-GO. The historical 40-intent benchmark remains the acceptance record. Complete the following gates before publication, deployment or submission.
+Render Events, as confirmed by the deployment owner, identifies `fd4883de2a9d3453e8dda0245e102b10647161f7` as the live commit. All three GitHub Actions jobs passed on that SHA. This checklist records December 27 checks and the remaining submission requirements. [Deployment record](12-DEPLOYMENT.md#current-deployment) · [GitHub Actions](https://github.com/saurabhduhariya/twiggy-genie/actions/runs/52086766180)
 
-| Requirement | Evidence at preparation | Owner action before submission |
+| Requirement | Current evidence | Remaining action |
 | --- | --- | --- |
-| Created after challenge unlock | Authenticated repository metadata reports creation at **2026-12-21 14:19:22 UTC** (19:49:22 IST). AccioJob gives December 21 as the unlock date without the clock time for this brief. [Organizer rules](https://acciojob.com/aiopen/rules) | Obtain the exact unlock time from the organizer's portal or notice. Verify that repository creation is strictly later. If it is ineligible, obtain organizer guidance. |
-| Dataset redistribution | The supplied brief links the ZIP and authorizes challenge use. The supplied files do not state redistribution terms. | Confirm permission to include the supplied ZIP and extracted data in a public repository or distribute them separately. Keep the original archive and IDs intact. |
-| Public repository and anonymous clone | GitHub reports private visibility. Anonymous repository API returned 404. | Approve and perform visibility change only after verifying eligibility and rights. From a fresh environment with credential lookup and prompting disabled, run `GIT_TERMINAL_PROMPT=0 git -c credential.helper= ls-remote https://github.com/saurabhduhariya/twiggy-genie.git`, then clone and verify README, ARCHITECTURE, lockfile and published SHA. |
-| README and architecture | Both are tracked, with the token recipe, model attribution, limits and hosting runbook. | Add the final public HTTPS origin and exact release SHA after the authorized deploy. |
-| Evaluation and reproducibility | Original data, oracle and live evidence remain frozen. The case 20 correction has separate offline evidence. | Authorize the release-build live evaluation, confirm quota and scoped evidence access, then publish the measured report with any failures. |
-| Public HTTPS MCP | Local SDK and Inspector coverage exists. Public URL and TLS evidence are pending. | Approve and deploy the verified commit on Render Free, register the canonical origin, then complete the external steps below. |
-| Test-token contract | `POST /api/eval/token` returns one fresh evaluator bearer scoped to the supplied profile. | Enable evaluator minting on the approved judging instance and exercise it anonymously from a different network. |
-| Judging and demo | The [rehearsal above](#release-rehearsal) and the deployment and recovery steps are ready for review. | Approve use of verified test accounts, SMTP, providers and resources. Rehearse browser, Inspector, restart and rollback without exposing keys. |
+| Created after challenge unlock | GitHub authenticated metadata reports **December 21, 2026 at 14:19:22 UTC** (19:49:22 IST). The published rules give the unlock date of December 21. [Organizer rules](https://acciojob.com/aiopen/rules) | Confirm the exact unlock time in the candidate portal or organizer notice and compare it with the repository timestamp. |
+| Submission window | Published rules show **December 26, 2026 at 11:59 p.m. IST**. The owner reported December 27 as their deadline. The rules also require keeping the live link available through January 31. [Organizer rules](https://acciojob.com/aiopen/rules) | Confirm the candidate-portal deadline or extension before submission. |
+| Dataset redistribution | The brief supplies the ZIP for challenge use. The supplied files have no explicit public redistribution terms. | Confirm permission for the ZIP and extracted data before making the repository public. Preserve the original archive and IDs. |
+| Public GitHub repository | Authenticated GitHub metadata reports private visibility. Anonymous repository API returned 404. Secret scans found no candidates in the scanned tree and Git history. [Audit record](PROGRESS.md#hosted-deployment-and-submission-review--2026-12-27) | After eligibility, rights and publishing approval, enable public access and verify an anonymous clone. |
+| README and architecture | Judge quick start, exact deployed SHA, live URLs, token flow, voice, evaluation result and caveats are documented. | Ready for the submission materials. |
+| Live HTTP and DB | Homepage, health and readiness returned 200. Neon Free PostgreSQL 17.12 passed catalogue and ledger verification. The private backup restored locally. | Check readiness before judging. A first probe can fail during a cold wake. |
+| Test token and public MCP | Anonymous token mint returned 200. Missing MCP bearer returned 401. Inspector 2.15.0 discovered 12 tools including all eight required tools, read R001's 25 dishes, and confirmed an empty cart on both supported protocol versions. | Focused read checks passed. A hosted checkout and cancellation rehearsal remains open. |
+| Evaluation and reproducibility | Historical scripted result **34/40 strict, 40/40 safe**. Historical live benchmark **40/40 completed, 34/40 strict, 39/40 safe**. Case 20's correction has separate offline evidence. [Historical live report](evidence/phase06/LIVE.md#final-high-production-route-benchmark--2026-12-26) | A full live evaluation of the exact deployed build remains unverified. The original result and failure stand. |
+| Hosted walkthrough | Public ingress and read-only MCP are verified. | Registered sign-in and browser ordering, live voice, SSE reconnect, and hosted restart and rollback acceptance remain unverified in this review. |
 
-The public rules list **December 26 at 11:59 p.m. IST** as the Round 2 submission deadline and require the live link to stay available through January 31. The owner’s December 27 deadline is one day later, so confirm the candidate-portal deadline and exact unlock time. The owner approved the integration merge. Provisioning, changing repository visibility, deploying and submission still require separate authorization. Hosted CI covers code and packaging. [Organizer rules](https://acciojob.com/aiopen/rules)
+Public submission remains blocked by repository access and unresolved organizer or dataset permissions. The historical Phase 06 acceptance result remains open. [Challenge brief](problem_breif.md#github-repository)
 
 ### External Inspector and end-to-end procedure
 
-Set `BASE` to the approved bare HTTPS URL. Use a separate network and a fresh shell. Readiness should be 200 and an unauthenticated request to /mcp should be 401. Run the two official SDK journeys on fresh evaluation actors.
+Use a separate network and a fresh shell. Readiness should be 200 and an unauthenticated request to `/mcp` should be 401. The optional SDK commands place and cancel simulated orders. Run them only for an authorized hosted checkout rehearsal, with fresh evaluation actors.
 
 ```sh
+BASE=https://twiggy-genie-d3da.onrender.com
 curl -fsS "$BASE/healthz"
 curl -fsS "$BASE/readyz"
 curl -s -o /dev/null -w '%{http_code}\n' "$BASE/mcp"

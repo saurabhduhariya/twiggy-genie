@@ -1,5 +1,22 @@
 # Build and operations
 
+## Current deployment
+
+Twiggy Genie is live on one Git-backed Render Free Docker web service. The deployment owner confirmed commit `fd4883de2a9d3453e8dda0245e102b10647161f7` from Render Events. The foundation, database and Compose verification jobs passed on that commit. [GitHub Actions](https://github.com/saurabhduhariya/twiggy-genie/actions/runs/52086766180)
+
+| Surface | URL | December 27 verification |
+| --- | --- | --- |
+| Web | [Application](https://twiggy-genie-d3da.onrender.com) | HTTP 200, Twiggy Genie homepage |
+| Health | [Liveness](https://twiggy-genie-d3da.onrender.com/healthz) | HTTP 200, `ok` |
+| Readiness | [Database readiness](https://twiggy-genie-d3da.onrender.com/readyz) | HTTP 200, `ready` |
+| MCP | [Streamable HTTP endpoint](https://twiggy-genie-d3da.onrender.com/mcp) | HTTP 401 and a bearer challenge without credentials |
+
+The anonymous `POST /api/eval/token` test returned HTTP 200. Inspector 2.15.0 authenticated on both supported protocol versions, listed 12 tools, read the 25-dish R001 menu, and found a fresh empty cart. Hosted checkout, registered browser chat and voice, SSE reconnect, and restart or rollback acceptance were outside this focused check. [Judge instructions](../README.md#get-a-test-token-and-connect-mcp-inspector)
+
+Neon Free PostgreSQL 17.12 serves `twiggy_release` on a direct verified-TLS connection. Migrations 001–008, all eight ledger checksums, runtime permissions, and the catalogue of 120 restaurants and 3,000 dishes were verified. The encrypted post-seed backup restored into isolated PostgreSQL 17.12 and passed catalogue and ledger checks. [Provisioning record](PROGRESS.md#neon-production-database-provisioning--2026-12-27)
+
+For a judging session, open the web URL and wait for `/readyz` to return 200 before opening chat or connecting Inspector. Render Free spins down after 15 minutes without inbound traffic and typically takes about a minute to wake. Neon Free can suspend after five idle minutes. An operator-side probe of a suspended Neon compute hit the app's one-second connection timeout and passed once the compute woke. The public HTTP 200 observations do not establish cold-start timing. Check an uncertain checkout through order state before trying another action. [Render Free](https://render.com/docs/free#spinning-down-on-idle) · [Neon scale to zero](https://neon.com/docs/guides/scale-to-zero-guide)
+
 ```mermaid
 flowchart LR
   Clients -->|TLS| Edge[Public HTTPS ingress]
@@ -12,14 +29,9 @@ flowchart LR
   Image -->|approved release| App
 ```
 
-## Dependency baseline checked 2026-12-21
+## Release toolchain
 
-Exact planning pins from public npm package metadata and [Node LTS](https://nodejs.org/en/download). Engine/peer ranges intersect on Node 24.24.0, including Inspector ≥24.22.1 on 24.x, Vite ≥22.12 on newer Node, Vitest 24.x, Express 5 and Zod 4. No installation, resolution, security audit or runtime compatibility test yet. Recheck advisories, peer install, typecheck and freeze lock before coding features.
-
-* pnpm 12.30.1, typescript 7.1.2, express 5.3.0, pg 8.23.1, @supabase/supabase-js 2.121.0, zod 4.6.7. SQL migrations via pg and checksum ledger. [Transactions require one client](https://node-postgres.com/features/transactions).
-* react and react-dom 19.3.1, vite 8.4.5, @vitejs/plugin-react 6.3.1, tailwindcss and @tailwindcss/vite 4.3.5. [Static build](https://vite.dev/guide/build), [CSS plugin](https://tailwindcss.com/docs/installation/using-vite). No SSR need. Use semantic controls and local components. Avoid second deploy and unnecessary UI CLI.
-* [Official SDK](https://github.com/modelcontextprotocol/typescript-sdk) @modelcontextprotocol/server and @modelcontextprotocol/client 2.6.0, @modelcontextprotocol/node 2.1.3 and @modelcontextprotocol/express 2.0.3 (server ^2.6.0). @modelcontextprotocol/inspector 2.20.0 dev only. Stable v2 supports [both eras](https://github.com/modelcontextprotocol/typescript-sdk/blob/main/docs/protocol-versions.md). Test typed structured results on both before selecting defaults.
-* ai 7.1.16, @ai-sdk/google 4.0.147, @ai-sdk/groq 4.0.100. [AI SDK structured output](https://ai-sdk.dev/docs/ai-sdk-core/overview) for proposals, no autonomous provider tools. Probe schema support first, fall back to validated JSON with same refusal policy. [Vitest](https://vitest.dev/guide/) 5.1.2 and [Playwright](https://playwright.dev/docs/best-practices) @playwright/test 1.66.1. Pin remaining dev types, linter and image digests when creating lock.
+The pinned toolchain is Node 24.24.0 and pnpm 12.30.1. Use the frozen lockfile and the repository-root Dockerfile. Express 5 serves the Vite-built React SPA and the official MCP TypeScript SDK transport. The judge recipe pins Inspector 2.15.0. [Lockfile](../pnpm-lock.yaml) · [Dockerfile](../Dockerfile) · [Judge setup](../README.md#get-a-test-token-and-connect-mcp-inspector)
 
 ## Model and platform checks
 
@@ -29,7 +41,7 @@ Each request atomically reserves model and provider requests and tokens, plus sh
 
 The controlled failover check injected a Gemini 503 at the provider boundary. One genuine Groq GPT-OSS 120B request returned a valid proposal and recorded the expected fallback reason. The probe made zero commerce writes. The local primary benchmark and separate Groq stage are documented in the [Phase 06 evidence](evidence/phase06/LIVE.md).
 
-The preferred release target uses Render Free, Neon Free PostgreSQL 17, the existing Supabase Free Auth project, the existing Gemini and Groq free API allowances, and GitHub with Actions. Check account-level headroom and plan selection before release. [Hosting and network](#hosting-and-network)
+The deployment uses Render Free, Neon Free PostgreSQL 17.12, Supabase Auth and GitHub Actions. The documented model route uses Gemini and Groq. Check remaining provider and hosting allowances before the walkthrough. [Hosting and network](#hosting-and-network)
 
 ## Runtime contract
 
@@ -50,7 +62,7 @@ Migration 008 supports the 68-second production turn lease. Flash-Lite reserves 
 
 ## C22 release runbook
 
-Run hosted steps only after separate approval for deployment and resources. Managed-platform compatibility remains pending.
+Use this runbook for an authorized redeploy or recovery. Dated hosted results are in the [current deployment record](#current-deployment).
 
 ### Hosting and network
 
