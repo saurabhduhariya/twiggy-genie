@@ -1,6 +1,6 @@
 # Acceptance ledger
 
-Paths relative to apps/server/src unless specified. Scores per area, never added twice. All rows planned. [Tests](11-TESTING-STRATEGY.md) and [phase gates](13-IMPLEMENTATION-PLAN.md) define evidence.
+Paths are relative to `apps/server/src` unless specified. Point totals apply per area. This matrix defines acceptance conditions. [Test strategy](11-TESTING-STRATEGY.md) · [Observed verification](PROGRESS.md)
 
 ID | Interpretation | Owner and planned module | Approach | Verification and pass condition | Failure risk | Points
 ---|---|---|---|---|---|---

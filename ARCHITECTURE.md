@@ -12,7 +12,7 @@ One TypeScript service on Render Free serves the compiled React SPA, Express RES
 |How do users interact?|[Controller](docs/07-AGENT-DESIGN.md), [events](docs/08-ORDER-LIFECYCLE.md), [UI](docs/09-FRONTEND-DESIGN.md)|
 |What counts as proof?|[Runner](docs/10-EVALUATION-STRATEGY.md), [tests](docs/11-TESTING-STRATEGY.md), [operations](docs/12-DEPLOYMENT.md), [walkthrough](docs/14-DEMO-AND-SUBMISSION.md)|
 
-Implementation history and verification are in the [progress record](docs/PROGRESS.md).
+The [verification summary](docs/PROGRESS.md) records deployed checks, evaluation results and known limitations.
 
 ## Release topology
 

@@ -9,6 +9,7 @@ playwright-report/
 *.tsbuildinfo
 .replit
 replit.nix
+/.development/
 
 /reports/eval/
 /reports/release/
