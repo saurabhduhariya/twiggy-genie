@@ -45,6 +45,7 @@ export function AddressMap({
           maxZoom: 19,
           scrollWheelZoom: false,
           doubleClickZoom: false,
+          inertia: !window.matchMedia("(prefers-reduced-motion: reduce)").matches,
           zoomAnimation: false,
           fadeAnimation: false,
           worldCopyJump: true,

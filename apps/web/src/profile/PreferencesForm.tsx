@@ -93,7 +93,7 @@ export function PreferencesForm({
               <label
                 key={option.value}
                 className={[
-                  "flex min-h-11 cursor-pointer items-center gap-2 rounded-[var(--radius-md)] border px-2.5 py-2 transition-colors",
+                  "flex min-h-11 cursor-pointer items-center gap-2 rounded-[var(--radius-md)] border px-2.5 py-2",
                   selected
                     ? "border-[var(--color-teal)] bg-[var(--color-teal-soft)]"
                     : "border-[var(--color-border)] bg-[var(--color-surface-elevated)] hover:border-[var(--color-border-strong)]",
@@ -128,7 +128,7 @@ export function PreferencesForm({
               <label
                 key={option.value}
                 className={[
-                  "flex min-h-11 cursor-pointer items-center gap-2.5 rounded-[var(--radius-md)] border px-3 py-2 text-sm font-medium transition-colors",
+                  "flex min-h-11 cursor-pointer items-center gap-2.5 rounded-[var(--radius-md)] border px-3 py-2 text-sm font-medium",
                   checked
                     ? "border-[var(--color-teal)] bg-[var(--color-teal-soft)] text-[var(--color-teal)]"
                     : "border-[var(--color-border)] bg-[var(--color-surface-elevated)] text-[var(--color-ink)] hover:border-[var(--color-border-strong)]",

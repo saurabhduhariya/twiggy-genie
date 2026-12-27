@@ -113,7 +113,7 @@ export function AppShell({
     const isActive = item.id === activeRoute;
     const baseClasses = mobile
       ? "flex min-h-11 w-full items-center justify-between gap-3 rounded-[var(--radius-md)] px-3 py-2 text-left text-sm font-semibold"
-      : "inline-flex min-h-10 shrink-0 whitespace-nowrap items-center gap-1.5 rounded-[var(--radius-md)] px-3 py-1.5 text-sm font-semibold transition-colors";
+      : "inline-flex min-h-10 shrink-0 whitespace-nowrap items-center gap-1.5 rounded-[var(--radius-md)] px-3 py-1.5 text-sm font-semibold";
 
     if (item.available) {
       return (

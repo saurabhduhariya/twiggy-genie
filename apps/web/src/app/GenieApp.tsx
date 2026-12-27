@@ -15,6 +15,7 @@ import { SessionProvider, useSession } from "../auth/SessionContext";
 import { SignupScreen } from "../auth/SignupScreen";
 import { VerificationPendingScreen } from "../auth/VerificationPendingScreen";
 import { CartPanel } from "../cart/CartPanel";
+import { CartFeedback } from "../cart/CartFeedback";
 import { formatPaiseInr } from "../cart/formatters";
 import { createChatController } from "../chat/chatController";
 import { ChatWorkspace, type ChatExamplePrompt } from "../chat/ChatWorkspace";
@@ -214,6 +215,21 @@ function ProtectedWorkspace({
   }, [isChatPath, requestedReview, chat.prompt?.ref]);
 
   const effectiveCart = chat.latestCart ?? sessionCart;
+  const traces = chat.activeTurn ? chat.activeTurn.traces : chat.turns.at(-1)?.traces;
+  const editTool = traces?.findLast(
+    (t) =>
+      t.status === "succeeded" &&
+      (t.tool === "add_to_cart" || t.tool === "swap_cart_item" || t.tool === "update_cart_item"),
+  )?.tool;
+  const cartAction =
+    chat.lastActionKind ??
+    (editTool === "add_to_cart"
+      ? "select"
+      : editTool === "swap_cart_item"
+        ? "swap"
+        : editTool === "update_cart_item"
+          ? "setQuantity"
+          : null);
   const itemCount = effectiveCart?.items.reduce((sum, item) => sum + item.quantity, 0) ?? 0;
   const totalLabel = effectiveCart ? formatPaiseInr(effectiveCart.totalPaise) : "₹0";
 
@@ -274,7 +290,13 @@ function ProtectedWorkspace({
     if (cartBusy || cartResetBusy) return;
     setCartError(null);
     setCartResetFeedback(null);
-    setAffectedDish(action.kind === "setQuantity" ? action.dishId : null);
+    setAffectedDish(
+      action.kind === "setQuantity"
+        ? action.dishId
+        : action.kind === "swap"
+          ? action.fromDishId
+          : null,
+    );
     setCartNotice("");
     if (!isChatPath && action.kind !== "setQuantity") {
       onNavigate(chat.conversationId ? `/chat/${chat.conversationId}` : "/chat");
@@ -310,7 +332,7 @@ function ProtectedWorkspace({
       currentBudget === null ? "order budget" : `${formatPaiseInr(currentBudget)} cart cap`;
     setCartError(
       current.lastError.code === "BUDGET_EXCEEDED"
-        ? `Quantity unchanged. That quantity exceeds the ${cap}.`
+        ? `Quantity unchanged. That quantity exceeds the ${cap}. Try a smaller quantity or adjust your budget.`
         : current.lastError.message,
     );
   }
@@ -397,6 +419,7 @@ function ProtectedWorkspace({
       clearCartBusy={cartResetBusy}
       clearCartFeedback={cartResetFeedback?.source === "cart" ? cartResetFeedback : null}
       quantityStatus={quantityStatus}
+      pendingSwap={chat.activeTurn?.action?.kind === "swap" ? chat.activeTurn.action : null}
       swapCandidates={swapCandidates}
       onRefreshCart={() => void handleLoadCart()}
       onClearCart={(version) => void handleResetCart(version, "cart")}
@@ -470,68 +493,76 @@ function ProtectedWorkspace({
   );
 
   return (
-    <AppShell
-      activeRoute={activeRoute}
-      navItems={R2_NAV_ITEMS}
-      onNavigate={onNavigate}
-      locationLabel={locationLabel}
-      {...(locationDetail ? { locationDetail } : {})}
-      {...(modeBadge ? { modeBadge } : {})}
-      headerActions={
-        <Button
-          variant="ghost"
-          size="sm"
-          loading={signOutBusy}
-          loadingLabel="Signing out…"
-          onClick={handleSignOut}
-        >
-          Sign out
-        </Button>
-      }
-      cartSummary={effectiveCart ? { itemCount, totalLabel } : null}
-      reviewing={hasActiveReview}
-      editingRequest={editingRequest}
-      reviewRef={
-        isChatPath && hasActiveReview && requestedReview === chat.prompt?.ref
-          ? requestedReview
-          : null
-      }
-      cartPanel={cartPanel}
+    <CartFeedback
+      cart={effectiveCart}
+      action={cartBusy || cartResetBusy || chat.restoring || chat.lastError ? null : cartAction}
     >
-      {path === "/profile" ? (
-        <ProfileScreen reviewChanged={!!chat.promptInvalidatedReason} cartSettings={cartSettings} />
-      ) : isChatPath ? (
-        <ChatWorkspace
-          controller={chatController}
-          city={activeAddress?.city ?? null}
-          onEditCart={() => setEditingRequest((n) => n + 1)}
-          initialCartError={!effectiveCart ? cartError : null}
-          orderTracker={orderTracker}
-          onNavigate={onNavigate}
-          initialConversationId={conversationId}
-          cartChanging={cartResetBusy || cartBusy}
-          now={now}
-          {...(chatExamples ? { examples: chatExamples } : {})}
-        />
-      ) : path === "/orders" ? (
-        <OrdersScreen onNavigate={onNavigate} />
-      ) : orderId ? (
-        <OrderDetailScreen
-          orderId={orderId}
-          tracker={orderTracker}
-          chatController={chatController}
-          onNavigate={onNavigate}
-        />
-      ) : path === "/settings/mcp" ? (
-        <McpSettingsScreen onNavigate={onNavigate} now={now} />
-      ) : (
-        <Card as="section">
-          <SectionHeading title="Page not found" subtitle="This protected page is unavailable." />
-          <Divider />
-          <Alert tone="info">Return to Genie or your orders to continue.</Alert>
-        </Card>
-      )}
-    </AppShell>
+      <AppShell
+        activeRoute={activeRoute}
+        navItems={R2_NAV_ITEMS}
+        onNavigate={onNavigate}
+        locationLabel={locationLabel}
+        {...(locationDetail ? { locationDetail } : {})}
+        {...(modeBadge ? { modeBadge } : {})}
+        headerActions={
+          <Button
+            variant="ghost"
+            size="sm"
+            loading={signOutBusy}
+            loadingLabel="Signing out…"
+            onClick={handleSignOut}
+          >
+            Sign out
+          </Button>
+        }
+        cartSummary={effectiveCart ? { itemCount, totalLabel } : null}
+        reviewing={hasActiveReview}
+        editingRequest={editingRequest}
+        reviewRef={
+          isChatPath && hasActiveReview && requestedReview === chat.prompt?.ref
+            ? requestedReview
+            : null
+        }
+        cartPanel={cartPanel}
+      >
+        {path === "/profile" ? (
+          <ProfileScreen
+            reviewChanged={!!chat.promptInvalidatedReason}
+            cartSettings={cartSettings}
+          />
+        ) : isChatPath ? (
+          <ChatWorkspace
+            controller={chatController}
+            city={activeAddress?.city ?? null}
+            onEditCart={() => setEditingRequest((n) => n + 1)}
+            initialCartError={!effectiveCart ? cartError : null}
+            orderTracker={orderTracker}
+            onNavigate={onNavigate}
+            initialConversationId={conversationId}
+            cartChanging={cartResetBusy || cartBusy}
+            now={now}
+            {...(chatExamples ? { examples: chatExamples } : {})}
+          />
+        ) : path === "/orders" ? (
+          <OrdersScreen onNavigate={onNavigate} />
+        ) : orderId ? (
+          <OrderDetailScreen
+            orderId={orderId}
+            tracker={orderTracker}
+            chatController={chatController}
+            onNavigate={onNavigate}
+          />
+        ) : path === "/settings/mcp" ? (
+          <McpSettingsScreen onNavigate={onNavigate} now={now} />
+        ) : (
+          <Card as="section">
+            <SectionHeading title="Page not found" subtitle="This protected page is unavailable." />
+            <Divider />
+            <Alert tone="info">Return to Genie or your orders to continue.</Alert>
+          </Card>
+        )}
+      </AppShell>
+    </CartFeedback>
   );
 }
 

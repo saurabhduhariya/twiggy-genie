@@ -1,7 +1,7 @@
 import type { Grant, TwiggyTransport } from "@twiggy/contracts";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useSession } from "../auth/SessionContext";
-import { Button, Dialog, ArrowIcon } from "../components";
+import { Button, Dialog, ArrowIcon, CheckCircleIcon } from "../components";
 import type { AppPath } from "../navigation/routes";
 
 const formatTimestamp = (iso: string) =>
@@ -14,6 +14,19 @@ const formatTimestamp = (iso: string) =>
     timeZoneName: "short",
   }).format(new Date(iso));
 import { isAbortedError, normalizeError } from "../auth/errors";
+
+function CopyLabel({ target, copied }: { target: "token" | "endpoint"; copied: boolean }) {
+  // Keep both labels in the same grid cell so the button never changes size.
+  return (
+    <span className="copy-label">
+      <span aria-hidden={copied}>Copy {target}</span>
+      <span aria-hidden={!copied} data-copied={copied || undefined}>
+        <CheckCircleIcon size={16} />
+        Copied {target}
+      </span>
+    </span>
+  );
+}
 
 type IssuedGrant = Awaited<ReturnType<TwiggyTransport["issueGrant"]>>;
 
@@ -61,6 +74,18 @@ export function McpSettingsScreen({ now = Date.now, onNavigate }: McpSettingsScr
   const [revealed, setRevealed] = useState(false);
   const [manualSelection, setManualSelection] = useState(0);
   const copyOp = useRef(0);
+  useEffect(() => {
+    if (!copiedKey) return;
+    const timer = setTimeout(() => setCopiedKey(null), 2000);
+    return () => clearTimeout(timer);
+  }, [copiedKey]);
+
+  const copyMessage =
+    copiedKey === "token"
+      ? "Copied one-time bearer token to clipboard."
+      : copiedKey === "endpoint"
+        ? "Copied MCP endpoint URL to clipboard."
+        : null;
 
   useLayoutEffect(() => {
     copyOp.current += 1;
@@ -162,11 +187,6 @@ export function McpSettingsScreen({ now = Date.now, onNavigate }: McpSettingsScr
       await navigator.clipboard.writeText(value);
       if (!current()) return;
       setCopiedKey(kind);
-      setStatusMessage(
-        kind === "endpoint"
-          ? "Copied MCP endpoint URL to clipboard."
-          : "Copied one-time bearer token to clipboard.",
-      );
     } catch {
       if (!current()) return;
       if (kind === "token") {
@@ -339,9 +359,9 @@ export function McpSettingsScreen({ now = Date.now, onNavigate }: McpSettingsScr
           </Button>
         </div>
       )}
-      {statusMessage && !issuedSecret && (
+      {(statusMessage || copyMessage) && !issuedSecret && (
         <p role="status" className="my-3 text-[var(--color-teal)]">
-          {statusMessage}
+          {statusMessage ?? copyMessage}
         </p>
       )}
       <div className="access-columns">
@@ -389,7 +409,7 @@ export function McpSettingsScreen({ now = Date.now, onNavigate }: McpSettingsScr
                   className="decision"
                   onClick={() => void handleCopy("token", issuedSecret.token)}
                 >
-                  {copiedKey === "token" ? "Copied token" : "Copy token"}
+                  <CopyLabel target="token" copied={copiedKey === "token"} />
                 </Button>
                 <Button
                   variant="ghost"
@@ -406,7 +426,7 @@ export function McpSettingsScreen({ now = Date.now, onNavigate }: McpSettingsScr
                 </Button>
               </div>
               <p role="status" className="mt-2 text-sm font-medium text-[var(--color-teal)]">
-                {statusMessage}
+                {statusMessage ?? copyMessage}
               </p>
 
               <p className="helper mb-5">
@@ -469,7 +489,7 @@ export function McpSettingsScreen({ now = Date.now, onNavigate }: McpSettingsScr
                     size="sm"
                     onClick={() => void handleCopy("endpoint", mcpEndpoint)}
                   >
-                    {copiedKey === "endpoint" ? "Copied endpoint" : "Copy endpoint"}
+                    <CopyLabel target="endpoint" copied={copiedKey === "endpoint"} />
                   </Button>
                 </div>
               </details>

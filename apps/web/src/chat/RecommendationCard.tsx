@@ -36,7 +36,7 @@ export function Recommendations({ prompt, cart, disabled, pending, onAction }: M
       </p>
     );
   return (
-    <section aria-label="Food recommendations">
+    <section className="menu-results" aria-label="Food recommendations">
       {current > 0 && (
         <button type="button" className="action-link" onClick={() => reveal(current + 3, current)}>
           Jump to your cart’s restaurant ↓
@@ -77,9 +77,8 @@ export function Recommendations({ prompt, cart, disabled, pending, onAction }: M
                   ? `Option ${matches.indexOf(candidate) + 1} of ${matches.length}`
                   : "";
               const source = cart.items.length === 1 ? cart.items[0]?.dish : null;
-              const busy =
-                (pending?.kind === "select" && pending.dishId === dish.id) ||
-                (pending?.kind === "swap" && pending.toDishId === dish.id);
+              const adding = pending?.kind === "select" && pending.dishId === dish.id;
+              const swapping = pending?.kind === "swap" && pending.toDishId === dish.id;
               return (
                 <RecommendationCard
                   key={dish.id}
@@ -88,7 +87,8 @@ export function Recommendations({ prompt, cart, disabled, pending, onAction }: M
                   option={option}
                   disabled={disabled}
                   separateOrder={separate}
-                  busy={busy}
+                  busy={adding}
+                  swapping={swapping}
                   onSelect={(quantity) =>
                     onAction(
                       { kind: "select", dishId: dish.id, cartVersion, quantity },
@@ -137,6 +137,7 @@ export function RecommendationCard({
   option = "",
   disabled = false,
   busy = false,
+  swapping = false,
   separateOrder = false,
   onSelect,
   swap,
@@ -146,6 +147,7 @@ export function RecommendationCard({
   option?: string;
   disabled?: boolean;
   busy?: boolean;
+  swapping?: boolean;
   separateOrder?: boolean;
   onSelect?: (quantity: number) => void;
   swap?: { name: string; run: () => void };
@@ -198,7 +200,8 @@ export function RecommendationCard({
               </select>
               <Button
                 size="sm"
-                aria-label={`Add to cart · ${name}`}
+                aria-label={`${busy ? "Adding" : "Add to cart"} · ${name}`}
+                loadingLabel="Adding…"
                 disabled={disabled}
                 loading={busy}
                 onClick={() => onSelect(quantity)}
@@ -214,10 +217,11 @@ export function RecommendationCard({
           type="button"
           disabled={disabled}
           className="action-link col-span-full justify-self-end"
-          aria-label={`Replace ${swap.name} with ${name}`}
+          aria-busy={swapping || undefined}
+          aria-label={`${swapping ? "Swapping" : "Replace"} ${swap.name} with ${name}`}
           onClick={swap.run}
         >
-          Replace {swap.name}
+          {swapping ? "Swapping…" : `Replace ${swap.name}`}
         </button>
       )}
     </article>

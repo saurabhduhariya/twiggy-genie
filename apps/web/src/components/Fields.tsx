@@ -47,7 +47,7 @@ export function Input({
         aria-describedby={describedBy}
         className={[
           "min-h-11 w-full rounded-[var(--radius-md)] border bg-[var(--color-surface-elevated)] px-3.5 py-2 text-base text-[var(--color-ink)]",
-          "placeholder:text-[var(--color-ink-muted)] transition-colors",
+          "placeholder:text-[var(--color-ink-muted)]",
           "disabled:cursor-not-allowed disabled:bg-[var(--color-disabled-bg)] disabled:text-[var(--color-disabled-ink)]",
           error
             ? "border-[var(--color-error)]"
@@ -110,7 +110,7 @@ export function Textarea({
           aria-describedby={describedBy}
           className={[
             "w-full min-w-0 flex-1 rounded-[var(--radius-md)] border bg-[var(--color-surface-elevated)] px-3.5 py-2.5 text-base text-[var(--color-ink)]",
-            "placeholder:text-[var(--color-ink-muted)] transition-colors resize-y",
+            "placeholder:text-[var(--color-ink-muted)] resize-y",
             "disabled:cursor-not-allowed disabled:bg-[var(--color-disabled-bg)] disabled:text-[var(--color-disabled-ink)]",
             error
               ? "border-[var(--color-error)]"

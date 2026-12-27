@@ -3,6 +3,7 @@ import type { Action, Cart, ExtraPrompt, FirstPrompt, Profile } from "@twiggy/co
 import { Alert, ArrowIcon, Button } from "../components";
 import { getAllergenLabel } from "../profile/validation";
 import { formatVegType, formatExpiryStatus, formatPaiseInr } from "../cart/formatters";
+import { CartTint } from "../cart/CartFeedback";
 import { Restrictions } from "../cart/Restrictions";
 
 type CheckoutReviewCardProps = {
@@ -53,7 +54,7 @@ export function CheckoutReviewCard({
       : `Confirm & place order · ${total}`;
   return (
     <section
-      className="checkout"
+      className={invalid ? "checkout" : "checkout checkout-current"}
       aria-label={final ? "High-value order second confirmation" : "Checkout order review"}
     >
       <button
@@ -117,7 +118,8 @@ export function CheckoutReviewCard({
             </p>
             <ul aria-label="Checkout items">
               {cart.items.map(({ dish, quantity, linePaise }) => (
-                <li key={dish.id} className="mt-4">
+                <li key={dish.id} className="cart-line mt-4">
+                  <CartTint dishId={dish.id} />
                   <div className="pair font-semibold">
                     <span>
                       {quantity}× {dish.name}

@@ -140,9 +140,9 @@ export function InfoIcon(props: IconProps) {
   );
 }
 
-export function SpinnerIcon(props: IconProps) {
+export function SpinnerIcon({ className = "", ...props }: IconProps) {
   return (
-    <Svg className="tg-spinner" {...props}>
+    <Svg className={`tg-spinner ${className}`} {...props}>
       <path d="M12 3a9 9 0 1 0 9 9" />
     </Svg>
   );

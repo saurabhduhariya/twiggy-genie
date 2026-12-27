@@ -74,21 +74,105 @@
   }
 }
 
-.tg-spinner {
-  animation: tg-spin 700ms linear infinite;
+@keyframes tg-appear {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes tg-fade-out {
+  to {
+    opacity: 0;
+  }
+}
+@keyframes tg-reveal {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
 }
 
-.tg-skeleton {
-  animation: tg-pulse 1.6s ease-in-out infinite;
+.cart-line,
+.changed-amount {
+  position: relative;
+  isolation: isolate;
+}
+.cart-tint {
+  position: absolute;
+  inset: -0.25rem;
+  border-radius: var(--radius-sm);
+  background: var(--color-teal-soft);
+  pointer-events: none;
+  opacity: 0;
+  z-index: -1;
+}
+.previous-amount {
+  position: absolute;
+  inset-inline-end: 0;
+  opacity: 0;
+  pointer-events: none;
+}
+.previous-amount::before {
+  content: attr(data-amount);
+}
+.copy-label {
+  display: grid;
+  align-items: center;
+}
+.copy-label > span {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.375rem;
+  grid-area: 1 / 1;
+}
+.copy-label > [aria-hidden="true"] {
+  visibility: hidden;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .tg-spinner {
+    animation: tg-spin 700ms linear infinite;
+  }
+  .tg-skeleton {
+    animation: tg-pulse 1.6s ease-in-out infinite;
+  }
+  [role="alert"],
+  [role="status"]:not(.sr-only),
+  .copy-label [data-copied] {
+    animation: tg-appear var(--motion-feedback) ease-out;
+  }
+  .menu-results {
+    animation: tg-appear var(--motion-menu) ease-out;
+  }
+  .checkout-current,
+  [data-overlay-panel] {
+    animation: tg-reveal var(--motion-emphasis) ease-out;
+  }
+  .verified-receipt {
+    animation: tg-appear var(--motion-receipt) ease-out;
+  }
+  .milestone[aria-current="step"] {
+    animation: tg-appear var(--motion-emphasis) ease-out;
+  }
+  .cart-tint {
+    opacity: 1;
+    animation: tg-fade-out var(--motion-emphasis) ease-out forwards;
+  }
+  .previous-amount {
+    opacity: 1;
+    animation: tg-fade-out var(--motion-feedback) linear forwards;
+  }
+  .changed-amount > :last-child {
+    animation: tg-appear var(--motion-feedback) linear;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
   *::after {
-    animation-duration: 0.01ms;
-    animation-iteration-count: 1;
-    transition-duration: 0.01ms;
+    animation: none;
+    transition: none;
     scroll-behavior: auto;
   }
 }

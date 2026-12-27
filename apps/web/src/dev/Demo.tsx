@@ -443,7 +443,7 @@ export function Demo() {
         className="border-b border-[var(--color-saffron-border)] bg-[var(--color-saffron-soft)] px-3 py-2 text-xs text-[var(--color-saffron-ink)]"
       >
         <div className="mx-auto flex max-w-[var(--shell-max-width)] flex-wrap items-center justify-between gap-2">
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex min-w-0 max-w-full flex-wrap items-center gap-2">
             <span className="font-bold tracking-wide uppercase">Dev-only scenario</span>
             <label htmlFor="dev-scenario-select" className="sr-only">
               Select scenario
@@ -452,7 +452,7 @@ export function Demo() {
               id="dev-scenario-select"
               value={scenario}
               onChange={(e) => selectScenario(e.target.value as AllDevScenarioId)}
-              className="min-h-8 rounded-[var(--radius-sm)] border border-[var(--color-saffron-border)] bg-[var(--color-surface-elevated)] px-2 py-1 text-xs font-semibold text-[var(--color-ink)]"
+              className="min-h-8 min-w-0 max-w-full rounded-[var(--radius-sm)] border border-[var(--color-saffron-border)] bg-[var(--color-surface-elevated)] px-2 py-1 text-xs font-semibold text-[var(--color-ink)]"
             >
               {DEV_SCENARIO_OPTIONS.map((opt) => (
                 <option key={opt.id} value={opt.id}>

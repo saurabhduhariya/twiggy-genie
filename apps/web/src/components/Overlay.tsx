@@ -104,6 +104,7 @@ export function Dialog({ open, onClose, title, description, children, footer }: 
       <div
         ref={panelRef}
         role="dialog"
+        data-overlay-panel=""
         aria-modal="true"
         aria-labelledby={titleId}
         aria-describedby={description ? descriptionId : undefined}
@@ -177,6 +178,7 @@ export function Drawer({
       <div
         ref={panelRef}
         role="dialog"
+        data-overlay-panel=""
         aria-modal="true"
         aria-labelledby={titleId}
         aria-describedby={description ? descriptionId : undefined}

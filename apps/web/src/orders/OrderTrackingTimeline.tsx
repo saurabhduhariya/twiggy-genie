@@ -154,7 +154,7 @@ export function OrderTrackingTimeline({
             <li
               key={stepStatus}
               aria-current={idx === currentStepIndex ? "step" : undefined}
-              className={`flex gap-2 border-l-2 px-3 py-2 text-sm sm:flex-col sm:border-t-2 sm:border-l-0 ${idx <= currentStepIndex ? "text-[var(--color-teal)] border-current" : "border-[var(--color-border)] text-[var(--color-ink-muted)]"} ${idx === currentStepIndex ? "font-bold bg-[var(--color-teal-soft)]" : ""}`}
+              className={`milestone flex gap-2 border-l-2 px-3 py-2 text-sm sm:flex-col sm:border-t-2 sm:border-l-0 ${idx <= currentStepIndex ? "text-[var(--color-teal)] border-current" : "border-[var(--color-border)] text-[var(--color-ink-muted)]"} ${idx === currentStepIndex ? "font-bold bg-[var(--color-teal-soft)]" : ""}`}
             >
               <span className="shrink-0">Step {idx + 1}</span>
               <span>

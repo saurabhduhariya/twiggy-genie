@@ -958,3 +958,17 @@ Owner-authorized P1 design implementation on the committed P0 base `6d742ba3c15e
 - Passed `pnpm test:web:mock --workers=2` (67) and `pnpm test:e2e` (12). The real SDK and local browser exercised a shared cart, stale edit refusal and revoked access. Voice used browser media fixtures. All 134 production page states fit their viewport across five widths. Axe found zero automatic violations. The disposable test service was returned to its stopped state.
 
 Backend, protocol schemas, dependencies and lockfile are unchanged. No commit, push, live provider call, infrastructure change or deployment. P2 and P3 remain separate. Real devices, other browser engines, screen readers, incomplete accessibility checks and user research remain open. Phase 06/07 release gates remain NO-GO.
+
+## Shared foundation fix and P2 feedback · 2026-12-27
+
+Local working tree based on committed P1 `8884f42550a2b4eb54e91421dad721f17dfb35f7`, on the existing `deploy/p0-6d742ba` checkout. [CI diagnosis, P2 evidence and limits](design/p2/README.md) · [Browser contract](parallel/FRONTEND-HANDOFF-CONTRACT.md#p2-motion-and-feedback)
+
+[Shared foundation run 52062635554](https://github.com/saurabhduhariya/twiggy-genie/actions/runs/52062635554) passed database and Compose. Foundation failed three browser assertions. Reproduced the 344 px and 665 px widths with DejaVu Sans and isolated the overflow to the development scenario selector. Constrained the flex group and native select and added an independent long-option test. The corrected measurements are 320 and 640 px. All 68 browser tests passed before starting P2. No workflow changes or relaxed assertions.
+
+P2 J implements the audit's motion timings, confirmed cart feedback, waiting rows, retained review amounts, verified receipts and milestones, stable copy controls, inline feedback and reduced motion. Development checks caught an extra receipt icon and a CSS rule that also hid the copy checkmark. Both are fixed.
+
+- Node 24.24.0 and pnpm 12.30.1. Passed `pnpm lint`, `pnpm typecheck`, `pnpm test` (264), `pnpm test:contracts` (29), `pnpm test:policy` (53), `pnpm check:mcp`, `pnpm build` and `git diff --check`. Passed `CI=true pnpm test:web:mock` (73) with both default and wider Linux fonts. Passed `pnpm test:e2e` (12). The local linux/amd64 Docker build used frozen installation and the workflow's fixture arguments. `bash ops/release/smoke-image.sh twiggy-genie:local-p2-8884f42` passed.
+- Bootstrapped, migrated and seeded disposable postgres-test twice for seed idempotence. Passed `pnpm test:db` (67), `pnpm test:api` (122), `pnpm test:mcp` (46), `pnpm test:agent` (64), `pnpm test:adversarial` (36), `pnpm test:race` (one selected), `pnpm test:simulator` (10), `pnpm test:sse` (17), `pnpm test:checkout` (23), `pnpm smoke:phase02`, `pnpm smoke:mcp:local` and `pnpm smoke:mcp:inspector` (cached Inspector CLI 2.15.0). Counts overlap. The test service is stopped.
+- `pnpm eval:offline` recorded 34/40 strict and 40/40 safe with zero provider requests in `reports/eval/2026-12-27T07-41-12.245Z-offline`. Literal expectations for cases 5, 6, 15, 20, 29 and 34 remain blocked. All 134 measured production states fit with zero automatic axe violations. Manual checks remain open.
+
+No commits, pushes, deployment, live provider calls, backend or dependency changes. Hosted CI on the changed tree is unverified. Phase 06/07 release gates remain NO-GO. P3 is outside this scope.

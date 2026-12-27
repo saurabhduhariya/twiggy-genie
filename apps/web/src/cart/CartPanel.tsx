@@ -1,6 +1,7 @@
 import type { Action, Cart, Dish, Profile } from "@twiggy/contracts";
 import { useState } from "react";
 import { Alert, BagIcon, Button, Divider, EmptyState } from "../components";
+import { CartPrice, CartTint } from "./CartFeedback";
 import { Restrictions } from "./Restrictions";
 import { formatPaiseInr } from "./formatters";
 
@@ -19,6 +20,7 @@ type CartPanelProps = {
   clearCartDisabled: boolean;
   clearCartBusy: boolean;
   clearCartFeedback: { tone: "success" | "error"; message: string } | null;
+  pendingSwap: Extract<Action, { kind: "swap" }> | null;
   quantityStatus: "updating" | "uncertain" | null;
   swapCandidates?: readonly Dish[];
   onRefreshCart: () => void;
@@ -44,6 +46,7 @@ export function CartPanel({
   clearCartBusy,
   clearCartFeedback,
   quantityStatus,
+  pendingSwap,
   swapCandidates = [],
   onRefreshCart,
   onClearCart,
@@ -56,7 +59,6 @@ export function CartPanel({
     cartToClear !== null && cartToClear.id === cart?.id && cartToClear.version === cart.version;
   const itemCount = cart?.items.reduce((sum, item) => sum + item.quantity, 0) ?? 0;
   const totalPaise = cart?.totalPaise ?? 0;
-  const totalLabel = formatPaiseInr(totalPaise);
 
   const budgetPaise = cart
     ? cart.budgetPaise
@@ -145,8 +147,9 @@ export function CartPanel({
             return (
               <li
                 key={line.dish.id}
-                className="border-b border-dashed border-[var(--color-border-strong)] pb-3"
+                className="cart-line border-b border-dashed border-[var(--color-border-strong)] pb-3"
               >
+                <CartTint dishId={line.dish.id} />
                 <div className="flex items-start justify-between gap-2">
                   <div className="min-w-0">
                     <p className="dish-name">
@@ -157,7 +160,7 @@ export function CartPanel({
                     </p>
                   </div>
                   <span className="tabular-price shrink-0 font-bold text-[var(--color-ink)]">
-                    {formatPaiseInr(line.linePaise)}
+                    <CartPrice dishId={line.dish.id} paise={line.linePaise} />
                   </span>
                 </div>
 
@@ -239,6 +242,11 @@ export function CartPanel({
                       {eligibleSwaps.map((alt) => (
                         <Button
                           key={alt.id}
+                          loading={
+                            pendingSwap?.fromDishId === line.dish.id &&
+                            pendingSwap.toDishId === alt.id
+                          }
+                          loadingLabel={`Swapping for ${alt.name}…`}
                           variant="secondary"
                           size="sm"
                           disabled={actionsDisabled}
@@ -295,7 +303,9 @@ export function CartPanel({
           <div className="flex flex-col gap-1.5 text-sm">
             <div className="pair amount">
               <span className="text-[var(--color-ink-muted)]">Total</span>
-              <span className="tabular-price font-bold text-[var(--color-ink)]">{totalLabel}</span>
+              <span className="tabular-price font-bold text-[var(--color-ink)]">
+                <CartPrice paise={totalPaise} />
+              </span>
             </div>
             {remainingPaise !== null && (
               <div className="flex items-center justify-between text-sm">

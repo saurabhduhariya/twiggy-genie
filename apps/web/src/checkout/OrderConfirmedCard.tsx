@@ -1,5 +1,5 @@
 import type { Order } from "@twiggy/contracts";
-import { Button, Card, Divider } from "../components";
+import { Button, Card, CheckCircleIcon, Divider } from "../components";
 import { formatPaiseInr } from "../cart/formatters";
 import type { AppPath } from "../navigation/routes";
 
@@ -16,11 +16,12 @@ export function OrderConfirmedCard({ order, onNavigate }: OrderConfirmedCardProp
       as="section"
       tone="elevated"
       aria-label="Order placement confirmation"
-      className="border-2 border-[var(--color-success-border)] bg-[var(--color-surface-elevated)]"
+      className="verified-receipt border-2 border-[var(--color-success-border)] bg-[var(--color-surface-elevated)]"
     >
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div>
           <p className="text-sm font-semibold text-[var(--color-success)]">
+            {order.status !== "CANCELLED" && <CheckCircleIcon className="inline-block mr-1" />}
             {order.status === "CANCELLED"
               ? "Cancellation receipt"
               : order.status === "DELIVERED"

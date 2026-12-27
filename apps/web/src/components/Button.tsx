@@ -47,7 +47,7 @@ export function Button({
       disabled={isDisabled}
       aria-busy={loading || undefined}
       className={[
-        "inline-flex items-center justify-center rounded-[var(--radius-md)] font-semibold transition-colors",
+        "inline-flex items-center justify-center rounded-[var(--radius-md)] font-semibold",
         "cursor-pointer disabled:cursor-not-allowed disabled:bg-[var(--color-disabled-bg)] disabled:text-[var(--color-disabled-ink)] disabled:border-[var(--color-border)]",
         variantClasses[variant],
         sizeClasses[size],
@@ -83,7 +83,7 @@ export function IconButton({
       aria-label={label}
       title={label}
       className={[
-        "inline-flex min-h-11 min-w-11 items-center justify-center rounded-[var(--radius-md)] transition-colors",
+        "inline-flex min-h-11 min-w-11 items-center justify-center rounded-[var(--radius-md)]",
         "cursor-pointer disabled:cursor-not-allowed disabled:bg-[var(--color-disabled-bg)] disabled:text-[var(--color-disabled-ink)]",
         variant === "secondary"
           ? "bg-[var(--color-surface-elevated)] text-[var(--color-ink)] border border-[var(--color-border-strong)] enabled:hover:bg-[var(--color-teal-soft)]"

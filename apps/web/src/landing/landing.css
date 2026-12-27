@@ -509,7 +509,7 @@
 
 @media (prefers-reduced-motion: no-preference) {
   .landing-arrow {
-    transition: transform 170ms ease;
+    transition: transform var(--motion-emphasis) ease;
   }
 
   .landing-cta:hover .landing-arrow,
@@ -518,7 +518,7 @@
   }
 
   .landing-example__body {
-    animation: landing-preview-in 200ms ease-out both;
+    animation: landing-preview-in var(--motion-menu) ease-out both;
   }
 
   @keyframes landing-preview-in {

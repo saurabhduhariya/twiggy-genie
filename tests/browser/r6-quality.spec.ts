@@ -234,3 +234,22 @@ test("Genie reflows with large text, forced colors and landscape height", async 
   await expect(add).toBeInViewport();
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(640);
 });
+
+test("Wide scenario labels stay inside the toolbar at narrow and enlarged text sizes", async ({
+  page,
+}) => {
+  await page.goto("/orders?devScenario=r6-long-content");
+  const picker = page.getByRole("combobox", { name: "Select scenario" });
+  // Exercise the native select's intrinsic width independently of installed fonts.
+  await picker.evaluate((select: HTMLSelectElement) => {
+    select.add(new Option("Long scenario description ".repeat(5), "width-probe"));
+  });
+  for (const width of [320, 640]) {
+    await page.setViewportSize({ width, height: 720 });
+    if (width === 640) await page.addStyleTag({ content: "html { font-size: 200% }" });
+    const bounds = await picker.boundingBox();
+    expect(bounds).not.toBeNull();
+    expect((bounds?.x ?? 0) + (bounds?.width ?? 0)).toBeLessThanOrEqual(width);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
+  }
+});

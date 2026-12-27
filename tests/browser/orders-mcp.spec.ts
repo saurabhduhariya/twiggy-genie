@@ -101,6 +101,9 @@ test("R6 order tracking reconciles a missing event and continues from the author
   await expect(page.getByRole("heading", { name: "Delivered" })).toBeVisible({
     timeout: 10_000,
   });
+  const currentStep = page.locator('[aria-current="step"]');
+  await expect(currentStep).toContainText("Delivered");
+  await expect(currentStep).toHaveCSS("animation-duration", "0.16s");
   await page.getByText("Tracking details").click();
   await expect(page.getByText("Server sequence #5")).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(360);
@@ -225,9 +228,18 @@ test("R5 MCP grant appears once, can be copied and dismissed, then revoked with 
     }),
   );
   const copyToken = tokenRegion.getByRole("button", { name: "Copy token" });
+  const dimensions = await copyToken.boundingBox();
   await copyToken.focus();
   await copyToken.press("Enter");
   await expect(tokenRegion.getByRole("button", { name: "Copied token" })).toBeVisible();
+  const copied = tokenRegion.getByRole("button", { name: "Copied token" });
+  await expect(copied.locator("svg")).toBeVisible();
+  expect(await copied.boundingBox()).toMatchObject({
+    width: dimensions?.width,
+    height: dimensions?.height,
+  });
+  await expect(copyToken).toBeVisible();
+  await expect(tokenRegion.getByRole("status")).toBeEmpty();
   const dismissToken = tokenRegion.getByRole("button", { name: "Dismiss token" });
   await dismissToken.focus();
   await dismissToken.press("Enter");

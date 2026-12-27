@@ -171,7 +171,7 @@ export function OrdersScreen({ onNavigate }: OrdersScreenProps) {
               <li
                 key={order.id}
                 data-new-order={!previousIds.current.has(order.id) || undefined}
-                className="rounded-xl border border-[var(--color-border)] bg-[var(--color-surface-elevated)] p-4 shadow-sm transition hover:border-[var(--color-teal)]/40"
+                className="rounded-xl border border-[var(--color-border)] bg-[var(--color-surface-elevated)] p-4 shadow-sm hover:border-[var(--color-teal)]/40"
               >
                 <div className="flex flex-wrap items-start justify-between gap-3">
                   <div className="min-w-0">

@@ -9,6 +9,8 @@ import {
   type KeyboardEvent,
 } from "react";
 import type { Action, Cart, Prompt } from "@twiggy/contracts";
+import { PendingMenuRows } from "../components/States";
+import { formatPaiseInr } from "../cart/formatters";
 import { useSession } from "../auth/SessionContext";
 import { CheckoutReviewCard } from "../checkout/CheckoutReviewCard";
 import { OrderConfirmedCard } from "../checkout/OrderConfirmedCard";
@@ -482,6 +484,19 @@ export function ChatWorkspace({
       ? chat.activeTurn.action
       : null;
   const latest = visibleTurns.at(-1);
+  const previousPrompt = latest?.promptSnapshot;
+  const refreshingMenu =
+    chat.status === "streaming" &&
+    previousPrompt?.kind === "recommend" &&
+    previousPrompt.cartVersion === effectiveCart?.version;
+  // A placement can clear the cart before its order receipt arrives. Keep
+  // displaying the reviewed amount, never a recalculated or zero cart total.
+  const submittedReview =
+    placing && (previousPrompt?.kind === "first" || previousPrompt?.kind === "extra")
+      ? previousPrompt
+      : null;
+  const submittingOrder =
+    submittedReview && (submittedReview.kind === "extra" || !submittedReview.preview.requiresExtra);
   const announcement =
     !cartQuantityTurn &&
     chat.status === "idle" &&
@@ -517,10 +532,17 @@ export function ChatWorkspace({
           <h1 className="sr-only">Genie chat</h1>
         )}
         {initialCartError && <Alert tone="warning">{initialCartError}</Alert>}
+        {submittedReview && (chat.status === "recovering" || isUncertain) && (
+          <p className="amount">
+            Reviewed total · {formatPaiseInr(submittedReview.preview.cart.totalPaise)}
+          </p>
+        )}
         {!cartQuantityTurn && chat.status === "recovering" && (
           <LoadingState
             label={
-              placing ? "Checking whether your order went through…" : "Checking your last request…"
+              submittingOrder
+                ? "Checking whether your order went through…"
+                : "Checking your last request…"
             }
             lines={2}
           />
@@ -542,7 +564,7 @@ export function ChatWorkspace({
               </Button>
             }
           >
-            {placing
+            {submittingOrder
               ? "Your order may have gone through. Check before ordering again."
               : "We couldn’t verify the last change. Check its status before continuing."}
             <button
@@ -602,11 +624,11 @@ export function ChatWorkspace({
               <TurnBubble
                 key={turn.localId}
                 turn={turn}
-                isLatest={turn === chat.turns.at(-1) && (!chat.activeTurn || !!pendingMenu)}
+                isLatest={turn === chat.turns.at(-1) && (!chat.activeTurn || refreshingMenu)}
                 pending={pendingMenu}
                 browse={chat.chatState === "Browse" || chat.chatState === "Ready"}
                 onRetry={() => composerRef.current?.focus()}
-                activePrompt={pendingMenu ? turn.promptSnapshot : chat.prompt}
+                activePrompt={refreshingMenu ? turn.promptSnapshot : chat.prompt}
                 latestCart={effectiveCart}
                 actionsDisabled={composerLocked}
                 onAction={(action, label) => void submitAction(action, label)}
@@ -631,13 +653,24 @@ export function ChatWorkspace({
                     "Submitting request…"
                   }
                 />
+                {submittedReview && (
+                  <p className="amount">
+                    Reviewed total · {formatPaiseInr(submittedReview.preview.cart.totalPaise)}
+                  </p>
+                )}
                 <div className="pair">
                   {visibleActiveTurn.traces.length ? (
                     <ToolTraceList traces={visibleActiveTurn.traces} />
                   ) : (
                     <LoadingState
-                      label="Waiting for Genie…"
-                      lines={visibleActiveTurn.assistantText ? 0 : 2}
+                      label={
+                        submittingOrder
+                          ? "Placing your order…"
+                          : submittedReview
+                            ? "Checking first approval…"
+                            : "Waiting for Genie…"
+                      }
+                      lines={0}
                     />
                   )}
                   <Button variant="ghost" size="sm" onClick={() => controller.stopWaiting()}>
@@ -645,6 +678,9 @@ export function ChatWorkspace({
                   </Button>
                 </div>
                 <p className="whitespace-pre-wrap">{visibleActiveTurn.assistantText}</p>
+                {!visibleActiveTurn.action && !refreshingMenu && (
+                  <PendingMenuRows key={visibleActiveTurn.localId} />
+                )}
               </article>
             )}
             {playback.message && (

@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { AlertCircleIcon, SpinnerIcon } from "./Icons";
 
 type SkeletonProps = {
@@ -12,6 +12,21 @@ export function Skeleton({ className = "h-4 w-full" }: SkeletonProps) {
       className={`tg-skeleton rounded-[var(--radius-sm)] bg-[var(--color-surface-subtle)] ${className}`}
     />
   );
+}
+
+// Mount per request. The operation and Stop control are available immediately.
+export function PendingMenuRows() {
+  const [show, setShow] = useState(false);
+  useEffect(() => {
+    const timer = setTimeout(() => setShow(true), 250);
+    return () => clearTimeout(timer);
+  }, []);
+  return show ? (
+    <div aria-hidden="true" className="mt-3 grid gap-3">
+      <Skeleton className="h-32 w-full" />
+      <Skeleton className="h-32 w-full" />
+    </div>
+  ) : null;
 }
 
 type LoadingStateProps = {
@@ -30,14 +45,16 @@ export function LoadingState({ label = "Loading…", lines = 3 }: LoadingStatePr
         <SpinnerIcon size={16} className="text-[var(--color-teal)]" />
         <span>{label}</span>
       </div>
-      <div className="flex flex-col gap-2">
-        {[1, 2, 3, 4, 5].slice(0, lines).map((lineNumber) => (
-          <Skeleton
-            key={`skeleton-line-${lineNumber}`}
-            className={lineNumber === lines ? "h-3.5 w-2/3" : "h-3.5 w-full"}
-          />
-        ))}
-      </div>
+      {lines > 0 && (
+        <div className="flex flex-col gap-2">
+          {[1, 2, 3, 4, 5].slice(0, lines).map((lineNumber) => (
+            <Skeleton
+              key={`skeleton-line-${lineNumber}`}
+              className={lineNumber === lines ? "h-3.5 w-2/3" : "h-3.5 w-full"}
+            />
+          ))}
+        </div>
+      )}
     </div>
   );
 }

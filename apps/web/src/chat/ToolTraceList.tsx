@@ -28,56 +28,60 @@ export function ToolTraceList({ traces, defaultOpen = false }: ToolTraceListProp
   const failedCount = traces.filter((t) => t.status === "failed").length;
 
   const running = traces.find((t) => t.status === "running");
-  if (running)
-    return (
-      <p role="status" className="helper">
-        {TOOL_LABELS[running.tool]}…
-      </p>
-    );
+  const finished = traces.filter((t) => t.status !== "running");
   const summaryLabel =
     failedCount > 0
-      ? `${traces.length} tool ${traces.length === 1 ? "check" : "checks"} · ${failedCount} failed`
-      : `${traces.length} tool ${traces.length === 1 ? "check" : "checks"} completed`;
+      ? `${finished.length} tool ${finished.length === 1 ? "check" : "checks"} · ${failedCount} failed`
+      : `${finished.length} tool ${finished.length === 1 ? "check" : "checks"} completed`;
 
   return (
-    <details open={defaultOpen} className="helper max-w-full">
-      <summary className="action-link">
-        View checks <span className="sr-only">{summaryLabel}</span>
-        {failedCount > 0 && ` · ${failedCount} failed`}
-      </summary>
-      <ul className="mt-2 flex flex-col gap-1.5 border-t border-[var(--color-border)] pt-2">
-        {traces.map((trace) => (
-          <li
-            key={trace.callId}
-            className="flex flex-wrap items-start justify-between gap-2 rounded-[var(--radius-sm)] bg-[var(--color-surface-elevated)] px-2.5 py-1.5"
-          >
-            <div className="min-w-0 flex-1">
-              <div className="flex flex-wrap items-center gap-1.5">
-                <span className="font-semibold text-[var(--color-ink)]">
-                  {TOOL_LABELS[trace.tool]}
-                </span>
-                <span className="font-mono text-sm text-[var(--color-ink-muted)]">
-                  {trace.tool}
-                </span>
-                {trace.status === "succeeded" && <Badge tone="success">OK</Badge>}
-                {trace.status === "failed" && (
-                  <Badge tone="error">Failed{trace.code ? ` · ${trace.code}` : ""}</Badge>
+    <>
+      {running && (
+        <p role="status" className="helper">
+          {TOOL_LABELS[running.tool]}…
+        </p>
+      )}
+      {finished.length > 0 && (
+        <details open={defaultOpen} className="helper max-w-full">
+          <summary className="action-link">
+            View checks <span className="sr-only">{summaryLabel}</span>
+            {failedCount > 0 && ` · ${failedCount} failed`}
+          </summary>
+          <ul className="mt-2 flex flex-col gap-1.5 border-t border-[var(--color-border)] pt-2">
+            {finished.map((trace) => (
+              <li
+                key={trace.callId}
+                className="flex flex-wrap items-start justify-between gap-2 rounded-[var(--radius-sm)] bg-[var(--color-surface-elevated)] px-2.5 py-1.5"
+              >
+                <div className="min-w-0 flex-1">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="font-semibold text-[var(--color-ink)]">
+                      {TOOL_LABELS[trace.tool]}
+                    </span>
+                    <span className="font-mono text-sm text-[var(--color-ink-muted)]">
+                      {trace.tool}
+                    </span>
+                    {trace.status === "succeeded" && <Badge tone="success">OK</Badge>}
+                    {trace.status === "failed" && (
+                      <Badge tone="error">Failed{trace.code ? ` · ${trace.code}` : ""}</Badge>
+                    )}
+                  </div>
+                  {trace.summary && (
+                    <p className="mt-0.5 break-words text-sm text-[var(--color-ink-secondary)]">
+                      {trace.summary}
+                    </p>
+                  )}
+                </div>
+                {trace.elapsedMs !== undefined && (
+                  <span className="tabular-price shrink-0 text-sm text-[var(--color-ink-muted)]">
+                    {trace.elapsedMs} ms
+                  </span>
                 )}
-              </div>
-              {trace.summary && (
-                <p className="mt-0.5 break-words text-sm text-[var(--color-ink-secondary)]">
-                  {trace.summary}
-                </p>
-              )}
-            </div>
-            {trace.elapsedMs !== undefined && (
-              <span className="tabular-price shrink-0 text-sm text-[var(--color-ink-muted)]">
-                {trace.elapsedMs} ms
-              </span>
-            )}
-          </li>
-        ))}
-      </ul>
-    </details>
+              </li>
+            ))}
+          </ul>
+        </details>
+      )}
+    </>
   );
 }

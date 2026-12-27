@@ -92,5 +92,8 @@
   --focus-ring-color: #b34809;
   --focus-ring-width: 3px;
   --focus-ring-offset: 3px;
-  --transition-fast: 150ms ease;
+  --motion-feedback: 100ms;
+  --motion-menu: 120ms;
+  --motion-receipt: 140ms;
+  --motion-emphasis: 160ms;
 }
