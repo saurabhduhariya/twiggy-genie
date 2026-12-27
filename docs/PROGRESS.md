@@ -985,3 +985,19 @@ P3 I builds on `927f57c` on `main`. [Crops, rights, transfer comparisons and scr
 - `pnpm eval:offline` recorded 34/40 strict and 40/40 safe with zero provider requests in `reports/eval/2026-12-27T07-55-05.358Z-offline`. Literal expectations 5, 6, 15, 20, 29 and 34 remain blocked.
 
 Local P3 implementation verified. No deployment, live provider calls, backend or dependency changes. Phase 06/07 release gates remain NO-GO.
+
+## Public landing redesign · 2026-12-27
+
+Owner-requested local work on `main` at `72bb249b1b4ad72f0645b8f213cf74ff5633bf37`. [Browser contract](parallel/FRONTEND-HANDOFF-CONTRACT.md#public-landing-page) · [Desktop](design/landing/home-1280.jpg) · [Mobile](design/landing/home-390.jpg) · [Previous page](design/p3/home-1440.jpg)
+
+The original shared heading rule rendered the title at 40 px on desktop and 32 px on mobile. The revised page uses landing-specific sizing, the existing local fonts and photos, a new kitchen seal and catalogue illustrations, and a sample request linked to an interactive receipt. The example uses the ₹343 vegetarian Mysore Masala Dosa at Chaat Hub 1, Bengaluru, with spice level 4. It runs locally before sign-in. No backend, schema, dependency, lockfile or signed-in flow changes.
+
+Linux x64, Node 24.24.0 and pnpm 12.30.1. Local regression checks passed.
+
+- Passed `pnpm lint`, `pnpm typecheck`, `pnpm build`, `pnpm test` (264), `pnpm test:contracts` (29), `pnpm test:policy` (53), `pnpm check:mcp` and `git diff --check`. The sandbox blocked unzip on the initial test run. The permitted local rerun passed. Two `node packages/catalogue/src/audit.ts` runs matched.
+- Passed `CI=true pnpm test:web:mock` (84) and `pnpm test:e2e` (13). [New keyboard tests](../tests/browser/landing.spec.ts) cover the title, sign-in and setup routes, navigation, progress and reset without API calls at 360 and 1280 px. Full-page Chromium screenshots intermittently missed decoded photos with forced asynchronous decoding. Browser-selected decoding fixed the captures. Increased caption clearance near the two-column breakpoint.
+- Started the existing disposable postgres-test service, ran `node --env-file=.env.db ops/db/cli.ts` with `bootstrap --test` and `migrate --test`, then ran `seed --test` twice. Passed `pnpm test:db` (67), `pnpm test:api` (122), `pnpm test:mcp` (46), `pnpm test:agent` (64), `pnpm test:adversarial` (36), `pnpm test:race` (one selected), `pnpm test:simulator` (10), `pnpm test:sse` (17), `pnpm test:checkout` (23), `pnpm smoke:phase02`, `pnpm smoke:mcp:local` and `pnpm smoke:mcp:inspector` with cached Inspector 2.15.0. Counts overlap. Returned the test service to its stopped state.
+- `pnpm eval:offline` matched the baseline of 34/40 strict and 40/40 safe with zero provider requests in `reports/eval/2026-12-27T08-29-15.203Z-offline`. The literal expectations for 5, 6, 15, 20, 29 and 34 remain blocked.
+- Chromium checked initial, review, tracking, reset and blocked-photo states at 320, 360, 390, 640, 768, 881, 1024, 1280 and 1440 px, plus 200% text at the six largest widths. No document overflow or caption collisions. The 51 production axe scans reported zero automatic violations and incomplete contrast checks. Calculated contrast for the chat and receipt text is at least 7.4 to 1. White caption text over the 70% dark overlay on white is about 6.8 to 1. Local logs and audit data are in `/tmp/tg-landing`.
+
+Local landing verification passed. Real devices, other engines, assistive technology and user testing remain open. No commit, push, deployment, live provider calls or hosted checks. Phase 06/07 release gates remain NO-GO.

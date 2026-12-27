@@ -69,7 +69,7 @@ export function EditorialPhoto({ placement }: { placement: keyof typeof photos }
               height={photo.height}
               loading={placement === "hero" ? "eager" : "lazy"}
               fetchPriority={placement === "hero" ? "high" : "auto"}
-              decoding="async"
+              decoding={placement === "welcome" ? "async" : "auto"}
               onError={() => setFailed(true)}
             />
           </picture>

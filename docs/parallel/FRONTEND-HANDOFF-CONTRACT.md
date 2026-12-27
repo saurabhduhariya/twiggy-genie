@@ -136,3 +136,10 @@ Order streams use authenticated fetch GET /api/orders/:id/events, event status, 
 - Limit food photography to the public home and Genie's initial welcome with a confirmed empty cart. Never derive a photo from a dish, merchant, preference, diet or location. No editorial downloads during cart restoration, checkout, profile or MCP settings.
 - Use local responsive WebP files under `apps/web/public/landing`. On the home route, match the eager hero to the server's existing responsive preload. Load the remaining placements lazily. Keep source credits and size comparisons in the [P3 evidence](../design/p3/README.md).
 - Reserve each frame before image decode. Give each photo a visible “Illustrative photo” caption and descriptive alternative text. On failure replace the photo and caption with a labeled inline illustration in the same frame. Leave controls and keyboard focus in place.
+
+## Public landing page
+
+- Keep the primary link to `/chat`, the assistant setup links to `/settings/mcp`, and sign-in at `/login`. Explain simulated orders and delivery before the walkthrough. The public example must work without authentication.
+- The example chat links to `#how-it-works`. Use the same published dish, restaurant and price in the illustrated example and its receipt. The example uses D0001 at R001 in Bengaluru. Keep the editorial photo independent of these values.
+- The three step buttons and the receipt action change only the local example. Announce changes and keep keyboard focus on the control used. Starting again returns to the dish. Never send a chat turn, request a grant, create or mutate a cart, or imply approval through this preview.
+- Keep the hero title larger than the catalogue figures. The public page uses browser-selected image decoding with the same preload and lazy-loading rules as P3. The welcome image remains asynchronous. [Landing regressions](../../tests/browser/landing.spec.ts) · [Desktop](../design/landing/home-1280.jpg) · [Mobile](../design/landing/home-390.jpg)
