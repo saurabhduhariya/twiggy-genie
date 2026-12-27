@@ -1,9 +1,8 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useState, useRef, type ReactNode } from "react";
 import {
   BagIcon,
   Badge,
   BrandWordmark,
-  Button,
   Drawer,
   IconButton,
   KeyIcon,
@@ -41,6 +40,8 @@ type AppShellProps = {
   modeBadge?: string;
   headerActions?: ReactNode;
   cartSummary?: { itemCount: number; totalLabel: string } | null;
+  editingRequest?: number;
+  reviewing?: boolean;
   reviewRef?: string | null;
   cartPanel: ReactNode | ((continueInGenie: () => void) => ReactNode);
   children: ReactNode;
@@ -55,6 +56,8 @@ export function AppShell({
   modeBadge,
   headerActions,
   cartSummary,
+  editingRequest = 0,
+  reviewing,
   reviewRef,
   cartPanel,
   children,
@@ -62,6 +65,21 @@ export function AppShell({
   const [navOpen, setNavOpen] = useState(false);
   const [cartOpen, setCartOpen] = useState(false);
   const [focusTarget, setFocusTarget] = useState<"chat-composer" | "checkout-heading" | null>(null);
+
+  const showCart = activeRoute === "chat" && !reviewing && Boolean(cartSummary?.itemCount);
+  const previousEdit = useRef(editingRequest);
+  const openCart = useCallback(() => {
+    const rail = document.getElementById("cart-rail");
+    if (rail?.offsetWidth) {
+      rail.focus();
+      rail.scrollTop = 0;
+    } else setCartOpen(true);
+  }, []);
+  useEffect(() => {
+    if (previousEdit.current === editingRequest) return;
+    previousEdit.current = editingRequest;
+    openCart();
+  }, [editingRequest, openCart]);
 
   const panel =
     typeof cartPanel === "function"
@@ -108,15 +126,24 @@ export function AppShell({
             onNavigate?.(item.path);
             setNavOpen(false);
           }}
-          className={`${baseClasses} ${
-            isActive
-              ? "border border-[var(--color-teal-border)] bg-[var(--color-teal-soft)] text-[var(--color-teal)]"
-              : "border border-transparent text-[var(--color-ink-secondary)] hover:bg-[var(--color-surface)] hover:text-[var(--color-ink)]"
-          }`}
+          className={
+            mobile
+              ? `${baseClasses} ${
+                  isActive
+                    ? "border border-[var(--color-teal-border)] bg-[var(--color-teal-soft)] text-[var(--color-teal)]"
+                    : "border border-transparent text-[var(--color-ink-secondary)] hover:bg-[var(--color-surface)] hover:text-[var(--color-ink)]"
+                }`
+              : undefined
+          }
         >
           <span className="inline-flex items-center gap-2">
-            <NavIcon id={item.id} />
-            <span>{item.label}</span>
+            {mobile && <NavIcon id={item.id} />}
+            <span>
+              {item.label}
+              {mobile && item.id === "mcp" && (
+                <span className="block helper">Connect an assistant</span>
+              )}
+            </span>
           </span>
           {mobile && isActive && <Badge tone="teal">Active</Badge>}
         </a>
@@ -131,8 +158,13 @@ export function AppShell({
         className={`${baseClasses} cursor-not-allowed border border-transparent text-[var(--color-disabled-ink)]`}
       >
         <span className="inline-flex items-center gap-2">
-          <NavIcon id={item.id} />
-          <span>{item.label}</span>
+          {mobile && <NavIcon id={item.id} />}
+          <span>
+            {item.label}
+            {mobile && item.id === "mcp" && (
+              <span className="block helper">Connect an assistant</span>
+            )}
+          </span>
         </span>
         {mobile ? (
           <Badge tone="neutral">Unavailable · {item.plannedPhase}</Badge>
@@ -144,34 +176,42 @@ export function AppShell({
   }
 
   return (
-    <div
-      className={[
-        "app-shell flex min-h-dvh flex-col bg-[var(--color-canvas)] text-[var(--color-ink)]",
-        activeRoute === "chat" || activeRoute === "profile" ? "paper-theme" : "",
-      ].join(" ")}
-    >
+    <div className="app-shell flex min-h-dvh flex-col">
       <a href="#main-content" className="skip-link">
         Skip to main content
       </a>
 
-      <header className="sticky top-0 z-30 border-b border-[var(--color-border)] bg-[var(--color-canvas)]">
-        <div className="mx-auto flex max-w-[var(--shell-max-width)] items-center justify-between gap-2 px-3 py-2.5 sm:px-6">
-          <BrandWordmark compact />
-
-          <nav aria-label="Primary" className="hidden items-center gap-1 lg:flex">
-            {navItems.map((item) => renderNavItem(item, false))}
+      {modeBadge && (
+        <div className="text-center">
+          <Badge tone="saffron">{modeBadge}</Badge>
+        </div>
+      )}
+      <header className="app-header">
+        <div className="app-frame">
+          <a href="/" className="inline-flex min-h-11 items-center">
+            <BrandWordmark compact />
+          </a>
+          <nav aria-label="Primary" className="hidden items-center gap-8 lg:flex">
+            {navItems.map((item) => renderNavItem(item))}
           </nav>
-
-          <div className="flex shrink-0 items-center gap-2">
-            {headerActions}
-            {modeBadge && (
-              <span className={headerActions ? "hidden sm:inline-flex" : "inline-flex"}>
-                <Badge tone="saffron">{modeBadge}</Badge>
+          <div className="flex items-center">
+            <div className="hidden items-center gap-1 lg:flex">{headerActions}</div>
+            <button
+              type="button"
+              aria-label={
+                cartSummary?.itemCount ? `Open cart · ${cartSummary.totalLabel}` : "Open cart"
+              }
+              onClick={openCart}
+              aria-description={`Delivering to ${locationLabel}`}
+              className="inline-flex min-h-11 min-w-11 items-center justify-center gap-2 rounded-lg text-sm font-semibold hover:bg-[var(--color-teal-soft)] lg:border lg:border-[var(--color-border-strong)] lg:px-4"
+            >
+              <BagIcon size={20} />
+              <span className="hidden lg:inline">
+                Cart{cartSummary?.itemCount ? ` · ${cartSummary.totalLabel}` : ""}
               </span>
-            )}
+            </button>
             <IconButton
               label="Open navigation menu"
-              variant="secondary"
               className="lg:hidden"
               onClick={() => setNavOpen(true)}
             >
@@ -180,50 +220,32 @@ export function AppShell({
           </div>
         </div>
       </header>
-
-      <div className="mx-auto grid w-full max-w-[var(--shell-max-width)] flex-1 grid-cols-1 gap-6 px-3 pt-5 pb-24 sm:px-6 lg:grid-cols-[minmax(0,1fr)_var(--cart-panel-width)] lg:items-start lg:gap-8 lg:pt-7 lg:pb-12">
-        <main id="main-content" tabIndex={-1} className="min-w-0 focus:outline-none">
+      <div className={`app-frame app-grid ${showCart ? "with-cart" : ""}`}>
+        <main id="main-content" tabIndex={-1} className="focus:outline-none">
           {children}
         </main>
-
-        <aside
-          aria-label="Order cart"
-          aria-description={`Delivering to ${locationLabel}`}
-          className="paper-theme hidden lg:sticky lg:top-[5.25rem] lg:block"
-        >
-          {panel}
-        </aside>
+        {showCart && !cartOpen && (
+          <aside
+            id="cart-rail"
+            tabIndex={-1}
+            aria-label="Order cart"
+            aria-description={`Delivering to ${locationLabel}`}
+            className="cart-rail hidden lg:block"
+          >
+            {panel}
+          </aside>
+        )}
       </div>
-
-      <footer className="hidden border-t border-[var(--color-border)] bg-[var(--color-surface)] py-4 text-xs text-[var(--color-ink-muted)] lg:block">
-        <div className="mx-auto flex max-w-[var(--shell-max-width)] flex-wrap items-center justify-between gap-2 px-6">
-          <span>Twiggy Genie · Simulated food-ordering assistant</span>
-        </div>
-      </footer>
-
-      <section
-        aria-label="Cart summary"
-        className="mobile-cart paper-theme fixed inset-x-0 bottom-0 z-30 border-t border-[var(--color-border-strong)] bg-[var(--color-surface-elevated)] px-3 py-2.5 shadow-[var(--shadow-overlay)] lg:hidden"
-      >
-        <div className="mx-auto flex max-w-[var(--shell-max-width)] items-center justify-between gap-3">
-          <div className="flex min-w-0 items-center gap-2.5">
-            <span className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-[var(--radius-md)] bg-[var(--color-teal-soft)] text-[var(--color-teal)]">
-              <BagIcon size={18} />
+      {showCart && (
+        <section aria-label="Cart summary" className="mobile-cart lg:hidden">
+          <button type="button" onClick={openCart} className="pair">
+            <span className="inline-flex items-center gap-2">
+              <BagIcon /> View cart · {itemLabel}
             </span>
-            <div className="min-w-0">
-              <p className="truncate text-sm font-semibold text-[var(--color-ink)]">
-                {itemLabel ? `Cart · ${itemLabel}` : "Cart"}
-              </p>
-              <p className="tabular-price text-xs text-[var(--color-ink-muted)]">
-                {cartSummary ? `Total ${cartSummary.totalLabel}` : "Cart not loaded"}
-              </p>
-            </div>
-          </div>
-          <Button variant="secondary" size="sm" onClick={() => setCartOpen(true)}>
-            Open cart
-          </Button>
-        </div>
-      </section>
+            {cartSummary?.totalLabel}
+          </button>
+        </section>
+      )}
 
       <Drawer
         open={navOpen}
@@ -235,17 +257,14 @@ export function AppShell({
         <nav aria-label="Mobile primary" className="flex flex-col gap-1.5">
           {navItems.map((item) => renderNavItem(item, true))}
         </nav>
-        <p className="mt-5 rounded-[var(--radius-md)] border border-[var(--color-border)] bg-[var(--color-surface)] p-3 text-xs leading-relaxed text-[var(--color-ink-muted)]">
-          Open an order to review its details, follow server status updates, or request
-          cancellation. MCP grants are shown once when created and can be revoked here.
-        </p>
+        <div className="mt-4 border-t border-[var(--color-border)] pt-4">{headerActions}</div>
       </Drawer>
 
       <Drawer
         open={cartOpen}
         onClose={() => setCartOpen(false)}
         title="Order cart"
-        panelClassName="paper-theme"
+        panelClassName="cart-drawer"
         description={cartSummary ? `${itemLabel} · ${cartSummary.totalLabel}` : "Cart not loaded"}
         side="bottom"
       >

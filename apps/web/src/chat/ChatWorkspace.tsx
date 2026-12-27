@@ -18,17 +18,16 @@ import { OrderTrackingTimeline } from "../orders/OrderTrackingTimeline";
 import type { AppPath } from "../navigation/routes";
 import {
   Alert,
-  Badge,
+  MapPinIcon,
+  ArrowIcon,
+  BrandMark,
   Button,
-  Card,
-  Divider,
   IconButton,
   LoadingState,
-  Textarea,
 } from "../components";
 import { createChatController, type ChatController } from "./chatController";
-import { RecommendationCard } from "./RecommendationCard";
-import type { ChatLifecycleStatus, ChatTurnRecord } from "./streamReducer";
+import { Recommendations } from "./RecommendationCard";
+import type { ChatTurnRecord } from "./streamReducer";
 import { ToolTraceList } from "./ToolTraceList";
 import { useVoiceInput } from "./useVoiceInput";
 import { ReadAloudButton, useVoicePlayback, VoiceIcon } from "./voicePlayback";
@@ -37,13 +36,17 @@ import { voiceFormat } from "@twiggy/contracts/voice";
 export type ChatExamplePrompt = {
   label: string;
   text: string;
+  editable?: boolean;
 };
 
 const DEFAULT_EXAMPLES: readonly ChatExamplePrompt[] = [
-  { label: "Vegetarian dishes", text: "Find vegetarian food" },
-  { label: "South Indian dishes", text: "Find South Indian food" },
-  { label: "Chinese under ₹350", text: "Find Chinese food under ₹350" },
-  { label: "Idli Sambar", text: "Find Idli Sambar" },
+  { editable: true, label: "Find vegetarian food", text: "Find vegetarian food" },
+  { editable: true, label: "Find masala dosa", text: "Find masala dosa" },
+  {
+    editable: true,
+    label: "Show me mild South Indian dishes",
+    text: "Show me mild South Indian dishes",
+  },
 ];
 
 type ChatWorkspaceProps = {
@@ -54,6 +57,9 @@ type ChatWorkspaceProps = {
   now?: () => number;
   orderTracker?: OrderTrackerRegistry;
   cartChanging?: boolean;
+  initialCartError?: string | null;
+  onEditCart?: () => void;
+  city?: string | null;
   onNavigate?: (path: AppPath) => void;
 };
 
@@ -77,11 +83,7 @@ function ChatOrderTracking({
     () => orderTracker.getSnapshot(orderId),
     [orderId, orderTracker],
   );
-  const snapshot = useSyncExternalStore(
-    subscribeToOrder,
-    getOrderSnapshot,
-    getOrderSnapshot,
-  );
+  const snapshot = useSyncExternalStore(subscribeToOrder, getOrderSnapshot, getOrderSnapshot);
 
   useEffect(() => {
     orderTracker.applyAuthoritativeOrder(order);
@@ -89,9 +91,7 @@ function ChatOrderTracking({
 
   return (
     <div className="space-y-3">
-      {order.status === "PLACED" ? (
-        <OrderConfirmedCard order={order} {...(onNavigate ? { onNavigate } : {})} />
-      ) : null}
+      <OrderConfirmedCard order={snapshot.order ?? order} {...(onNavigate ? { onNavigate } : {})} />
       <OrderTrackingTimeline
         snapshot={snapshot}
         compact
@@ -101,24 +101,13 @@ function ChatOrderTracking({
   );
 }
 
-function statusBadgeFor(status: ChatLifecycleStatus): {
-  label: string;
-  tone: "teal" | "saffron" | "success" | "error" | "neutral";
-} | null {
-  switch (status) {
-    case "streaming":
-      return { label: "Waiting for response", tone: "saffron" };
-    case "recovering":
-      return { label: "Recovering conversation", tone: "saffron" };
-    case "recovered":
-      return { label: "Recovered authoritative state", tone: "success" };
-    case "failed":
-      return { label: "Request failed", tone: "error" };
-    case "unknown":
-      return { label: "Request outcome unknown", tone: "error" };
-    case "idle":
-      return null;
-  }
+function UserMessage({ text }: { text: string }) {
+  return (
+    <p className="user-message">
+      <span className="sr-only">You · </span>
+      <span>{text}</span>
+    </p>
+  );
 }
 
 function TurnBubble({
@@ -129,6 +118,9 @@ function TurnBubble({
   actionsDisabled,
   onAction,
   voiceControl,
+  pending,
+  browse,
+  onRetry,
 }: {
   turn: ChatTurnRecord;
   isLatest: boolean;
@@ -137,142 +129,94 @@ function TurnBubble({
   actionsDisabled: boolean;
   onAction: (action: Action, label: string) => void;
   voiceControl: React.ReactNode;
+  pending: Action | null;
+  browse: boolean;
+  onRetry: () => void;
 }) {
-  const showRecommendations =
+  const snapshot = turn.promptSnapshot;
+  const current =
+    isLatest && turn.status === "done" && !turn.error && activePrompt?.ref === snapshot?.ref
+      ? activePrompt
+      : null;
+  const question = snapshot?.kind === "clarify" ? snapshot.text : null;
+  const text = turn.assistantText.trim();
+  const user = turn.userText || turn.actionLabel;
+  const empty =
     isLatest &&
-    activePrompt?.kind === "recommend" &&
-    turn.promptSnapshot?.kind === "recommend" &&
-    activePrompt.ref === turn.promptSnapshot.ref &&
-    activePrompt.candidates.length > 0;
-  const showClarify =
-    isLatest &&
-    activePrompt?.kind === "clarify" &&
-    turn.promptSnapshot?.kind === "clarify" &&
-    activePrompt.ref === turn.promptSnapshot.ref;
-  const showEmptyBrowse =
-    isLatest &&
+    browse &&
+    !current &&
     turn.status === "done" &&
-    turn.promptSnapshot === null &&
-    turn.error === null &&
-    turn.assistantText.length > 0;
-
-  const userDisplayText = turn.userText || turn.actionLabel || "";
-  const primaryCartItem = latestCart?.items[0] ?? null;
-  const recommendationCartMatches =
-    activePrompt?.kind === "recommend" && latestCart?.version === activePrompt.cartVersion;
-
+    !turn.error &&
+    turn.traces.some(
+      (t) => t.status === "succeeded" && (t.tool === "search_restaurants" || t.tool === "get_menu"),
+    );
+  const historical =
+    !current && !text && !question && !turn.error && snapshot
+      ? snapshot.kind === "recommend"
+        ? snapshot.candidates.map((c) => c.dish.name).join(" · ")
+        : snapshot.kind === "first" || snapshot.kind === "extra"
+          ? `Order review · ${snapshot.restaurant.name}`
+          : snapshot.text
+      : "";
   return (
-    <article className="flex flex-col gap-3">
-      {userDisplayText && (
-        <div className="flex justify-end">
-          <div className="max-w-[85%] rounded-[var(--radius-lg)] border border-[var(--color-teal-border)] bg-[var(--color-teal-soft)] px-4 py-2.5 text-sm leading-relaxed text-[var(--color-ink)]">
-            <p className="mb-0.5 text-[0.6875rem] font-semibold tracking-wide text-[var(--color-teal)] uppercase">
-              You
-            </p>
-            <p className="whitespace-pre-wrap break-words">{userDisplayText}</p>
+    <article>
+      {user && <UserMessage text={user} />}
+      {(text ||
+        question ||
+        historical ||
+        turn.error ||
+        current?.kind === "recommend" ||
+        turn.traces.length > 0 ||
+        empty) && (
+        <div data-genie-reply="" tabIndex={-1}>
+          <div className="pair">
+            <div className="flex items-center gap-2 font-semibold text-[var(--color-teal)]">
+              <BrandMark size={23} /> Genie {voiceControl}
+            </div>
+            <ToolTraceList traces={turn.traces} />
           </div>
+          {text && (
+            <p
+              className={
+                text.length < 130
+                  ? "display my-2 whitespace-pre-wrap"
+                  : "my-3 max-w-prose whitespace-pre-wrap"
+              }
+            >
+              {text}
+            </p>
+          )}
+          {question && !text.includes(question) && <p className="display mt-2">{question}</p>}
+          {historical && <p>{historical}</p>}
+          {turn.error && (
+            <Alert tone="error" title="Request unsuccessful">
+              {turn.error.error.message}{" "}
+              <details>
+                <summary className="action-link">Error details</summary>
+                {turn.error.error.code}
+              </details>
+            </Alert>
+          )}
+          {empty && (
+            <div className="mt-3">
+              <p>No matching eligible dishes were returned. Try another cuisine or dish.</p>
+              <button type="button" onClick={onRetry} className="action-link">
+                Ask about another dish
+              </button>
+            </div>
+          )}
+          {current?.kind === "recommend" && (
+            <Recommendations
+              key={current.ref}
+              prompt={current}
+              cart={latestCart}
+              disabled={actionsDisabled}
+              pending={pending}
+              onAction={onAction}
+            />
+          )}
         </div>
       )}
-
-      <div data-genie-reply="" className="flex flex-col gap-2.5 rounded-[var(--radius-lg)] border border-[var(--color-border)] p-4">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <span className="text-xs font-bold tracking-wide text-[var(--color-ink-secondary)] uppercase">
-            Twiggy Genie
-          </span>
-          <div className="flex items-center gap-2">
-            {turn.status === "failed" && <Badge tone="error">Failed</Badge>}
-            {turn.status === "unknown" && <Badge tone="saffron">Outcome unknown</Badge>}
-            {voiceControl}
-          </div>
-        </div>
-
-        <ToolTraceList traces={turn.traces} />
-
-        {turn.assistantText && (
-          <p className="whitespace-pre-wrap break-words text-[0.9375rem] leading-relaxed text-[var(--color-ink)]">
-            {turn.assistantText}
-          </p>
-        )}
-
-        {turn.error && (
-          <Alert tone="error" title={`Could not complete request (${turn.error.error.code})`}>
-            {turn.error.error.message}
-          </Alert>
-        )}
-
-        {showClarify && activePrompt?.kind === "clarify" && (
-          <Alert tone="info" title="Clarification needed">
-            <p className="whitespace-pre-wrap break-words font-medium text-[var(--color-ink)]">
-              {activePrompt.text}
-            </p>
-            <p className="mt-1 text-xs text-[var(--color-ink-secondary)]">
-              Reply in the message box below — your response will be bound to this question.
-            </p>
-          </Alert>
-        )}
-
-        {showEmptyBrowse && (
-          <div className="rounded-[var(--radius-md)] border border-dashed border-[var(--color-border-strong)] bg-[var(--color-surface)] px-3.5 py-2.5 text-xs text-[var(--color-ink-secondary)]">
-            No matching eligible dishes were returned for this request. Try adjusting your query or
-            updating your profile restrictions.
-          </div>
-        )}
-
-        {showRecommendations && activePrompt?.kind === "recommend" && (
-          <section
-            aria-label="Food recommendations"
-            className="mt-1 grid grid-cols-1 gap-3 sm:grid-cols-2"
-          >
-            {!recommendationCartMatches && (
-              <p className="text-sm text-[var(--color-ink-secondary)] sm:col-span-2">
-                {latestCart
-                  ? "Your cart changed. Ask Genie for fresh recommendations."
-                  : "Refresh your cart to check which dishes you can add."}
-              </p>
-            )}
-            {activePrompt.candidates.map((candidate) => (
-              <RecommendationCard
-                key={`${candidate.restaurant.id}-${candidate.dish.id}`}
-                candidate={candidate}
-                cartVersion={activePrompt.cartVersion}
-                disabled={actionsDisabled || !recommendationCartMatches}
-                separateOrder={Boolean(
-                  recommendationCartMatches &&
-                    latestCart?.restaurantId &&
-                    latestCart.restaurantId !== candidate.restaurant.id,
-                )}
-                onSelect={(dishId, quantity, dishName) =>
-                  onAction(
-                    {
-                      kind: "select",
-                      dishId,
-                      cartVersion: activePrompt.cartVersion,
-                      quantity,
-                    },
-                    `Add ${quantity}× ${dishName} to cart`,
-                  )
-                }
-                swapFromDish={
-                  primaryCartItem && primaryCartItem.dish.restaurantId === candidate.restaurant.id
-                    ? { id: primaryCartItem.dish.id, name: primaryCartItem.dish.name }
-                    : null
-                }
-                onSwap={(fromDishId, toDishId, fromName, toName) =>
-                  onAction(
-                    {
-                      kind: "swap",
-                      fromDishId,
-                      toDishId,
-                      cartVersion: activePrompt.cartVersion,
-                    },
-                    `Swap ${fromName} for ${toName}`,
-                  )
-                }
-              />
-            ))}
-          </section>
-        )}
-      </div>
     </article>
   );
 }
@@ -285,6 +229,9 @@ export function ChatWorkspace({
   now = Date.now,
   orderTracker,
   cartChanging = false,
+  city,
+  initialCartError,
+  onEditCart,
   onNavigate,
 }: ChatWorkspaceProps) {
   const {
@@ -323,7 +270,7 @@ export function ChatWorkspace({
 
   const [draft, setDraft] = useState("");
   const [composerError, setComposerError] = useState<string | null>(null);
-  const [announcement, setAnnouncement] = useState("");
+  const [newReply, setNewReply] = useState(false);
   const composerRef = useRef<HTMLTextAreaElement>(null);
   const cartQuantityTurn = chat.lastActionKind === "setQuantity";
   const visibleTurns = chat.turns.filter((turn) => turn.action?.kind !== "setQuantity");
@@ -341,6 +288,7 @@ export function ChatWorkspace({
   }, [ownsController, controller]);
 
   useEffect(() => {
+    if (cartChanging) return;
     if (!initialConversationId) {
       restoredRef.current = null;
       return;
@@ -352,7 +300,7 @@ export function ChatWorkspace({
       restoredRef.current = initialConversationId;
       void controller.restoreConversation(initialConversationId);
     }
-  }, [initialConversationId, chat.conversationId, controller]);
+  }, [initialConversationId, chat.conversationId, controller, cartChanging]);
 
   useEffect(() => {
     if (previewInvalidationCount !== prevInvalidationRef.current) {
@@ -363,64 +311,61 @@ export function ChatWorkspace({
     }
   }, [previewInvalidationCount, controller]);
 
-  useEffect(() => {
-    if (cartQuantityTurn) {
-      setAnnouncement("");
-      return;
-    }
-    if (chat.status === "recovering") {
-      setAnnouncement("Recovering authoritative conversation state.");
-    } else if (chat.status === "recovered") {
-      setAnnouncement("Conversation state recovered.");
-    } else if (chat.status === "unknown") {
-      setAnnouncement("Request outcome is unknown. Reconcile before sending another message.");
-    } else if (chat.status === "failed" && chat.lastError) {
-      setAnnouncement(`Request failed: ${chat.lastError.message}`);
-    } else if (chat.status === "idle" && chat.prompt?.kind === "extra") {
-      setAnnouncement("High-value order requires a separate second confirmation.");
-    } else if (chat.status === "idle" && chat.prompt?.kind === "first") {
-      setAnnouncement("Checkout review is ready for your approval.");
-    } else if (chat.status === "idle" && chat.latestOrder && chat.chatState === "Tracking") {
-      setAnnouncement("Order placed successfully.");
-    } else if (chat.status === "idle" && chat.turns.length > 0) {
-      const latest = chat.turns.at(-1);
-      if (latest?.status === "done") {
-        setAnnouncement("Genie finished responding.");
-      }
-    }
-  }, [
-    cartQuantityTurn,
-    chat.status,
-    chat.lastError,
-    chat.turns,
-    chat.prompt,
-    chat.latestOrder,
-    chat.chatState,
-  ]);
-
   const turnCount = visibleTurns.length;
   const activeStreaming = visibleActiveTurn !== null;
   const lastTurn = visibleTurns.at(-1)?.localId;
   const previousTurn = useRef(lastTurn);
+  const jumpToLatest = useCallback(() => {
+    const target =
+      document.getElementById("checkout-heading") ??
+      document.getElementById("current-order") ??
+      transcriptRef.current?.querySelector<HTMLElement>(
+        ":scope > article:last-of-type > [data-genie-reply]",
+      );
+    target?.scrollIntoView({ block: "start" });
+    setNewReply(false);
+  }, []);
   useEffect(() => {
     if (activeStreaming) {
+      setNewReply(false);
       userScrolledUpRef.current = false;
-      let furthest = window.scrollY;
-      const onScroll = () => {
-        furthest = Math.max(furthest, window.scrollY);
-        if (window.scrollY < furthest - 24) userScrolledUpRef.current = true;
+      // Retiring a long menu or review shortens the document. Only treat upward
+      // scrolling after reader input as a request to keep the reading position.
+      let start: number | null = null;
+      const observeInput = (event: Event) => {
+        if (
+          event instanceof globalThis.KeyboardEvent &&
+          !["PageUp", "ArrowUp", "Home"].includes(event.key)
+        )
+          return;
+        if (event instanceof WheelEvent && event.deltaY >= 0) return;
+        if (event instanceof PointerEvent && event.clientX < document.documentElement.clientWidth)
+          return;
+        start ??= window.scrollY;
       };
+      const onScroll = () => {
+        if (start === null) return;
+        start = Math.max(start, window.scrollY);
+        if (window.scrollY < start - 24) userScrolledUpRef.current = true;
+      };
+      const events = ["wheel", "touchmove", "keydown", "pointerdown"];
+      for (const name of events) window.addEventListener(name, observeInput, { passive: true });
       window.addEventListener("scroll", onScroll, { passive: true });
-      return () => window.removeEventListener("scroll", onScroll);
+      return () => {
+        for (const name of events) window.removeEventListener(name, observeInput);
+        window.removeEventListener("scroll", onScroll);
+      };
     }
-    if (lastTurn && lastTurn !== previousTurn.current && !userScrolledUpRef.current &&
-      !document.querySelector('[role="dialog"]')) {
-      const heading = document.getElementById("checkout-heading");
-      const reply = transcriptRef.current?.querySelector(":scope > article:last-of-type > [data-genie-reply]");
-      (heading ?? reply)?.scrollIntoView({ block: "start" });
+    if (
+      lastTurn &&
+      lastTurn !== previousTurn.current &&
+      !document.querySelector('[role="dialog"]')
+    ) {
+      if (userScrolledUpRef.current) setNewReply(true);
+      else jumpToLatest();
     }
     previousTurn.current = lastTurn;
-  }, [activeStreaming, lastTurn]);
+  }, [activeStreaming, lastTurn, jumpToLatest]);
 
   const isBusy =
     cartChanging ||
@@ -430,13 +375,18 @@ export function ChatWorkspace({
   const isUncertain = chat.status === "unknown";
   const composerLocked = isBusy || isUncertain;
   const playback = useVoicePlayback(initialConversationId);
-  const voice = useVoiceInput(transport.transcribeVoice, initialConversationId, composerLocked, (text) => {
-    setDraft((current) => current.trimEnd() ? `${current.trimEnd()} ${text}` : text);
-    setComposerError(null);
-    composerRef.current?.focus();
-  });
+  const voice = useVoiceInput(
+    transport.transcribeVoice,
+    initialConversationId,
+    composerLocked,
+    (text) => {
+      setDraft((current) => (current.trimEnd() ? `${current.trimEnd()} ${text}` : text));
+      setComposerError(null);
+      composerRef.current?.focus();
+    },
+  );
   const voiceBusy = voice.state !== "idle";
-  const badge = cartQuantityTurn ? null : statusBadgeFor(chat.status);
+
   const effectiveCart = chat.latestCart ?? sessionCart;
 
   // Authoritative checkout review prompt ONLY — never intermediate SSE preview frames or historical prompts.
@@ -448,6 +398,12 @@ export function ChatWorkspace({
       ? chat.prompt
       : null;
 
+  useEffect(() => {
+    if (activeCheckoutPrompt?.kind === "extra" && !userScrolledUpRef.current) {
+      document.getElementById("checkout-heading")?.focus({ preventScroll: true });
+    }
+  }, [activeCheckoutPrompt?.kind]);
+
   // Authoritative placed order ONLY after receiving an authoritative order frame in Tracking state.
   const confirmedOrder =
     !isBusy && chat.chatState === "Tracking" && chat.latestOrder ? chat.latestOrder : null;
@@ -458,10 +414,10 @@ export function ChatWorkspace({
     playback.stop();
     setDraft("");
     setComposerError(null);
-    setAnnouncement("New chat ready.");
+    setNewReply(false);
     userScrolledUpRef.current = false;
     onNavigate?.("/chat");
-    composerRef.current?.focus();
+    requestAnimationFrame(() => composerRef.current?.focus());
   }
 
   async function submitText(textToSend: string) {
@@ -478,12 +434,21 @@ export function ChatWorkspace({
     }
   }
 
-  async function submitAction(action: Action, label: string) {
+  async function submitAction(action: Action, label: string, edit = false) {
     if (composerLocked) return;
     setComposerError(null);
     const result = await controller.sendAction(action, { label });
-    if (!result.ok && result.error) {
-      setComposerError(result.error);
+    if (!result.ok && result.error) setComposerError(result.error);
+    const latest = controller.getSnapshot();
+    if (
+      action.kind === "decline" &&
+      result.ok &&
+      latest.status === "idle" &&
+      !latest.prompt &&
+      !latest.lastError
+    ) {
+      if (edit) onEditCart?.();
+      else requestAnimationFrame(() => composerRef.current?.focus());
     }
   }
 
@@ -494,6 +459,10 @@ export function ChatWorkspace({
 
   function handleComposerKeyDown(event: KeyboardEvent<HTMLTextAreaElement>) {
     if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
+      if (event.repeat) {
+        event.preventDefault();
+        return;
+      }
       event.preventDefault();
       void submitText(draft);
     }
@@ -501,293 +470,394 @@ export function ChatWorkspace({
 
   const trimmedLength = draft.trim().length;
 
+  const welcome =
+    turnCount === 0 &&
+    !visibleActiveTurn &&
+    !chat.restoring &&
+    !initialConversationId &&
+    !isUncertain;
+  const placing = chat.lastActionKind === "first" || chat.lastActionKind === "extra";
+  const pendingMenu =
+    chat.activeTurn?.action?.kind === "select" || chat.activeTurn?.action?.kind === "swap"
+      ? chat.activeTurn.action
+      : null;
+  const latest = visibleTurns.at(-1);
+  const announcement =
+    !cartQuantityTurn &&
+    chat.status === "idle" &&
+    latest?.status === "done" &&
+    !activeCheckoutPrompt &&
+    !confirmedOrder
+      ? latest.assistantText || (chat.prompt?.kind === "clarify" ? chat.prompt.text : "")
+      : "";
+  const photo = welcome && !effectiveCart?.items.length && !cartChanging && !initialCartError;
   return (
-    <div className="flex flex-col gap-5">
-      <div className="sr-only" aria-live="polite" aria-atomic="true">
-        {announcement}
-      </div>
+    <div className={welcome && photo ? "welcome-grid" : "conversation"}>
+      <div className="min-w-0 space-y-5">
+        <div className="sr-only" aria-live="polite" aria-atomic="true">
+          {announcement}
+        </div>
+        {welcome ? (
+          <header>
+            {city && (
+              <p className="flex items-center gap-2 text-sm font-semibold text-[var(--color-teal)]">
+                <MapPinIcon />
+                {city}
+              </p>
+            )}
+            <h1 className="welcome-title">
+              What sounds <i>good?</i>
+            </h1>
+            <p className="max-w-prose text-[var(--color-ink-secondary)]">
+              Tell me what you’re craving. I’ll check your preferences and show you the total before
+              you order.
+            </p>
+          </header>
+        ) : (
+          <h1 className="sr-only">Genie chat</h1>
+        )}
+        {initialCartError && <Alert tone="warning">{initialCartError}</Alert>}
+        {!cartQuantityTurn && chat.status === "recovering" && (
+          <LoadingState
+            label={
+              placing ? "Checking whether your order went through…" : "Checking your last request…"
+            }
+            lines={2}
+          />
+        )}
 
-      <header className="flex flex-wrap items-center gap-2">
-        <h1 className="text-lg font-bold text-[var(--color-ink)]">Genie chat</h1>
-        {badge && <Badge tone={badge.tone}>{badge.label}</Badge>}
-      </header>
+        {!cartQuantityTurn && chat.status === "recovered" && chat.statusMessage && (
+          <Alert tone="success" title="Conversation recovered">
+            Your latest conversation is ready.
+          </Alert>
+        )}
 
-      {!cartQuantityTurn && chat.status === "recovering" && (
-        <LoadingState
-          label={chat.statusMessage ?? "Recovering authoritative conversation state…"}
-          lines={2}
-        />
-      )}
+        {!cartQuantityTurn && chat.status === "unknown" && (
+          <Alert
+            tone="warning"
+            title="Request outcome unknown"
+            action={
+              <Button variant="primary" size="sm" onClick={() => void controller.reconcile()}>
+                Check last request
+              </Button>
+            }
+          >
+            {placing
+              ? "Your order may have gone through. Check before ordering again."
+              : "We couldn’t verify the last change. Check its status before continuing."}
+            <button
+              type="button"
+              className="action-link block"
+              onClick={() => onNavigate?.("/orders")}
+            >
+              View orders
+            </button>
+          </Alert>
+        )}
 
-      {!cartQuantityTurn && chat.status === "recovered" && chat.statusMessage && (
-        <Alert tone="success" title="Conversation recovered">
-          {chat.statusMessage}
-        </Alert>
-      )}
+        {chat.promptInvalidatedReason && !activeCheckoutPrompt && (
+          <Alert
+            tone="warning"
+            title="Previous checkout review invalidated"
+            action={
+              effectiveCart && effectiveCart.items.length > 0 && chat.conversationId ? (
+                <Button
+                  variant="primary"
+                  size="sm"
+                  disabled={composerLocked}
+                  onClick={() =>
+                    void submitAction(
+                      { kind: "review", cartVersion: effectiveCart.version },
+                      "Request fresh checkout review",
+                    )
+                  }
+                >
+                  Request fresh review
+                </Button>
+              ) : undefined
+            }
+          >
+            {chat.promptInvalidatedReason}
+          </Alert>
+        )}
 
-      {!cartQuantityTurn && chat.status === "unknown" && (
-        <Alert
-          tone="warning"
-          title="Request outcome unknown"
-          action={
-            <Button variant="primary" size="sm" onClick={() => void controller.reconcile()}>
-              Reconcile conversation
-            </Button>
-          }
-        >
-          {chat.statusMessage ??
-            "The last turn did not complete cleanly. Reconcile authoritative state before sending another message."}
-        </Alert>
-      )}
+        {!cartQuantityTurn &&
+          chat.status === "failed" &&
+          chat.turns.length === 0 &&
+          chat.lastError && (
+            <Alert tone="error" title={`Request failed (${chat.lastError.code})`}>
+              {chat.lastError.message}
+            </Alert>
+          )}
 
-      {chat.promptInvalidatedReason && !activeCheckoutPrompt && (
-        <Alert
-          tone="warning"
-          title="Previous checkout review invalidated"
-          action={
-            effectiveCart && effectiveCart.items.length > 0 && chat.conversationId ? (
-              <Button
-                variant="primary"
-                size="sm"
-                disabled={composerLocked}
-                onClick={() =>
-                  void submitAction(
-                    { kind: "review", cartVersion: effectiveCart.version },
-                    "Request fresh checkout review",
+        {!welcome && (
+          <section
+            id="conversation"
+            tabIndex={-1}
+            ref={transcriptRef}
+            aria-label="Conversation transcript"
+            className="flex flex-col gap-8"
+          >
+            {visibleTurns.map((turn) => (
+              <TurnBubble
+                key={turn.localId}
+                turn={turn}
+                isLatest={turn === chat.turns.at(-1) && (!chat.activeTurn || !!pendingMenu)}
+                pending={pendingMenu}
+                browse={chat.chatState === "Browse" || chat.chatState === "Ready"}
+                onRetry={() => composerRef.current?.focus()}
+                activePrompt={pendingMenu ? turn.promptSnapshot : chat.prompt}
+                latestCart={effectiveCart}
+                actionsDisabled={composerLocked}
+                onAction={(action, label) => void submitAction(action, label)}
+                voiceControl={
+                  turn.assistantText && (
+                    <ReadAloudButton
+                      speaking={playback.speakingId === turn.localId}
+                      disabled={voiceBusy}
+                      onToggle={() => playback.toggle(turn.localId, turn.assistantText)}
+                    />
                   )
                 }
-              >
-                Request fresh review
-              </Button>
-            ) : undefined
-          }
-        >
-          {chat.promptInvalidatedReason}
-        </Alert>
-      )}
-
-      {!cartQuantityTurn && chat.status === "failed" && chat.turns.length === 0 && chat.lastError && (
-        <Alert tone="error" title={`Request failed (${chat.lastError.code})`}>
-          {chat.lastError.message}
-        </Alert>
-      )}
-
-      {turnCount === 0 && !visibleActiveTurn && !chat.restoring ? (
-        <Card as="section" tone="canvas" aria-label="Start a conversation with Genie">
-          <h2 className="text-lg font-bold text-[var(--color-ink)]">
-            What would you like to eat today?
-          </h2>
-          <p className="mt-1.5 text-sm leading-relaxed text-[var(--color-ink-secondary)]">
-            Ask Genie for dishes matched to your saved diet, allergen exclusions, and budget.
-            Recommendations are verified server-side and nothing is ordered without your approval.
-          </p>
-          <Divider />
-          <p className="text-xs font-semibold tracking-wide text-[var(--color-ink-muted)] uppercase">
-            Try asking
-          </p>
-          <div className="mt-2.5 flex flex-wrap gap-2">
-            {examples.map((example) => (
-              <Button
-                key={example.text}
-                variant="secondary"
-                size="sm"
-                disabled={composerLocked || voiceBusy}
-                onClick={() => void submitText(example.text)}
-              >
-                {example.label}
-              </Button>
+              />
             ))}
-          </div>
-        </Card>
-      ) : (
-        <section ref={transcriptRef} aria-label="Conversation transcript" className="flex flex-col gap-4">
-          {visibleTurns.map((turn) => (
-            <TurnBubble
-              key={turn.localId}
-              turn={turn}
-              isLatest={turn === chat.turns.at(-1) && !chat.activeTurn}
-              activePrompt={chat.prompt}
-              latestCart={effectiveCart}
-              actionsDisabled={composerLocked}
-              onAction={(action, label) => void submitAction(action, label)}
-              voiceControl={turn.assistantText && (
-                <ReadAloudButton
-                  speaking={playback.speakingId === turn.localId}
-                  disabled={voiceBusy}
-                  onToggle={() => playback.toggle(turn.localId, turn.assistantText)}
+
+            {visibleActiveTurn && chat.status === "streaming" && (
+              <article aria-label="Active response">
+                <UserMessage
+                  text={
+                    visibleActiveTurn.userText ||
+                    visibleActiveTurn.actionLabel ||
+                    "Submitting request…"
+                  }
                 />
-              )}
-            />
-          ))}
-
-          {visibleActiveTurn && (
-            <article className="flex flex-col gap-3" aria-label="Active response">
-              <div className="flex justify-end">
-                <div className="max-w-[85%] rounded-[var(--radius-lg)] border border-[var(--color-teal-border)] bg-[var(--color-teal-soft)] px-4 py-2.5 text-sm leading-relaxed text-[var(--color-ink)]">
-                  <p className="mb-0.5 text-[0.6875rem] font-semibold tracking-wide text-[var(--color-teal)] uppercase">
-                    You
-                  </p>
-                  <p className="whitespace-pre-wrap break-words">
-                    {visibleActiveTurn.userText || visibleActiveTurn.actionLabel || "Submitting action…"}
-                  </p>
-                </div>
-              </div>
-
-              <div className="flex flex-col gap-2.5 rounded-[var(--radius-lg)] border border-[var(--color-teal-border)] p-4">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <span className="text-xs font-bold tracking-wide text-[var(--color-teal)] uppercase">
-                    Twiggy Genie · Streaming
-                  </span>
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    onClick={() => controller.stopWaiting()}
-                  >
+                <div className="pair">
+                  {visibleActiveTurn.traces.length ? (
+                    <ToolTraceList traces={visibleActiveTurn.traces} />
+                  ) : (
+                    <LoadingState
+                      label="Waiting for Genie…"
+                      lines={visibleActiveTurn.assistantText ? 0 : 2}
+                    />
+                  )}
+                  <Button variant="ghost" size="sm" onClick={() => controller.stopWaiting()}>
                     Stop waiting
                   </Button>
                 </div>
+                <p className="whitespace-pre-wrap">{visibleActiveTurn.assistantText}</p>
+              </article>
+            )}
+            {playback.message && (
+              <p role="status" className="text-xs text-[var(--color-ink-secondary)]">
+                {playback.message}
+              </p>
+            )}
+          </section>
+        )}
 
-                <ToolTraceList traces={visibleActiveTurn.traces} defaultOpen={true} />
+        {activeCheckoutPrompt && (
+          <CheckoutReviewCard
+            key={activeCheckoutPrompt.ref}
+            prompt={activeCheckoutPrompt}
+            profile={profile}
+            latestCart={effectiveCart}
+            nowMs={now()}
+            busy={isBusy}
+            uncertain={isUncertain}
+            onAction={(action, label, edit) => void submitAction(action, label, edit)}
+          />
+        )}
 
-                {visibleActiveTurn.assistantText ? (
-                  <p className="whitespace-pre-wrap break-words text-[0.9375rem] leading-relaxed text-[var(--color-ink)]">
-                    {visibleActiveTurn.assistantText}
-                  </p>
-                ) : (
-                  <LoadingState
-                    label={chat.statusMessage ?? "Waiting for response…"}
-                    lines={2}
-                  />
+        {confirmedOrder &&
+          (orderTracker ? (
+            <ChatOrderTracking
+              order={confirmedOrder}
+              orderTracker={orderTracker}
+              {...(onNavigate ? { onNavigate } : {})}
+            />
+          ) : confirmedOrder.status === "PLACED" ? (
+            <OrderConfirmedCard order={confirmedOrder} {...(onNavigate ? { onNavigate } : {})} />
+          ) : null)}
+
+        <section
+          aria-label="Message composer"
+          className={welcome || activeCheckoutPrompt ? "composer" : "composer docked"}
+        >
+          {newReply && (
+            <Button
+              type="button"
+              className="fixed top-24 left-1/2 -translate-x-1/2 z-10 shadow-md"
+              onClick={jumpToLatest}
+            >
+              New reply ↓
+            </Button>
+          )}
+          {chat.prompt?.kind === "clarify" && <p className="helper">Reply to Genie’s question</p>}
+          <form noValidate onSubmit={handleFormSubmit}>
+            <div className="compose-box">
+              <label className="sr-only" htmlFor="chat-composer">
+                Ask Twiggy Genie
+              </label>
+              <textarea
+                ref={composerRef}
+                id="chat-composer"
+                rows={1}
+                value={draft}
+                placeholder={
+                  isUncertain
+                    ? "Check your last request…"
+                    : welcome
+                      ? "Ask for a dish…"
+                      : "Ask Genie…"
+                }
+                disabled={composerLocked}
+                aria-describedby="compose-hint compose-error"
+                aria-invalid={!!composerError}
+                onChange={(e) => {
+                  setDraft(e.target.value);
+                  setComposerError(null);
+                }}
+                onKeyDown={handleComposerKeyDown}
+              />
+              <div className="flex items-center gap-1">
+                {transport.transcribeVoice && (
+                  <IconButton
+                    variant="ghost"
+                    className="shrink-0"
+                    aria-describedby="voice-notice chat-voice-status"
+                    label={voice.state === "recording" ? "Stop recording" : "Record voice message"}
+                    disabled={
+                      composerLocked ||
+                      !voice.supported ||
+                      voice.state === "requesting" ||
+                      voice.state === "transcribing"
+                    }
+                    onClick={() => {
+                      if (voice.state === "recording") voice.stop();
+                      else {
+                        playback.stop();
+                        void voice.start();
+                      }
+                    }}
+                  >
+                    <VoiceIcon kind={voice.state === "recording" ? "stop" : "microphone"} />
+                  </IconButton>
+                )}
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  className="ml-auto"
+                  disabled={composerLocked}
+                  onClick={startNewChat}
+                >
+                  New chat
+                </Button>
+                <Button
+                  type="submit"
+                  size="sm"
+                  aria-label="Send message"
+                  disabled={composerLocked || voiceBusy || !trimmedLength}
+                >
+                  <ArrowIcon className="-rotate-90" />
+                </Button>
+              </div>
+            </div>
+            <p className="sr-only" id="compose-hint">
+              Enter to send. Shift+Enter for a new line. Up to 2,000 characters.
+            </p>
+            <div className="pair mt-1 helper">
+              {transport.transcribeVoice && (
+                <span id="voice-notice">Groq transcribes voice clips.</span>
+              )}
+              {trimmedLength >= 1800 && <span>{trimmedLength} / 2,000 characters</span>}
+            </div>
+            <div id="compose-error">
+              {composerError && <Alert tone="error">{composerError}</Alert>}
+            </div>
+            {transport.transcribeVoice && (
+              <div className="flex items-center justify-between gap-2">
+                <p
+                  id="chat-voice-status"
+                  role="status"
+                  className="min-w-0 text-sm text-[var(--color-ink-secondary)]"
+                >
+                  {!voice.supported
+                    ? "Voice recording is unavailable in this browser."
+                    : voice.state === "requesting"
+                      ? "Waiting for microphone permission…"
+                      : voice.state === "recording"
+                        ? `Recording… up to ${voiceFormat.maxSeconds} seconds.`
+                        : voice.state === "transcribing"
+                          ? "Transcribing…"
+                          : voice.message || ""}
+                </p>
+                {voiceBusy && (
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    className="min-h-11 shrink-0"
+                    onClick={voice.cancel}
+                  >
+                    Cancel voice
+                  </Button>
                 )}
               </div>
-            </article>
-          )}
-          {playback.message && (
-            <p role="status" className="text-xs text-[var(--color-ink-secondary)]">
-              {playback.message}
-            </p>
-          )}
+            )}
+          </form>
         </section>
-      )}
-
-      {activeCheckoutPrompt && (
-        <CheckoutReviewCard
-          prompt={activeCheckoutPrompt}
-          profile={profile}
-          latestCart={effectiveCart}
-          nowMs={now()}
-          busy={isBusy}
-          uncertain={isUncertain}
-          onAction={(action, label) => void submitAction(action, label)}
-        />
-      )}
-
-      {confirmedOrder &&
-        (orderTracker ? (
-          <ChatOrderTracking
-            order={confirmedOrder}
-            orderTracker={orderTracker}
-            {...(onNavigate ? { onNavigate } : {})}
-          />
-        ) : confirmedOrder.status === "PLACED" ? (
-          <OrderConfirmedCard
-            order={confirmedOrder}
-            {...(onNavigate ? { onNavigate } : {})}
-          />
-        ) : null)}
-
-      <Card as="section" tone="canvas" aria-label="Message composer">
-        <form onSubmit={handleFormSubmit} noValidate className="flex flex-col gap-3">
-          {chat.prompt?.kind === "clarify" && (
-            <p className="text-xs font-semibold text-[var(--color-teal)]">
-              Replying to Genie&apos;s clarification question
-            </p>
-          )}
-
-          <Textarea
-            ref={composerRef}
-            id="chat-composer"
-            label="Ask Twiggy Genie"
-            placeholder={
-              isUncertain
-                ? cartQuantityTurn
-                  ? "Check the quantity update in your cart…"
-                  : "Reconcile the previous turn before sending a new message…"
-                : "Ask for a dish, cuisine, spice level, or meal under your budget…"
-            }
-            rows={2}
-            value={draft}
-            onChange={(e) => {
-              setDraft(e.target.value);
-              if (composerError) setComposerError(null);
-            }}
-            onKeyDown={handleComposerKeyDown}
-            disabled={composerLocked}
-            hint="Press Enter to send, Shift+Enter for a new line. Max 2,000 characters."
-            {...(composerError ? { error: composerError } : {})}
-            trailingControl={
-              transport.transcribeVoice && (
-                <IconButton
-                  variant="secondary"
-                  className="shrink-0"
-                  aria-describedby="chat-voice-status"
-                  label={voice.state === "recording" ? "Stop recording" : "Record voice message"}
-                  disabled={composerLocked || !voice.supported ||
-                    voice.state === "requesting" || voice.state === "transcribing"}
-                  onClick={() => {
-                    if (voice.state === "recording") voice.stop();
-                    else {
-                      playback.stop();
-                      void voice.start();
-                    }
-                  }}
-                >
-                  <VoiceIcon kind={voice.state === "recording" ? "stop" : "microphone"} />
-                </IconButton>
-              )
-            }
-          />
-
-          {transport.transcribeVoice && (
-            <div className="flex items-center justify-between gap-2">
-              <p id="chat-voice-status" role="status" className="min-w-0 text-xs text-[var(--color-ink-secondary)]">
-                {!voice.supported ? "Voice recording is unavailable in this browser."
-                  : voice.state === "requesting" ? "Waiting for microphone permission…"
-                  : voice.state === "recording" ? `Recording… up to ${voiceFormat.maxSeconds} seconds.`
-                  : voice.state === "transcribing" ? "Transcribing…"
-                  : voice.message || "Voice clips are sent to Groq for transcription."}
-              </p>
-              {voiceBusy && (
-                <Button variant="ghost" size="sm" className="min-h-11 shrink-0" onClick={voice.cancel}>
-                  Cancel voice
-                </Button>
-              )}
-            </div>
-          )}
-
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <span className="tabular-price text-xs text-[var(--color-ink-muted)]">
-              {trimmedLength} / 2,000 characters
-            </span>
-            <div className="ml-auto flex items-center gap-2">
-              <Button variant="secondary" disabled={composerLocked} onClick={startNewChat}>
-                New chat
-              </Button>
-              <Button
-                type="submit"
-                variant="primary"
-                disabled={composerLocked || voiceBusy || trimmedLength === 0}
-                loading={isBusy}
-                loadingLabel={
-                  chat.status === "recovering" ? "Recovering…" : "Waiting for Genie…"
-                }
+        {welcome && (
+          <div>
+            {examples.slice(0, 3).map((example) => (
+              <button
+                className="starter"
+                key={example.text}
+                type="button"
+                disabled={composerLocked || voiceBusy}
+                onClick={() => {
+                  if (example.editable) {
+                    setDraft((current) =>
+                      current.trimEnd() ? `${current.trimEnd()} ${example.text}` : example.text,
+                    );
+                    setComposerError(null);
+                    composerRef.current?.focus();
+                  } else void submitText(example.text);
+                }}
               >
-                Send message
-              </Button>
-            </div>
+                {example.label}
+                <ArrowIcon />
+              </button>
+            ))}
+            <a
+              href="/settings/mcp"
+              className="action-link mt-2"
+              onClick={(e) => {
+                if (onNavigate) {
+                  e.preventDefault();
+                  onNavigate("/settings/mcp");
+                }
+              }}
+            >
+              Use the same cart in another assistant <ArrowIcon />
+            </a>
           </div>
-        </form>
-      </Card>
+        )}
+      </div>
+      {photo && (
+        <picture>
+          <source media="(max-width:700px)" srcSet="/landing/masala-dosa-small.webp" />
+          <img
+            alt=""
+            src="/landing/masala-dosa.webp"
+            onError={(e) => {
+              e.currentTarget.hidden = true;
+            }}
+          />
+        </picture>
+      )}
+      <p className="helper pair col-span-full mt-4">
+        <span>Orders and delivery are simulated.</span>
+        <span className="hidden lg:inline">Enter to send</span>
+      </p>
     </div>
   );
 }

@@ -57,9 +57,7 @@ export function SectionHeading({
         <Heading className={as === "h2" ? "text-lg font-bold leading-snug" : "text-base font-bold"}>
           {title}
         </Heading>
-        {subtitle && (
-          <p className="mt-0.5 text-[0.8125rem] text-[var(--color-ink-muted)]">{subtitle}</p>
-        )}
+        {subtitle && <p className="mt-0.5 text-sm text-[var(--color-ink-muted)]">{subtitle}</p>}
       </div>
       {action && <div className="shrink-0">{action}</div>}
     </div>

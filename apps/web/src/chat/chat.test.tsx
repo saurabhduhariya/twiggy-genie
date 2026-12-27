@@ -21,8 +21,9 @@ import {
 import { r3Scenarios } from "../dev/r3Scenarios";
 import { extractChatConversationId, normalizePathname } from "../navigation/router";
 import { createChatController } from "./chatController";
-import { RecommendationCard } from "./RecommendationCard";
+import { RecommendationCard, Recommendations } from "./RecommendationCard";
 import {
+  formatActionSummary,
   applyRecoveredConversation,
   beginActiveTurn,
   createInitialChatState,
@@ -78,7 +79,12 @@ describe("R3 stream reducer and frame validation", () => {
 
     const frames: Frame[] = [
       makeStarted(1),
-      { type: "tool_started", turnId: id(300), seq: 2, payload: { callId: id(101), tool: "view_cart" } },
+      {
+        type: "tool_started",
+        turnId: id(300),
+        seq: 2,
+        payload: { callId: id(101), tool: "view_cart" },
+      },
       {
         type: "tool_finished",
         turnId: id(300),
@@ -140,7 +146,12 @@ describe("R3 stream reducer and frame validation", () => {
     expect(rGap).toMatchObject({ kind: "protocol_error", reason: "sequence_gap" });
 
     // Invalid payload rejected
-    const rInvalid = reduceStreamFrame(state, { type: "delta", turnId: id(300), seq: 2, payload: { text: "" } });
+    const rInvalid = reduceStreamFrame(state, {
+      type: "delta",
+      turnId: id(300),
+      seq: 2,
+      payload: { text: "" },
+    });
     expect(rInvalid).toMatchObject({ kind: "protocol_error", reason: "invalid_frame" });
 
     // Wrong turnId rejected
@@ -374,7 +385,12 @@ describe("R3 chat controller, recovery, and account isolation", () => {
               pushNext = r;
             });
             // Transport deliberately ignores AbortSignal and still yields delta + done
-            yield { type: "delta", turnId: id(300), seq: 2, payload: { text: "Secret Account A" } } satisfies Frame;
+            yield {
+              type: "delta",
+              turnId: id(300),
+              seq: 2,
+              payload: { text: "Secret Account A" },
+            } satisfies Frame;
             yield makeDone(3, 1, recommendPrompt, "done", "Browse", id(300));
           },
         };
@@ -419,7 +435,9 @@ describe("R3 scenarios, route parsing, and safe plain-text rendering", () => {
     expect(withoutDeclaredAllergens).not.toContain("No listed allergens");
 
     const withDeclaredAllergens = renderToStaticMarkup(
-      <RecommendationCard candidate={{ restaurant, dish: { ...dosa, allergens: ["dairy", "gluten"] } }} />,
+      <RecommendationCard
+        candidate={{ restaurant, dish: { ...dosa, allergens: ["dairy", "gluten"] } }}
+      />,
     );
     expect(withDeclaredAllergens).toContain("Declared allergens: Dairy, Gluten");
   });
@@ -456,5 +474,67 @@ describe("R3 scenarios, route parsing, and safe plain-text rendering", () => {
     expect(traceHtml).not.toContain("<img ");
     expect(traceHtml).toContain("&lt;img src=x");
     expect(empty.items).toHaveLength(0);
+  });
+});
+
+describe("Menu grouping and restored actions", () => {
+  const other = { ...restaurant, id: "R002", name: "Second kitchen" };
+  const prompt = {
+    ...recommendPrompt,
+    kind: "recommend" as const,
+    candidates: [
+      { restaurant, dish: dosa },
+      { restaurant: other, dish: { ...dosa, id: "D0002", restaurantId: other.id } },
+      { restaurant, dish: { ...dosa, id: "D0003" } },
+      { restaurant, dish: { ...dosa, id: "D0004", name: "Later dish" } },
+    ],
+    cartVersion: one.version,
+  };
+  it("keeps identical options in source order around a different merchant", () => {
+    const html = renderToStaticMarkup(
+      <Recommendations
+        prompt={prompt}
+        cart={one}
+        disabled={false}
+        pending={null}
+        onAction={() => {}}
+      />,
+    );
+    expect(html.match(/<article/g)).toHaveLength(3);
+    expect(html.indexOf("Option 1 of 2")).toBeGreaterThan(0);
+    expect(html.indexOf("Second kitchen")).toBeGreaterThan(html.indexOf("Option 1 of 2"));
+    expect(html.indexOf("Option 2 of 2")).toBeGreaterThan(html.indexOf("Second kitchen"));
+    expect(html.match(/Add to cart/g)).toHaveLength(2);
+    expect(html).toContain("Show 1 more");
+    expect(html).not.toContain("Later dish");
+    expect(html).not.toContain("D0003");
+  });
+  it("does not arm an older menu or reveal internal references after restore", () => {
+    const html = renderToStaticMarkup(
+      <Recommendations
+        prompt={prompt}
+        cart={{ ...one, version: one.version + 1 }}
+        disabled={false}
+        pending={null}
+        onAction={() => {}}
+      />,
+    );
+    expect(html).not.toContain("<button");
+    expect(
+      formatActionSummary({
+        kind: "swap",
+        fromDishId: dosa.id,
+        toDishId: "D0003",
+        cartVersion: one.version,
+      }),
+    ).toBe("Requested a dish swap");
+    expect(
+      formatActionSummary({
+        kind: "select",
+        dishId: dosa.id,
+        quantity: 2,
+        cartVersion: one.version,
+      }),
+    ).toBe("Requested 2 items");
   });
 });

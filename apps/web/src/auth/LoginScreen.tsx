@@ -8,10 +8,15 @@ import { useSession } from "./SessionContext";
 
 type LoginScreenProps = {
   onNavigate: (path: AppPath) => void;
+  destination?: string;
   modeBadge?: string;
 };
 
-export function LoginScreen({ onNavigate, modeBadge }: LoginScreenProps) {
+export function LoginScreen({
+  onNavigate,
+  modeBadge,
+  destination = "Twiggy Genie",
+}: LoginScreenProps) {
   const { signIn, sessionError } = useSession();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -81,11 +86,11 @@ export function LoginScreen({ onNavigate, modeBadge }: LoginScreenProps) {
 
   return (
     <AuthLayout
-      title="Sign in to Twiggy Genie"
-      subtitle="Access your dietary preferences, delivery addresses, and personalized food assistant."
+      title={`Sign in to ${destination}`}
+      subtitle="Continue with your saved preferences and shared cart."
       {...(modeBadge ? { modeBadge } : {})}
       footer={
-        <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+        <div className="flex flex-col gap-2 ">
           <span>
             New to Twiggy Genie?{" "}
             <button

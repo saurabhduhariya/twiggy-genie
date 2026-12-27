@@ -1,4 +1,4 @@
-import type { ButtonHTMLAttributes, ReactNode } from "react";
+import type { ButtonHTMLAttributes, ReactNode, Ref } from "react";
 import { SpinnerIcon } from "./Icons";
 
 export type ButtonVariant = "primary" | "secondary" | "ghost" | "destructive";
@@ -10,17 +10,18 @@ const variantClasses: Record<ButtonVariant, string> = {
   secondary:
     "bg-[var(--color-surface-elevated)] text-[var(--color-ink)] border border-[var(--color-border-strong)] enabled:hover:bg-[var(--color-teal-soft)] enabled:active:bg-[var(--color-surface-subtle)]",
   ghost:
-    "bg-transparent text-[var(--color-ink-secondary)] border border-transparent enabled:hover:bg-[var(--color-teal-soft)] enabled:hover:text-[var(--color-ink)] enabled:active:bg-[var(--color-surface-subtle)]",
+    "bg-transparent text-[var(--color-ink-secondary)] border border-transparent enabled:hover:bg-[var(--color-teal-soft)] enabled:hover:underline enabled:hover:text-[var(--color-ink)] enabled:active:bg-[var(--color-surface-subtle)]",
   destructive:
     "bg-[var(--color-error)] text-white border border-[var(--color-error)] enabled:hover:bg-[var(--color-error-hover)] enabled:active:bg-[var(--color-error-active)]",
 };
 
 const sizeClasses: Record<ButtonSize, string> = {
-  sm: "min-h-9 px-3 py-1.5 text-sm gap-1.5",
-  md: "min-h-11 px-4 py-2.5 text-[0.9375rem] gap-2",
+  sm: "min-h-11 px-3 py-1.5 text-sm gap-1.5",
+  md: "min-h-11 px-4 py-2.5 text-base gap-2",
 };
 
 type ButtonProps = ButtonHTMLAttributes<HTMLButtonElement> & {
+  ref?: Ref<HTMLButtonElement>;
   variant?: ButtonVariant;
   size?: ButtonSize;
   loading?: boolean;

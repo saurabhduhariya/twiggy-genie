@@ -64,12 +64,7 @@ export type ActiveStreamTurn = {
 };
 
 export type ChatLifecycleStatus =
-  | "idle"
-  | "streaming"
-  | "recovering"
-  | "recovered"
-  | "failed"
-  | "unknown";
+  "idle" | "streaming" | "recovering" | "recovered" | "failed" | "unknown";
 
 export type ChatStoreState = {
   conversationId: string | null;
@@ -166,25 +161,25 @@ export function deepEqual(a: unknown, b: unknown): boolean {
 export function formatActionSummary(action: Action): string {
   switch (action.kind) {
     case "select":
-      return `Add ${action.quantity}× ${action.dishId} to cart`;
+      return `Requested ${action.quantity} ${action.quantity === 1 ? "item" : "items"}`;
     case "setQuantity":
-      return `Set quantity of ${action.dishId} to ${action.quantity}`;
+      return `Requested quantity ${action.quantity}`;
     case "remove":
-      return `Remove ${action.dishId} from cart`;
+      return "Requested item removal";
     case "swap":
-      return `Swap ${action.fromDishId} for ${action.toDishId}`;
+      return "Requested a dish swap";
     case "review":
       return "Review order for checkout";
     case "decline":
-      return "Declined checkout review";
+      return "Declined the request";
     case "first":
       return "Approved checkout review";
     case "extra":
-      return "Confirmed high-value order";
+      return "Approved final order review";
     case "requestCancel":
       return "Requested order cancellation";
     case "confirmCancel":
-      return "Confirmed order cancellation";
+      return "Approved cancellation request";
   }
 }
 
@@ -223,8 +218,7 @@ export function beginActiveTurn(
       action,
       ...(options?.actionLabel ? { actionLabel: options.actionLabel } : {}),
       targetOrderId:
-        options?.targetOrderId ??
-        (action?.kind === "requestCancel" ? action.orderId : null),
+        options?.targetOrderId ?? (action?.kind === "requestCancel" ? action.orderId : null),
       turnId: null,
       conversationId: state.conversationId,
       submittedExpectedVersion,
@@ -536,9 +530,7 @@ export function reduceStreamFrame(state: ChatStoreState, raw: unknown): ReduceFr
         };
       }
       const expectedOrderId =
-        active.action?.kind === "requestCancel"
-          ? active.action.orderId
-          : active.targetOrderId;
+        active.action?.kind === "requestCancel" ? active.action.orderId : active.targetOrderId;
       if (expectedOrderId && parsedOrder.data.id !== expectedOrderId) {
         return {
           kind: "protocol_error",
@@ -704,7 +696,9 @@ export function reduceStreamFrame(state: ChatStoreState, raw: unknown): ReduceFr
             nextStatus === "unknown" ? (active.orderId ?? active.targetOrderId) : null,
           lastSubmittedBeforeStarted: false,
           lastUncertainActionKind:
-            nextStatus === "unknown" ? (active.action?.kind ?? state.lastUncertainActionKind) : null,
+            nextStatus === "unknown"
+              ? (active.action?.kind ?? state.lastUncertainActionKind)
+              : null,
         },
       };
     }
@@ -723,12 +717,16 @@ function mapTrace(trace: ToolFinishedPayload): ToolTraceItem {
   };
 }
 
-function mapTurnView(view: TurnView, isLatest: boolean, currentPrompt: Prompt | null): ChatTurnRecord {
+function mapTurnView(
+  view: TurnView,
+  isLatest: boolean,
+  currentPrompt: Prompt | null,
+): ChatTurnRecord {
   return {
     localId: view.turnId,
     requestId: view.requestId,
     turnId: view.turnId,
-    userText: view.text,
+    userText: view.action ? "" : view.text,
     action: view.action,
     ...(view.action ? { actionLabel: formatActionSummary(view.action) } : {}),
     status: view.status,
@@ -804,15 +802,15 @@ export function applyRecoveredConversation(
     state.version !== null &&
     conv.version < state.version
   ) {
-    const uncertainRequestId =
-      options?.expectedRequestId ?? state.lastUncertainRequestId ?? null;
+    const uncertainRequestId = options?.expectedRequestId ?? state.lastUncertainRequestId ?? null;
     if (!uncertainRequestId) return state;
     return {
       ...state,
       activeTurn: null,
       prompt: null,
       status: "unknown",
-      statusMessage: "The server returned an older conversation snapshot. Reconcile before continuing.",
+      statusMessage:
+        "The server returned an older conversation snapshot. Reconcile before continuing.",
       lastUncertainRequestId: uncertainRequestId,
       lastUncertainTurnId: options?.expectedTurnId ?? state.lastUncertainTurnId,
       restoring: false,
@@ -833,12 +831,12 @@ export function applyRecoveredConversation(
   );
 
   // Restored conversations must NEVER re-enable an expired or cart-stale checkout preview prompt.
-  let effectivePrompt = hasPending || unresolvedTargetTurn || missingExpectedRequest ? null : conv.prompt;
+  let effectivePrompt =
+    hasPending || unresolvedTargetTurn || missingExpectedRequest ? null : conv.prompt;
   let promptInvalidatedReason = state.promptInvalidatedReason;
   if (isPreviewPrompt(effectivePrompt)) {
     const nowMs = options?.nowMs;
-    const isExpired =
-      nowMs !== undefined && Date.parse(effectivePrompt.preview.expiresAt) <= nowMs;
+    const isExpired = nowMs !== undefined && Date.parse(effectivePrompt.preview.expiresAt) <= nowMs;
     const isCartStale =
       state.latestCart !== null &&
       state.latestCart.id === effectivePrompt.preview.cart.id &&
@@ -869,7 +867,10 @@ export function applyRecoveredConversation(
     : null;
 
   const syncedCart =
-    !hasPending && !unresolvedTargetTurn && !missingExpectedRequest && isPreviewPrompt(effectivePrompt)
+    !hasPending &&
+    !unresolvedTargetTurn &&
+    !missingExpectedRequest &&
+    isPreviewPrompt(effectivePrompt)
       ? mergeMonotonicCart(state.latestCart, effectivePrompt.preview.cart)
       : state.latestCart;
 
@@ -884,14 +885,13 @@ export function applyRecoveredConversation(
     turns: mappedTurns,
     activeTurn: null,
     status: nextStatus,
-    statusMessage:
-      missingExpectedRequest
-        ? "The server snapshot does not include your last request yet. Reconcile before submitting another request."
-        : nextStatus === "unknown"
-          ? "The server has not finalized this turn yet. Reconcile before sending another message."
-          : nextStatus === "recovered"
-            ? "Recovered authoritative conversation state."
-            : null,
+    statusMessage: missingExpectedRequest
+      ? "The server snapshot does not include your last request yet. Reconcile before submitting another request."
+      : nextStatus === "unknown"
+        ? "The server has not finalized this turn yet. Reconcile before sending another message."
+        : nextStatus === "recovered"
+          ? "Recovered authoritative conversation state."
+          : null,
     lastError,
     lastActionKind: targetTurn?.action?.kind ?? null,
     lastUncertainRequestId:
@@ -903,9 +903,7 @@ export function applyRecoveredConversation(
         ? (options?.expectedTurnId ?? targetTurn?.turnId ?? state.lastUncertainTurnId)
         : null,
     lastUncertainOrderId:
-      nextStatus === "unknown"
-        ? (targetTurn?.orderId ?? state.lastUncertainOrderId)
-        : null,
+      nextStatus === "unknown" ? (targetTurn?.orderId ?? state.lastUncertainOrderId) : null,
     lastSubmittedBeforeStarted: missingExpectedRequest ? state.lastSubmittedBeforeStarted : false,
     lastUncertainActionKind: nextStatus === "unknown" ? state.lastUncertainActionKind : null,
     restoring: false,

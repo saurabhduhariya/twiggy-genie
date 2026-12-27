@@ -68,18 +68,15 @@ export const resolvedConflictProfile: Profile = {
 };
 
 export type DevScenarioId =
-  | "smoke-m02"
-  | "m01"
-  | "profile-edit"
-  | "stale-conflict"
-  | "reset"
-  | "isolation";
+  "smoke-m02" | "m01" | "profile-edit" | "stale-conflict" | "reset" | "isolation";
 
 export const r2Scenarios: Record<Exclude<DevScenarioId, "smoke-m02">, readonly Step[]> = {
   // Canonical M01 sequence with explicit profile load after second-account login so SessionProvider's
   // mandatory post-auth profile() check runs without any mock bypass.
   m01: [
-    ...scenarios.M01.slice(0, 10),
+    ...scenarios.M01.slice(0, 7),
+    step("cart", [], empty),
+    ...scenarios.M01.slice(7, 10),
     step("profile", [], {
       diet: "nonveg",
       allergens: [],
@@ -94,8 +91,10 @@ export const r2Scenarios: Record<Exclude<DevScenarioId, "smoke-m02">, readonly S
   "profile-edit": [
     step("session", [], { state: "authenticated", email: INERT_DEMO_USER.email }),
     step("profile", [], profile),
+    step("cart", [], empty),
     step("addresses", [], { addresses: [address, secondaryAddress] }),
     step("saveProfile", [{ ...updatedProfile, version: 1 }], updatedProfile),
+    step("cart", [], { ...empty, budgetPaise: null, version: 2 }),
     step(
       "replaceAddress",
       [
@@ -110,6 +109,7 @@ export const r2Scenarios: Record<Exclude<DevScenarioId, "smoke-m02">, readonly S
       ],
       updatedAddress,
     ),
+    step("cart", [], { ...empty, budgetPaise: null, version: 3 }),
     step("archiveAddress", [secondaryAddress.id, 1], undefined),
   ],
 
@@ -117,13 +117,16 @@ export const r2Scenarios: Record<Exclude<DevScenarioId, "smoke-m02">, readonly S
   "stale-conflict": [
     step("session", [], { state: "authenticated", email: INERT_DEMO_USER.email }),
     step("profile", [], profile),
+    step("cart", [], empty),
     reject(
       "saveProfile",
       [{ ...profile, budget: 750, version: 1 }],
       err("VERSION_CONFLICT", "Profile version is stale", 94),
     ),
     step("profile", [], serverConflictProfile),
+    step("cart", [], { ...empty, budgetPaise: 60000, version: 2 }),
     step("saveProfile", [{ ...resolvedConflictProfile, version: 2 }], resolvedConflictProfile),
+    step("cart", [], { ...empty, budgetPaise: 75000, version: 3 }),
   ],
 
   // Anonymous password reset request flow (plus fail-closed recovery guidance).
@@ -158,13 +161,19 @@ export const DEV_SCENARIO_OPTIONS: readonly {
 }[] = [
   { id: "smoke-m02", label: "R1 Shell · M02", hint: "Default shell & vegetarian recommendation" },
   { id: "m01", label: "R2 · M01 Auth & Setup", hint: "Login → Signup → Verify → Setup → Logout" },
-  { id: "profile-edit", label: "R2 · Profile & Addresses", hint: "Edit diet/budget & manage addresses" },
+  {
+    id: "profile-edit",
+    label: "R2 · Profile & Addresses",
+    hint: "Edit diet/budget & manage addresses",
+  },
   { id: "stale-conflict", label: "R2 · Stale Conflict", hint: "Version conflict recovery on save" },
   { id: "reset", label: "R2 · Password Reset", hint: "Reset request & fail-closed recovery" },
   { id: "isolation", label: "R2 · Account Isolation", hint: "Account 1 → Logout → Account 2" },
 ];
 
-export function deterministicIdFactory(scenarioId: Exclude<DevScenarioId, "smoke-m02">): () => string {
+export function deterministicIdFactory(
+  scenarioId: Exclude<DevScenarioId, "smoke-m02">,
+): () => string {
   if (scenarioId === "m01") {
     return () => id(91);
   }

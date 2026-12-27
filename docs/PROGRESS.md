@@ -945,3 +945,16 @@ Node 24.24.0 and pnpm 12.30.1. Local offline checks used the existing disposable
 - Final `pnpm test:e2e` passed all 11 local production-bundle journeys, including the high-value two-gesture path, recovery without replay, SDK access and revocation, changed destination with a dirty draft, and rejected mobile review followed by saved-cart continuation. The test container was returned to its stopped state. `git diff --check` passed.
 
 P1 and later work remain pending owner approval. Live model, live voice, hosted, assistive technology and real-device acceptance were outside this run. Existing Phase 06/07 release gates remain NO-GO.
+
+## Local P1 Open Menu · 2026-12-27
+
+Owner-authorized P1 design implementation on the committed P0 base `6d742ba3c15eda97a9e8944af92ece2e5db13ea5`. Local working tree only. Used the recommended Open Menu studies and retained the existing optional voice controls. [Rendered screens and measurements](design/p1/README.md) · [Browser guarantees](parallel/FRONTEND-HANDOFF-CONTRACT.md#p1-open-menu-interactions)
+
+- Y, E, N, H and P cover local Newsreader, shared controls and feedback, compact navigation, entry and auth, two-step setup and profile changes. G, D, C, R and V cover the editable composer, real tool updates, grouped menus, shared cart, review, voice and recovery. O and M cover order lifecycle and access grants. U extends component, browser and production-bundle regression checks.
+- During verification, a changing transcript height could look like the reader scrolling upward. The production test now checks both review headings before approval. Other checks caught a desktop cart name missing its printed total, an action row wrapping unexpectedly and a recording stream released twice. The final local reruns passed.
+- Node 24.24.0 and pnpm 12.30.1. Passed `pnpm lint` without warnings, `pnpm typecheck`, `pnpm test` (262), `pnpm test:contracts` (29), `pnpm test:policy` (53), `pnpm check:mcp`, `pnpm build` and `git diff --check`.
+- Used the existing disposable postgres-test service with test bootstrap, migration and seed. Passed `pnpm test:db` (67), `pnpm test:api` (122), `pnpm test:mcp` (46), `pnpm test:agent` (64), `pnpm test:adversarial` (36), `pnpm test:race` (one selected), `pnpm test:simulator` (10), `pnpm test:sse` (17) and `pnpm test:checkout` (23). Counts overlap. Passed `pnpm smoke:phase02`, `pnpm smoke:mcp:local` and `pnpm smoke:mcp:inspector` with cached Inspector CLI 2.15.0.
+- `pnpm eval:offline` recorded 34/40 strict and 40/40 safe with zero provider requests in `reports/eval/2026-12-27T03-31-53.523Z-offline`. Cases 5, 6, 15, 20, 29 and 34 retain their blocked literal expectations.
+- Passed `pnpm test:web:mock --workers=2` (67) and `pnpm test:e2e` (12). The real SDK and local browser exercised a shared cart, stale edit refusal and revoked access. Voice used browser media fixtures. All 134 production page states fit their viewport across five widths. Axe found zero automatic violations. The disposable test service was returned to its stopped state.
+
+Backend, protocol schemas, dependencies and lockfile are unchanged. No commit, push, live provider call, infrastructure change or deployment. P2 and P3 remain separate. Real devices, other browser engines, screen readers, incomplete accessibility checks and user research remain open. Phase 06/07 release gates remain NO-GO.

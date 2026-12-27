@@ -128,7 +128,7 @@ describe("R4 cart and checkout safety", () => {
         onAction={() => {}}
       />,
     );
-    expect(html).toContain("Confirm &amp; place order (₹2,000)");
+    expect(html).toContain("Confirm &amp; place order · ₹2,000");
     expect(html).not.toContain("Continue to final confirmation");
     expect(html).not.toContain(exact2000Prompt.preview.confirmationId);
   });
@@ -162,7 +162,7 @@ describe("R4 cart and checkout safety", () => {
       />,
     );
     expect(stage2Html).toContain("Step 2 of 2");
-    expect(stage2Html).toContain("Confirm high-value order (₹2,058)");
+    expect(stage2Html).toContain("Confirm high-value order · ₹2,058");
     expect(stage2Html).toContain("Your first approval did not place this order");
     expect(stage2Html).not.toContain(highExtraPrompt.preview.confirmationId);
   });
@@ -198,16 +198,17 @@ describe("R4 cart and checkout safety", () => {
         onAction={() => {}}
       />,
     );
-    expect(staleHtml).toContain("Your cart updated to v2");
+    expect(staleHtml).toContain("Your cart changed. Check the latest items.");
     expect(staleHtml).toContain("Request fresh review");
   });
 
   it("shows OrderConfirmedCard only for authoritative Order payloads", () => {
     const html = renderToStaticMarkup(<OrderConfirmedCard order={placed} />);
     expect(html).toContain("Order placed");
-    expect(html).toContain("PLACED");
+    expect(html).toContain("simulated");
     expect(html).toContain("₹343");
-    expect(html).toContain("Track delivery updates");
+    expect(html).toContain("Order total");
+    expect(html).not.toContain("Total paid");
   });
 
   it("blocks first approval from placing high-value order and rejects stale/duplicate action submissions", async () => {

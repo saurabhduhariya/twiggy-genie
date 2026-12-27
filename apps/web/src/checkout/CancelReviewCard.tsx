@@ -1,3 +1,4 @@
+import { useEffect, useRef } from "react";
 import { Button } from "../components/Button";
 import type { Prompt, Order } from "@twiggy/contracts";
 import { formatPaiseInr } from "../cart/formatters";
@@ -17,6 +18,10 @@ export function CancelReviewCard({
   onConfirm,
   onDecline,
 }: CancelReviewCardProps) {
+  const keep = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    keep.current?.focus();
+  }, []);
   const matchedOrder = order && order.id === prompt.orderId ? order : null;
 
   return (
@@ -26,14 +31,11 @@ export function CancelReviewCard({
     >
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div>
-          <p className="text-[11px] font-semibold uppercase tracking-wider text-[var(--color-error)]">
-            Explicit cancellation confirmation required
-          </p>
           <h3 className="mt-0.5 font-serif text-lg font-semibold text-[var(--color-ink)]">
             Cancel order at {matchedOrder?.restaurant.name ?? "this restaurant"}
           </h3>
-          <p className="mt-0.5 font-mono text-xs text-[var(--color-ink-muted)]">
-            Order reference: {prompt.orderId.slice(0, 8)}
+          <p className="mt-0.5 font-mono text-sm text-[var(--color-ink-muted)]">
+            Order reference · {prompt.orderId}
           </p>
         </div>
         {matchedOrder ? (
@@ -44,7 +46,7 @@ export function CancelReviewCard({
       </div>
 
       {matchedOrder ? (
-        <ul className="mt-3 space-y-1 rounded-lg border border-[var(--color-border)] bg-[var(--color-surface-subtle)] px-3 py-2 text-xs text-[var(--color-ink)]">
+        <ul className="mt-3 space-y-1 rounded-lg border border-[var(--color-border)] bg-[var(--color-surface-subtle)] px-3 py-2 text-sm text-[var(--color-ink)]">
           {matchedOrder.items.map((item) => (
             <li key={item.dishId} className="flex items-center justify-between gap-2">
               <span>
@@ -60,17 +62,16 @@ export function CancelReviewCard({
         {prompt.text}
       </p>
 
-      <p className="mt-3 text-xs text-[var(--color-ink-muted)]">
-        Cancelling this order is permanent once confirmed by the server. Previous cart items will
-        not be restored automatically.
+      <p className="mt-3 text-sm text-[var(--color-ink-muted)]">
+        Cancellation is permanent. Previous cart items will not be restored automatically.
       </p>
 
       <div className="mt-4 flex flex-wrap items-center gap-2">
-        <Button variant="destructive" disabled={busy} onClick={onConfirm}>
-          {busy ? "Submitting…" : "Confirm cancellation"}
-        </Button>
-        <Button variant="secondary" disabled={busy} onClick={onDecline}>
+        <Button ref={keep} variant="secondary" disabled={busy} onClick={onDecline}>
           Keep order
+        </Button>
+        <Button variant="destructive" disabled={busy || !matchedOrder} onClick={onConfirm}>
+          {busy ? "Submitting…" : "Confirm cancellation"}
         </Button>
       </div>
     </section>

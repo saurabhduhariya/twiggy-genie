@@ -1,6 +1,7 @@
 import type { Order } from "@twiggy/contracts";
 import {
   conversationId,
+  empty,
   id,
   now,
   placed,
@@ -27,6 +28,7 @@ export type R5ScenarioId =
 const authPrefix: readonly Step[] = [
   step("session", [], { state: "authenticated", email: INERT_DEMO_USER.email }),
   step("profile", [], profile),
+  step("cart", [], empty),
 ];
 
 function orderAtSeq(seq: number): Order {

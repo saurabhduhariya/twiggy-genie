@@ -31,9 +31,9 @@ export const PRIMARY_NAV_ITEMS: readonly NavItem[] = [
   { id: "mcp", path: "/settings/mcp", label: "MCP Access", available: false, plannedPhase: "R5" },
 ] as const;
 
-export const R2_NAV_ITEMS: readonly NavItem[] = [
-  { id: "chat", path: "/chat", label: "Genie", available: true },
-  { id: "profile", path: "/profile", label: "Profile", available: true },
-  { id: "orders", path: "/orders", label: "Orders", available: true },
-  { id: "mcp", path: "/settings/mcp", label: "MCP Access", available: true },
-] as const;
+export const R2_NAV_ITEMS: readonly NavItem[] = PRIMARY_NAV_ITEMS.map(({ id, path, label }) => ({
+  id,
+  path,
+  label,
+  available: true,
+}));

@@ -24,9 +24,7 @@ describe("R1 UI primitives", () => {
     expect(html).toContain('aria-busy="true"');
     expect(html).toContain("Working…");
 
-    const destructive = renderToStaticMarkup(
-      <Button variant="destructive">Cancel order</Button>,
-    );
+    const destructive = renderToStaticMarkup(<Button variant="destructive">Cancel order</Button>);
     expect(destructive).toContain("Cancel order");
     expect(destructive).toContain('type="button"');
   });
@@ -63,7 +61,11 @@ describe("R1 UI primitives", () => {
   });
 
   it("uses appropriate ARIA live roles for Alert and State components", () => {
-    const info = renderToStaticMarkup(<Alert tone="info" title="Notice">Hello</Alert>);
+    const info = renderToStaticMarkup(
+      <Alert tone="info" title="Notice">
+        Hello
+      </Alert>,
+    );
     expect(info).toContain('role="status"');
     expect(info).toContain("Notice");
 
@@ -109,7 +111,8 @@ describe("R1 AppShell landmarks and navigation", () => {
     expect(html).toContain('aria-current="page"');
     expect(html).toContain('aria-disabled="true"');
     expect(html).toContain('<main id="main-content"');
-    expect(html).toContain('aria-label="Order cart"');
+    expect(html).not.toContain('aria-label="Order cart"');
+    expect(html).toContain('aria-label="Open cart"');
     expect(html).toContain("Bengaluru");
     expect(html).toContain("Development mock");
   });

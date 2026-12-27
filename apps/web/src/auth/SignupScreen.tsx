@@ -87,7 +87,7 @@ export function SignupScreen({ onNavigate, modeBadge }: SignupScreenProps) {
   return (
     <AuthLayout
       title="Create your account"
-      subtitle="Set up your personal kitchen notebook with dietary, allergen, and budget preferences."
+      subtitle="Save your preferences and start a cart you can use across assistants."
       {...(modeBadge ? { modeBadge } : {})}
       footer={
         <span>

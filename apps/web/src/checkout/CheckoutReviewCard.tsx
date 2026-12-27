@@ -1,7 +1,9 @@
+import { useEffect, useRef, useState } from "react";
 import type { Action, Cart, ExtraPrompt, FirstPrompt, Profile } from "@twiggy/contracts";
-import { Alert, Badge, Button, Card, Divider } from "../components";
-import { formatBudgetInr, getAllergenLabel, getDietLabel } from "../profile/validation";
-import { formatExpiryStatus, formatPaiseInr } from "../cart/formatters";
+import { Alert, ArrowIcon, Button } from "../components";
+import { getAllergenLabel } from "../profile/validation";
+import { formatVegType, formatExpiryStatus, formatPaiseInr } from "../cart/formatters";
+import { Restrictions } from "../cart/Restrictions";
 
 type CheckoutReviewCardProps = {
   prompt: FirstPrompt | ExtraPrompt;
@@ -10,7 +12,7 @@ type CheckoutReviewCardProps = {
   nowMs: number;
   busy: boolean;
   uncertain: boolean;
-  onAction: (action: Action, label: string) => void;
+  onAction: (action: Action, label: string, edit?: boolean) => void;
 };
 
 export function CheckoutReviewCard({
@@ -23,252 +25,192 @@ export function CheckoutReviewCard({
   onAction,
 }: CheckoutReviewCardProps) {
   const { preview, restaurant } = prompt;
-  const isExtraStage = prompt.kind === "extra";
-  const requiresExtra = preview.requiresExtra;
-  const totalLabel = formatPaiseInr(preview.cart.totalPaise);
-  const expiry = formatExpiryStatus(preview.expiresAt, nowMs);
-
-  const staleCart =
-    latestCart !== null &&
-    latestCart.id === preview.cart.id &&
-    latestCart.version > preview.cart.version;
-
-  const profileAddressChanged =
-    profile !== null && profile.addressId !== null && profile.addressId !== preview.address.id;
-
-  const invalidPreview = expiry.expired || staleCart || profileAddressChanged;
-  const approveDisabled = busy || uncertain || invalidPreview;
-
-  const currentCartVersion = latestCart?.version ?? preview.cart.version;
-
+  const { cart, address, requiresExtra } = preview;
+  const final = prompt.kind === "extra";
+  const total = formatPaiseInr(cart.totalPaise);
+  const [time, setTime] = useState(nowMs);
+  const clock = useRef({ initial: nowMs, start: Date.now() });
+  const expiry = formatExpiryStatus(preview.expiresAt, Math.max(time, nowMs));
+  useEffect(() => {
+    if (expiry.expired) return;
+    const timer = setInterval(
+      () => setTime(clock.current.initial + Date.now() - clock.current.start),
+      1000,
+    );
+    return () => clearInterval(timer);
+  }, [expiry.expired]);
+  const changed = latestCart?.id !== cart.id || latestCart.version !== cart.version;
+  const invalid =
+    changed ||
+    expiry.expired ||
+    profile?.addressId !== address.id ||
+    !cart.etaMinutes ||
+    restaurant.id !== cart.restaurantId;
+  const label = final
+    ? `Confirm high-value order · ${total}`
+    : requiresExtra
+      ? "Continue to final confirmation"
+      : `Confirm & place order · ${total}`;
   return (
-    <Card
-      as="section"
-      tone="elevated"
-      aria-label={isExtraStage ? "High-value order second confirmation" : "Checkout order review"}
-      className={
-        isExtraStage
-          ? "border-2 border-[var(--color-saffron)] bg-[var(--color-surface-elevated)]"
-          : "border-2 border-[var(--color-teal)] bg-[var(--color-surface-elevated)]"
-      }
+    <section
+      className="checkout"
+      aria-label={final ? "High-value order second confirmation" : "Checkout order review"}
     >
-      <div className="flex flex-wrap items-start justify-between gap-2">
-        <div>
-          <p
-            className={`text-xs font-bold tracking-wide uppercase ${
-              isExtraStage ? "text-[var(--color-saffron)]" : "text-[var(--color-teal)]"
-            }`}
-          >
-            {isExtraStage
-              ? "High-value order · Final confirmation (Step 2 of 2)"
-              : requiresExtra
-                ? "Checkout review · High-value order (Step 1 of 2)"
-                : "Checkout review · Ready for approval"}
-          </p>
-          <h2 id={invalidPreview ? undefined : "checkout-heading"} tabIndex={-1} className="mt-1 text-lg font-bold text-[var(--color-ink)]">
-            {restaurant.name}
-          </h2>
-          <p className="text-xs text-[var(--color-ink-secondary)]">
-            {restaurant.cuisine} · {restaurant.city} · Cart v{preview.cart.version}
-          </p>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-1.5">
-          {requiresExtra && <Badge tone="saffron">Above ₹2,000</Badge>}
-          <Badge tone={expiry.expired ? "error" : "neutral"}>{expiry.label}</Badge>
-        </div>
-      </div>
-
-      {isExtraStage && (
-        <div className="mt-3">
-          <Alert tone="warning" title="Second explicit confirmation required">
-            Orders above ₹2,000 require a separate final confirmation before placement. Your first
-            approval did not place this order. Confirm below to place the order for{" "}
-            <strong>{totalLabel}</strong>.
-          </Alert>
-        </div>
+      <button
+        type="button"
+        className="action-link"
+        onClick={() => {
+          const thread = document.getElementById("conversation");
+          thread?.focus({ preventScroll: true });
+          thread?.scrollIntoView();
+        }}
+      >
+        <ArrowIcon className="rotate-180" /> Back to conversation
+      </button>
+      <h2 id={invalid ? undefined : "checkout-heading"} tabIndex={-1} className="review-heading">
+        {final ? "Final confirmation" : "Review your order"}
+      </h2>
+      {requiresExtra && (
+        <p className="mb-2 font-semibold text-[var(--color-warning)]">
+          Step {final ? 2 : 1} of 2 · <span>Above ₹2,000</span> ·{" "}
+          {final
+            ? "Your first approval did not place this order."
+            : "You’ll confirm again before placing this order."}
+        </p>
       )}
-
-      {!isExtraStage && requiresExtra && (
-        <div className="mt-3">
-          <Alert tone="info" title="Two-step high-value checkout">
-            This order totals <strong>{totalLabel}</strong> (above ₹2,000). Continuing will open a
-            separate second confirmation step before any order is placed.
-          </Alert>
-        </div>
-      )}
-
-      {invalidPreview && (
-        <div className="mt-3">
-          <Alert
-            tone="error"
-            title="This checkout review is no longer valid"
-            action={
+      <p>This is a simulated order. You won’t be charged.</p>
+      {invalid && (
+        <Alert
+          tone="error"
+          title="This checkout review is no longer valid"
+          className="mt-4"
+          action={
+            latestCart && (
               <Button
-                variant="primary"
                 size="sm"
                 disabled={busy || uncertain}
                 onClick={() =>
                   onAction(
-                    { kind: "review", cartVersion: currentCartVersion },
+                    { kind: "review", cartVersion: latestCart.version },
                     "Request fresh checkout review",
                   )
                 }
               >
                 Request fresh review
               </Button>
-            }
-          >
-            {expiry.expired
-              ? "This preview has expired. Request a fresh review before approving."
-              : staleCart
-                ? `Your cart updated to v${latestCart?.version} after this review (v${preview.cart.version}) was created.`
-                : "Your active delivery address changed after this review was created."}
-          </Alert>
-        </div>
+            )
+          }
+        >
+          {expiry.expired
+            ? "Your review expired."
+            : changed
+              ? "Your cart changed. Check the latest items."
+              : "Check your delivery and order details."}
+        </Alert>
       )}
-
-      <Divider />
-
-      <ul className="flex flex-col gap-2 text-sm" aria-label="Checkout items">
-        {preview.cart.items.map((line) => (
-          <li key={line.dish.id} className="flex items-start justify-between gap-3">
-            <div className="min-w-0">
-              <p className="font-semibold text-[var(--color-ink)]">
-                {line.quantity}× {line.dish.name}
-              </p>
-              <p className="tabular-price text-xs text-[var(--color-ink-secondary)]">
-                {formatPaiseInr(line.dish.pricePaise)} each
-              </p>
-            </div>
-            <span className="tabular-price shrink-0 font-semibold text-[var(--color-ink)]">
-              {formatPaiseInr(line.linePaise)}
-            </span>
-          </li>
-        ))}
-      </ul>
-
-      <Divider />
-
-      <dl className="grid grid-cols-1 gap-2 text-sm sm:grid-cols-2">
-        <div>
-          <dt className="text-xs font-semibold text-[var(--color-ink-muted)] uppercase">
-            Delivery address
-          </dt>
-          <dd className="mt-0.5 font-medium text-[var(--color-ink)]">
-            {preview.address.label} · {preview.address.city}
-          </dd>
-        </div>
-        <div>
-          <dt className="text-xs font-semibold text-[var(--color-ink-muted)] uppercase">
-            Estimated delivery
-          </dt>
-          <dd className="tabular-price mt-0.5 font-medium text-[var(--color-ink)]">
-            {preview.cart.etaMinutes ?? restaurant.priceBand * 15} min
-          </dd>
-        </div>
-        <div>
-          <dt className="text-xs font-semibold text-[var(--color-ink-muted)] uppercase">
-            Dietary &amp; allergen rules
-          </dt>
-          <dd className="mt-0.5 flex flex-wrap gap-1.5">
-            {profile ? (
-              <>
-                <Badge tone="teal">{getDietLabel(profile.diet)}</Badge>
-                {profile.allergens.length > 0 ? (
-                  profile.allergens.map((a) => (
-                    <Badge key={a} tone="saffron">
-                      No {getAllergenLabel(a)}
-                    </Badge>
-                  ))
-                ) : (
-                  <Badge tone="neutral">No allergen exclusions</Badge>
-                )}
-              </>
-            ) : (
-              <span className="text-xs text-[var(--color-ink-secondary)]">Server verified</span>
+      <div className="review-columns">
+        <div className="review-facts">
+          <section>
+            <h3 className="display">{restaurant.name}</h3>
+            <p className="helper">
+              {restaurant.cuisine} · {restaurant.city}
+            </p>
+            <ul aria-label="Checkout items">
+              {cart.items.map(({ dish, quantity, linePaise }) => (
+                <li key={dish.id} className="mt-4">
+                  <div className="pair font-semibold">
+                    <span>
+                      {quantity}× {dish.name}
+                    </span>
+                    <span>{formatPaiseInr(linePaise)}</span>
+                  </div>
+                  <p className="helper">
+                    {formatPaiseInr(dish.pricePaise)} each · {formatVegType(dish.vegType)}
+                    {dish.jainFriendly ? " · Jain-friendly" : ""} · Spice {dish.spiceLevel}/5
+                  </p>
+                  <p className="helper">
+                    {dish.allergens.length
+                      ? `Declared allergens: ${dish.allergens.map(getAllergenLabel).join(", ")}`
+                      : "No allergens listed."}
+                  </p>
+                </li>
+              ))}
+            </ul>
+            <p className="helper">Cross-contact is possible.</p>
+          </section>
+          <section>
+            <h3>Deliver to</h3>
+            <p>
+              {address.label} · {address.city}
+            </p>
+            {cart.etaMinutes && (
+              <p className="helper">Estimated delivery · {cart.etaMinutes} min (simulated)</p>
             )}
-          </dd>
+          </section>
+          <section>
+            <h3>Diet and allergies</h3>
+            {profile && <Restrictions profile={profile} limits={cart.limits} />}
+          </section>
         </div>
-        <div>
-          <dt className="text-xs font-semibold text-[var(--color-ink-muted)] uppercase">
-            Budget cap
-          </dt>
-          <dd className="tabular-price mt-0.5 font-medium text-[var(--color-ink)]">
-            {preview.cart.budgetPaise !== null
-              ? formatPaiseInr(preview.cart.budgetPaise)
-              : profile
-                ? formatBudgetInr(profile.budget)
-                : "No cap"}
-          </dd>
+        <div className="summary-paper space-y-4">
+          <div className="pair amount">
+            <span>Total payable</span>
+            {total}
+          </div>
+          <div className="helper space-y-2 border-t border-dashed border-[var(--color-border-strong)] pt-4">
+            <p className="pair">
+              Budget{" "}
+              <strong>
+                {cart.budgetPaise === null ? "No cap" : formatPaiseInr(cart.budgetPaise)}
+              </strong>
+            </p>
+            {cart.limits.maxTotal !== undefined && (
+              <p className="pair">
+                Saved order limit{" "}
+                <strong>{formatPaiseInr(Math.round(cart.limits.maxTotal * 100))}</strong>
+              </p>
+            )}
+            {cart.budgetPaise !== null && (
+              <p className="text-[var(--color-success)]">
+                ✓ {formatPaiseInr(cart.budgetPaise - cart.totalPaise)} left in your budget
+              </p>
+            )}
+          </div>
+          <p className="rounded-lg bg-[var(--color-warning-soft)] p-3 text-sm text-[var(--color-warning)]">
+            {expiry.label}
+          </p>
+          {!invalid && (
+            <Button
+              className="decision"
+              disabled={busy || uncertain}
+              onKeyDown={(e) => {
+                if (e.repeat) e.preventDefault();
+              }}
+              onClick={() => onAction({ kind: final ? "extra" : "first" }, label)}
+            >
+              {label}
+            </Button>
+          )}
+          <div className="pair">
+            <Button
+              variant="ghost"
+              size="sm"
+              disabled={busy || uncertain}
+              onClick={() => onAction({ kind: "decline" }, "Return to cart editing", true)}
+            >
+              Edit cart
+            </Button>
+            <Button
+              variant="ghost"
+              size="sm"
+              disabled={busy || uncertain}
+              onClick={() => onAction({ kind: "decline" }, "Decline checkout review")}
+            >
+              Decline
+            </Button>
+          </div>
         </div>
-      </dl>
-
-      <div className="mt-4 flex items-center justify-between rounded-[var(--radius-md)] border border-[var(--color-border-strong)] bg-[var(--color-surface)] px-4 py-3">
-        <span className="text-sm font-semibold text-[var(--color-ink)]">
-          Exact payable total
-        </span>
-        <span className="tabular-price text-xl font-bold text-[var(--color-ink)]">
-          {totalLabel}
-        </span>
       </div>
-
-      <div className="mt-4 flex flex-wrap items-center gap-2.5">
-        {isExtraStage ? (
-          <Button
-            variant="primary"
-            disabled={approveDisabled}
-            loading={busy}
-            loadingLabel="Placing order…"
-            onClick={() =>
-              onAction({ kind: "extra" }, `Confirm high-value order (${totalLabel})`)
-            }
-          >
-            Confirm high-value order ({totalLabel})
-          </Button>
-        ) : requiresExtra ? (
-          <Button
-            variant="primary"
-            disabled={approveDisabled}
-            loading={busy}
-            loadingLabel="Preparing final confirmation…"
-            onClick={() =>
-              onAction({ kind: "first" }, `Continue to final confirmation (${totalLabel})`)
-            }
-          >
-            Continue to final confirmation
-          </Button>
-        ) : (
-          <Button
-            variant="primary"
-            disabled={approveDisabled}
-            loading={busy}
-            loadingLabel="Placing order…"
-            onClick={() =>
-              onAction({ kind: "first" }, `Confirm & place order (${totalLabel})`)
-            }
-          >
-            Confirm &amp; place order ({totalLabel})
-          </Button>
-        )}
-
-        <Button
-          variant="secondary"
-          disabled={busy || uncertain}
-          onClick={() => onAction({ kind: "decline" }, "Decline checkout review")}
-        >
-          Decline
-        </Button>
-
-        <Button
-          variant="ghost"
-          size="sm"
-          disabled={busy || uncertain}
-          onClick={() => onAction({ kind: "decline" }, "Return to cart editing")}
-        >
-          Edit cart
-        </Button>
-      </div>
-    </Card>
+    </section>
   );
 }

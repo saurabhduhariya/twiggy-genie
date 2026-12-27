@@ -1,3 +1,19 @@
+@font-face {
+  font-family: "Newsreader";
+  src: url("/landing/newsreader.woff2") format("woff2");
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Newsreader";
+  src: url("/landing/newsreader-italic.woff2") format("woff2");
+  font-weight: 400;
+  font-style: italic;
+  font-display: swap;
+}
+
 :root {
   color-scheme: light;
 
@@ -11,14 +27,14 @@
   --color-ink-secondary: #374f4b;
   --color-ink-muted: #536864;
 
-  --color-border: #dcd2be;
+  --color-border: #d6d9cc;
   --color-border-strong: #6b8077;
 
   --color-teal: #075b4e;
   --color-teal-hover: #05473d;
   --color-teal-active: #043730;
   --color-teal-soft: #e6f2ef;
-  --color-teal-border: #9bc5bc;
+  --color-teal-border: var(--color-teal);
   --color-on-teal: #ffffff;
 
   --color-saffron: #b34809;
@@ -48,18 +64,21 @@
   --color-disabled-ink: #54645e;
 
   /* Typography */
-  --font-display: Georgia, "Iowan Old Style", "Palatino Linotype", "Book Antiqua", serif;
+  --color-forest: #172f26;
+  --color-leaf: #d9e7ab;
+  --font-display:
+    Newsreader, Georgia, "Iowan Old Style", "Palatino Linotype", "Book Antiqua", serif;
   --font-sans: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
   --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
 
   /* Radii */
   --radius-sm: 0.375rem;
-  --radius-md: 0.625rem;
+  --radius-md: 0.5625rem;
   --radius-lg: 0.875rem;
   --radius-pill: 9999px;
 
   /* Shadows (restrained, paper-like) */
-  --shadow-card: 0 1px 2px rgb(21 47 43 / 0.06);
+  --shadow-card: 0 2px 8px rgb(21 47 43 / 0.05);
   --shadow-overlay: 0 12px 32px rgb(21 47 43 / 0.16);
 
   /* Layout & interaction tokens */
@@ -67,7 +86,7 @@
   --header-height: 4rem;
   --cart-panel-width: 22rem;
   --control-height: 2.75rem;
-  --control-height-sm: 2.25rem;
+  --control-height-sm: 2.75rem;
   --icon-size-sm: 1rem;
   --icon-size-md: 1.25rem;
   --focus-ring-color: #b34809;

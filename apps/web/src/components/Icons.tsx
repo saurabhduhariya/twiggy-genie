@@ -25,14 +25,7 @@ function Svg({ size = 18, children, ...props }: IconProps) {
 
 export function BrandMark({ size = 28, ...props }: IconProps) {
   return (
-    <svg
-      width={size}
-      height={size}
-      viewBox="0 0 32 32"
-      fill="none"
-      aria-hidden="true"
-      {...props}
-    >
+    <svg width={size} height={size} viewBox="0 0 32 32" fill="none" aria-hidden="true" {...props}>
       <rect width="32" height="32" rx="7" fill="#075b4e" />
       <rect x="6" y="5" width="20" height="22" rx="3" fill="#faf7ee" />
       <path d="M10 11h12M10 15.5h8" stroke="#152f2b" strokeWidth="1.8" strokeLinecap="round" />
@@ -151,6 +144,14 @@ export function SpinnerIcon(props: IconProps) {
   return (
     <Svg className="tg-spinner" {...props}>
       <path d="M12 3a9 9 0 1 0 9 9" />
+    </Svg>
+  );
+}
+
+export function ArrowIcon(props: IconProps) {
+  return (
+    <Svg size={20} {...props}>
+      <path d="M4 12h16m-6-6 6 6-6 6" />
     </Svg>
   );
 }

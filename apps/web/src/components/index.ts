@@ -6,6 +6,7 @@ export { Card, Divider, SectionHeading } from "./Card";
 export { Input, Textarea } from "./Fields";
 export {
   AlertCircleIcon,
+  ArrowIcon,
   AlertTriangleIcon,
   BagIcon,
   BrandMark,

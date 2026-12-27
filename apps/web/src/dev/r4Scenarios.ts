@@ -36,12 +36,14 @@ export type R4ScenarioId =
 const authPrefix: readonly Step[] = [
   step("session", [], { state: "authenticated", email: INERT_DEMO_USER.email }),
   step("profile", [], profile),
+  step("cart", [], empty),
 ];
 
 const highCapProfile = { ...profile, budget: 3000 };
 const authHighCapPrefix: readonly Step[] = [
   step("session", [], { state: "authenticated", email: INERT_DEMO_USER.email }),
   step("profile", [], highCapProfile),
+  step("cart", [], { ...empty, budgetPaise: 300000 }),
 ];
 
 const time = (seconds: number) => new Date(now + seconds * 1000).toISOString();
@@ -375,17 +377,19 @@ export const r4Scenarios: Record<R4ScenarioId, readonly Step[]> = {
       version: 2,
       state: "Editing",
       prompt: null,
-      turns: [{
-        turnId: id(300),
-        requestId: id(200),
-        text: "Order 1 Mysore Masala Dosa from Chaat Hub 1",
-        action: null,
-        status: "done",
-        assistantText: "",
-        traces: [],
-        error: null,
-        orderId: null,
-      }],
+      turns: [
+        {
+          turnId: id(300),
+          requestId: id(200),
+          text: "Order 1 Mysore Masala Dosa from Chaat Hub 1",
+          action: null,
+          status: "done",
+          assistantText: "",
+          traces: [],
+          error: null,
+          orderId: null,
+        },
+      ],
     }),
   ],
 };

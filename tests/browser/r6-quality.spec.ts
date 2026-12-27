@@ -1,6 +1,8 @@
 import { expect, test } from "@playwright/test";
 
 const viewports = [
+  { width: 320, height: 720 },
+  { width: 390, height: 844 },
   { width: 360, height: 800 },
   { width: 768, height: 1024 },
   { width: 1280, height: 800 },
@@ -25,10 +27,11 @@ for (const viewport of viewports) {
       viewport.width,
     );
 
-    await page.getByRole("button", { name: "View order & tracking" }).click();
+    await page.getByRole("link", { name: /Track order|View receipt/ }).click();
     await expect(restaurantHeading).toBeVisible();
     await expect(page.getByText(/HyderabadiFamilyMeal/).first()).toBeVisible();
     await expect(page.getByText(/Delivery entrance SouthWingLevel/)).toBeVisible();
+    await page.getByText("Order reference", { exact: true }).click();
     await expect(page.getByLabel(`Full order reference ${fullOrderId}`)).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
       viewport.width,
@@ -41,7 +44,7 @@ test("R6 effective 200% zoom keeps the order detail operable without horizontal 
 }) => {
   await page.setViewportSize({ width: 1280, height: 800 });
   await page.goto("/orders?devScenario=r6-long-content");
-  await page.getByRole("button", { name: "View order & tracking" }).click();
+  await page.getByRole("link", { name: /Track order|View receipt/ }).click();
   await expect(page.getByRole("heading", { name: /TranscontinentalKitchen/ })).toBeVisible();
 
   await page.setViewportSize({ width: 640, height: 400 });
@@ -136,8 +139,8 @@ test("button variants keep readable labels and visible focus on paper and white"
   const fills = {
     primary: ["rgb(7, 91, 78)", "rgb(5, 71, 61)", "rgb(4, 55, 48)"],
     destructive: ["rgb(163, 36, 36)", "rgb(130, 27, 27)", "rgb(105, 22, 22)"],
-    secondary: ["rgb(250, 247, 238)", "rgb(230, 242, 239)", "rgb(236, 235, 226)"],
-    ghost: ["rgba(0, 0, 0, 0)", "rgb(230, 242, 239)", "rgb(236, 235, 226)"],
+    secondary: ["rgb(255, 255, 255)", "rgb(230, 242, 239)", "rgb(235, 227, 210)"],
+    ghost: ["rgba(0, 0, 0, 0)", "rgb(230, 242, 239)", "rgb(235, 227, 210)"],
   } as const;
   for (const paper of [true, false]) {
     await gallery.evaluate((element, isPaper) => {
@@ -181,4 +184,53 @@ test("button variants keep readable labels and visible focus on paper and white"
       await page.mouse.up();
     }
   }
+});
+
+for (const viewport of viewports) {
+  test(`Genie keeps the first menu action visible on arrival at ${viewport.width}px`, async ({
+    page,
+  }) => {
+    await page.setViewportSize(viewport);
+    await page.goto("/chat?devScenario=r4-cart-select");
+    await expect(page.getByRole("region", { name: "Cart summary panel" })).toHaveCount(0);
+    await page.getByRole("button", { name: "Suggest vegetarian dishes" }).click();
+    const menu = page.getByRole("region", { name: "Food recommendations" });
+    const row = menu.getByRole("article").first();
+    await expect(row.getByRole("heading", { name: "Mysore Masala Dosa" })).toBeVisible();
+    await expect(menu.getByText(/Restaurant [0-9]/).first()).toBeVisible();
+    await expect(row.getByText(/Dish [0-9]/)).toBeVisible();
+    for (const action of [
+      row.getByRole("combobox"),
+      row.getByRole("button", { name: /Add to cart/ }),
+    ]) {
+      await expect
+        .poll(() =>
+          action.evaluate((element) => {
+            const { top, left, width, height } = element.getBoundingClientRect();
+            return (
+              width >= 44 &&
+              height >= 44 &&
+              element.contains(document.elementFromPoint(left + width / 2, top + height / 2))
+            );
+          }),
+        )
+        .toBe(true);
+    }
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
+      viewport.width,
+    );
+  });
+}
+
+test("Genie reflows with large text, forced colors and landscape height", async ({ page }) => {
+  await page.emulateMedia({ colorScheme: "dark", forcedColors: "active", reducedMotion: "reduce" });
+  await page.setViewportSize({ width: 640, height: 360 });
+  await page.goto("/chat?devScenario=r4-cart-select");
+  await page.addStyleTag({ content: "html {font-size:200% !important}" });
+  await page.getByRole("button", { name: "Suggest vegetarian dishes" }).click();
+  const add = page.getByRole("button", { name: /Add to cart/ }).first();
+  await add.focus();
+  await expect(add).toBeFocused();
+  await expect(add).toBeInViewport();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(640);
 });

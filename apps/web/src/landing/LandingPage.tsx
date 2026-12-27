@@ -24,7 +24,12 @@ type OrderStep = (typeof orderSteps)[number]["id"];
 
 function ExampleOrder({ step }: { step: OrderStep }) {
   return (
-    <section id="order-walkthrough" className="landing-example" aria-label="Example order" aria-live="polite">
+    <section
+      id="order-walkthrough"
+      className="landing-example"
+      aria-label="Example order"
+      aria-live="polite"
+    >
       <div className="landing-example__header">
         <span>Example order</span>
         <span>Bengaluru</span>
@@ -76,7 +81,11 @@ function OrderWalkthrough() {
   const [step, setStep] = useState<OrderStep>("find");
 
   return (
-    <section className="landing-frame landing-flow" id="how-it-works" aria-labelledby="flow-heading">
+    <section
+      className="landing-frame landing-flow"
+      id="how-it-works"
+      aria-labelledby="flow-heading"
+    >
       <h2 id="flow-heading">From chat to checkout.</h2>
       <div className="landing-flow__grid">
         <ol className="landing-steps">
@@ -93,7 +102,9 @@ function OrderWalkthrough() {
                   <strong>{item.title}</strong>
                   <span className="landing-step__description">{item.description}</span>
                 </span>
-                <span className="landing-arrow" aria-hidden="true">→</span>
+                <span className="landing-arrow" aria-hidden="true">
+                  →
+                </span>
               </button>
             </li>
           ))}
@@ -107,7 +118,9 @@ function OrderWalkthrough() {
 export function LandingPage() {
   return (
     <div className="landing" id="top">
-      <a href="#main-content" className="skip-link">Skip to main content</a>
+      <a href="#main-content" className="skip-link">
+        Skip to main content
+      </a>
 
       <header className="landing-header">
         <div className="landing-frame landing-header__inner">
@@ -119,7 +132,10 @@ export function LandingPage() {
             <a href="#connect">MCP Access</a>
           </nav>
           <a className="landing-login" href="/login">
-            Sign in <span className="landing-arrow" aria-hidden="true">↗</span>
+            Sign in{" "}
+            <span className="landing-arrow" aria-hidden="true">
+              ↗
+            </span>
           </a>
         </div>
       </header>
@@ -131,12 +147,17 @@ export function LandingPage() {
               <span>Order food</span>
               <em>in your words.</em>
             </h1>
-            <p>Find dishes for your diet and budget, review your cart in chat, and track your order.</p>
+            <p>Find food that fits your diet and budget. Orders and delivery are simulated.</p>
             <div className="landing-hero__actions">
               <a className="landing-cta" href="/chat">
-                Open Genie <span className="landing-arrow" aria-hidden="true">→</span>
+                Open Genie{" "}
+                <span className="landing-arrow" aria-hidden="true">
+                  →
+                </span>
               </a>
-              <a className="landing-link" href="#how-it-works">See how it works</a>
+              <a className="landing-link" href="/settings/mcp">
+                Use your own assistant
+              </a>
             </div>
           </div>
           <div className="landing-hero__media">
@@ -154,14 +175,27 @@ export function LandingPage() {
         </section>
 
         <dl className="landing-frame landing-facts" aria-label="Catalogue coverage">
-          <div><dt>Restaurants</dt><dd>120</dd></div>
-          <div><dt>Dishes</dt><dd>3,000</dd></div>
-          <div><dt>Supported cities</dt><dd>6</dd></div>
+          <div>
+            <dt>Restaurants</dt>
+            <dd>120</dd>
+          </div>
+          <div>
+            <dt>Dishes</dt>
+            <dd>3,000</dd>
+          </div>
+          <div>
+            <dt>Supported cities</dt>
+            <dd>6</dd>
+          </div>
         </dl>
 
         <OrderWalkthrough />
 
-        <section className="landing-frame landing-connect" id="connect" aria-labelledby="connect-heading">
+        <section
+          className="landing-frame landing-connect"
+          id="connect"
+          aria-labelledby="connect-heading"
+        >
           <img
             src="/landing/kathi-rolls.webp"
             width={960}
@@ -172,13 +206,27 @@ export function LandingPage() {
           />
           <div className="landing-connect__copy">
             <h2 id="connect-heading">Use your own assistant.</h2>
-            <p>Connect an MCP-compatible client with a personal token to use the same menu, cart, and order tools.</p>
+            <p>
+              Connect an MCP-compatible client with a personal token to use the same menu, cart, and
+              order tools.
+            </p>
             <dl className="landing-endpoint">
-              <div><dt>Endpoint</dt><dd><code>/mcp</code></dd></div>
-              <div><dt>Transport</dt><dd>Streamable HTTP</dd></div>
+              <div>
+                <dt>Endpoint</dt>
+                <dd>
+                  <code>/mcp</code>
+                </dd>
+              </div>
+              <div>
+                <dt>Transport</dt>
+                <dd>Streamable HTTP</dd>
+              </div>
             </dl>
             <a className="landing-cta landing-cta--outline" href="/settings/mcp">
-              Set up MCP access <span className="landing-arrow" aria-hidden="true">→</span>
+              Set up MCP access{" "}
+              <span className="landing-arrow" aria-hidden="true">
+                →
+              </span>
             </a>
           </div>
         </section>

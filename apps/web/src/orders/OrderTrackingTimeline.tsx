@@ -42,7 +42,7 @@ const CONNECTION_BADGES: Record<TrackingConnectionState, { label: string; classN
       "bg-[var(--color-warning-soft)] text-[var(--color-warning)] border-[var(--color-warning)]/30",
   },
   terminal: {
-    label: "Completed",
+    label: "Ended",
     className: "bg-[var(--color-teal-soft)] text-[var(--color-teal)] border-[var(--color-teal)]/30",
   },
   error: {
@@ -73,7 +73,7 @@ export type OrderTrackingTimelineProps = {
 
 export function OrderTrackingTimeline({
   snapshot,
-  compact = false,
+  compact,
   onRefresh,
 }: OrderTrackingTimelineProps) {
   const { order, connection, notice, errorMessage } = snapshot;
@@ -83,6 +83,7 @@ export function OrderTrackingTimeline({
   const isDelivered = currentStatus === "DELIVERED";
   const currentStepIndex = currentStatus ? ORDER_PROGRESSION.indexOf(currentStatus) : -1;
 
+  const units = order?.items.reduce((sum, i) => sum + i.quantity, 0) ?? 0;
   return (
     <section
       aria-label="Live order tracking"
@@ -90,22 +91,28 @@ export function OrderTrackingTimeline({
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
-          <h3 className="font-serif text-base font-semibold text-[var(--color-ink)]">
-            {currentStatus ? formatStatusLabel(currentStatus) : "Order tracking"}
-          </h3>
-          {order ? (
-            <p className="text-xs text-[var(--color-ink-muted)]">
-              Server sequence #{snapshot.lastSeq} · Est. {order.etaMinutes} min delivery
+          <h2>
+            {isCancelled
+              ? "Order cancelled"
+              : !compact && currentStatus
+                ? formatStatusLabel(currentStatus)
+                : "Order tracking"}
+          </h2>
+          {order && !compact ? (
+            <p className="text-sm text-[var(--color-ink-muted)]">
+              Original estimate · {order.etaMinutes} min (simulated)
             </p>
           ) : null}
         </div>
         <div className="flex items-center gap-2">
-          <span
-            className={`inline-flex items-center rounded-full border px-2.5 py-0.5 text-xs font-medium ${badge.className}`}
-          >
-            {badge.label}
-          </span>
-          {onRefresh && connection !== "terminal" ? (
+          {["reconnecting", "disconnected", "error"].includes(connection) && (
+            <span
+              className={`inline-flex items-center rounded-full border px-2.5 py-0.5 text-sm font-medium ${badge.className}`}
+            >
+              {badge.label}
+            </span>
+          )}
+          {onRefresh && !errorMessage && connection !== "terminal" ? (
             <Button variant="secondary" onClick={onRefresh}>
               {connection === "disconnected" ? "Reconnect updates" : "Refresh status"}
             </Button>
@@ -116,17 +123,16 @@ export function OrderTrackingTimeline({
       {/* Live region for polite status announcements */}
       <div aria-live="polite" aria-atomic="true" className="sr-only">
         {currentStatus ? `Order status: ${formatStatusLabel(currentStatus)}.` : ""}
-        {notice ? ` ${notice}` : ""}
       </div>
 
       {notice ? (
-        <p className="mt-3 rounded-lg border border-[var(--color-warning)]/30 bg-[var(--color-warning-soft)] px-3 py-2 text-xs text-[var(--color-warning)]">
+        <p className="mt-3 rounded-lg border border-[var(--color-warning)]/30 bg-[var(--color-warning-soft)] px-3 py-2 text-sm text-[var(--color-warning)]">
           {notice}
         </p>
       ) : null}
 
       {errorMessage ? (
-        <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[var(--color-error)]/30 bg-[var(--color-error-soft)] px-3 py-2 text-xs text-[var(--color-error)]">
+        <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[var(--color-error)]/30 bg-[var(--color-error-soft)] px-3 py-2 text-sm text-[var(--color-error)]">
           <span>{errorMessage}</span>
           {onRefresh ? (
             <Button variant="secondary" onClick={onRefresh}>
@@ -137,60 +143,42 @@ export function OrderTrackingTimeline({
       ) : null}
 
       {isCancelled ? (
-        <div
-          role="status"
-          className="mt-3 rounded-lg border border-[var(--color-error)]/30 bg-[var(--color-error-soft)] p-3 text-sm text-[var(--color-error)]"
-        >
-          <p className="font-semibold">Order cancelled</p>
-          <p className="mt-1 text-xs text-[var(--color-ink)]">
-            This order has been cancelled by the server. Your previous cart items are not restored
-            automatically.
+        <div className="mt-3 rounded-lg border border-[var(--color-error)]/30 bg-[var(--color-error-soft)] p-3 text-sm text-[var(--color-error)]">
+          <p className="mt-1 text-sm text-[var(--color-ink)]">
+            Your previous cart items won’t be restored automatically.
           </p>
         </div>
       ) : (
-        <ol
-          className={`mt-4 grid gap-2 ${
-            compact ? "grid-cols-1 sm:grid-cols-5" : "grid-cols-1 sm:grid-cols-5"
-          }`}
-        >
-          {ORDER_PROGRESSION.map((stepStatus, idx) => {
-            const reached = currentStepIndex >= idx;
-            const isCurrent = currentStepIndex === idx;
-            return (
-              <li
-                key={stepStatus}
-                aria-current={isCurrent ? "step" : undefined}
-                className={`rounded-lg border px-3 py-2 text-xs ${
-                  isCurrent
-                    ? "border-[var(--color-teal)] bg-[var(--color-teal-soft)] font-semibold text-[var(--color-teal)]"
-                    : reached
-                      ? "border-[var(--color-teal)]/30 bg-[var(--color-surface-subtle)] text-[var(--color-ink)]"
-                      : "border-[var(--color-border)] bg-[var(--color-surface-elevated)] text-[var(--color-ink-muted)]"
-                }`}
-              >
-                <span className="block text-xs font-medium">
-                  Step {idx + 1}
-                </span>
-                <span className="mt-0.5 block">{formatStatusLabel(stepStatus)}</span>
-              </li>
-            );
-          })}
+        <ol className="mt-4 grid gap-2 sm:grid-cols-5">
+          {ORDER_PROGRESSION.map((stepStatus, idx) => (
+            <li
+              key={stepStatus}
+              aria-current={idx === currentStepIndex ? "step" : undefined}
+              className={`flex gap-2 border-l-2 px-3 py-2 text-sm sm:flex-col sm:border-t-2 sm:border-l-0 ${idx <= currentStepIndex ? "text-[var(--color-teal)] border-current" : "border-[var(--color-border)] text-[var(--color-ink-muted)]"} ${idx === currentStepIndex ? "font-bold bg-[var(--color-teal-soft)]" : ""}`}
+            >
+              <span className="shrink-0">Step {idx + 1}</span>
+              <span>
+                {idx < currentStepIndex && "✓ "}
+                {formatStatusLabel(stepStatus)}
+              </span>
+            </li>
+          ))}
         </ol>
       )}
 
-      {(isDelivered || isCancelled) && order ? (
-        <div className="mt-4 rounded-lg border border-[var(--color-border)] bg-[var(--color-surface-subtle)] p-3 text-xs text-[var(--color-ink)]">
+      <details>
+        <summary className="action-link">Tracking details</summary>Server sequence #
+        {snapshot.lastSeq}
+      </details>
+      {!compact && (isDelivered || isCancelled) && order ? (
+        <div className="mt-4 rounded-lg border border-[var(--color-border)] bg-[var(--color-surface-subtle)] p-3 text-sm text-[var(--color-ink)]">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <span className="font-semibold">
               {isDelivered ? "Delivery receipt" : "Cancellation receipt"}
             </span>
-            <span className="font-mono text-[var(--color-ink-muted)]">
-              Ref {order.id.slice(0, 8)}
-            </span>
           </div>
           <p className="mt-1 text-[var(--color-ink-muted)]">
-            {order.restaurant.name} · {order.items.length}{" "}
-            {order.items.length === 1 ? "item" : "items"} · Total{" "}
+            {order.restaurant.name} · {units} {units === 1 ? "item" : "items"} · Total{" "}
             <strong className="text-[var(--color-ink)]">{formatPaiseInr(order.totalPaise)}</strong>{" "}
             · Placed {formatTimestamp(order.placedAt)}
           </p>

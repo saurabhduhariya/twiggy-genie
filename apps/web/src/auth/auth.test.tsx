@@ -210,6 +210,6 @@ describe("R2 auth screens and scenarios", () => {
       </SessionProvider>,
     );
     expect(resetHtml).toContain("Send reset link");
-    expect(resetHtml).toContain("Verified recovery session required");
+    expect(resetHtml).not.toContain("Verified recovery session required");
   });
 });

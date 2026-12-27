@@ -43,7 +43,8 @@ test("R1 desktop landmarks, favicon, and keyboard dialog focus restoration", asy
   await page.goto("/?devScenario=smoke-m02");
 
   await expect(page.getByRole("navigation", { name: "Primary" })).toBeVisible();
-  await expect(page.getByRole("complementary", { name: "Order cart" })).toBeVisible();
+  await expect(page.getByRole("complementary", { name: "Order cart" })).toBeHidden();
+  await expect(page.getByRole("button", { name: "Open cart" })).toBeVisible();
 
   const trigger = page.getByRole("button", { name: "Inspect dialog focus" });
   await trigger.focus();
@@ -86,7 +87,9 @@ test("R1 mobile cart drawer and navigation drawer work via keyboard with reduced
   await expect(openNav).toBeFocused();
 });
 
-test("new routes start at the top and Back returns to the previous reading position", async ({ page }) => {
+test("new routes start at the top and Back returns to the previous reading position", async ({
+  page,
+}) => {
   await page.setViewportSize({ width: 390, height: 800 });
   await page.goto("/profile?devScenario=profile-edit");
   await expect(page.getByRole("button", { name: "Save profile changes" })).toBeVisible();

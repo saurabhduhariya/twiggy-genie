@@ -35,6 +35,7 @@ export function OrdersScreen({ onNavigate }: OrdersScreenProps) {
   const [loadingMore, setLoadingMore] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
+  const previousIds = useRef(new Set<string>());
   const opSeqRef = useRef(0);
   const mountedRef = useRef(true);
   const generationRef = useRef(sessionGeneration);
@@ -100,13 +101,26 @@ export function OrdersScreen({ onNavigate }: OrdersScreenProps) {
     };
   }, [loadPage]);
 
+  const previousLoading = useRef(false);
+  const history = useRef<HTMLUListElement>(null);
+  useEffect(() => {
+    if (previousLoading.current && !loadingMore && !errorMessage) {
+      const list = history.current;
+      const first =
+        list?.querySelector<HTMLElement>("[data-new-order] h2") ??
+        list?.lastElementChild?.querySelector<HTMLElement>("h2");
+      first?.focus();
+    }
+    previousLoading.current = loadingMore;
+  }, [loadingMore, errorMessage]);
+
   return (
-    <div className="space-y-4">
+    <div className="mx-auto max-w-3xl space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="font-serif text-2xl font-bold text-[var(--color-ink)]">Your orders</h1>
           <p className="mt-0.5 text-sm text-[var(--color-ink-muted)]">
-            Server-verified order history, live tracking, and cancellation eligibility.
+            Track a simulated delivery or view a receipt.
           </p>
         </div>
         <Button variant="secondary" onClick={() => void loadPage(null, false)} disabled={loading}>
@@ -131,7 +145,7 @@ export function OrdersScreen({ onNavigate }: OrdersScreenProps) {
           aria-label="Loading orders"
           className="rounded-xl border border-[var(--color-border)] bg-[var(--color-surface-elevated)] p-6 text-center text-sm text-[var(--color-ink-muted)]"
         >
-          Loading your authoritative order history…
+          Loading orders…
         </section>
       ) : orders.length === 0 && !errorMessage ? (
         <section
@@ -150,71 +164,85 @@ export function OrdersScreen({ onNavigate }: OrdersScreenProps) {
           </Button>
         </section>
       ) : (
-        <ul className="space-y-3" aria-label="Order history">
-          {orders.map((order) => (
-            <li
-              key={order.id}
-              className="rounded-xl border border-[var(--color-border)] bg-[var(--color-surface-elevated)] p-4 shadow-sm transition hover:border-[var(--color-teal)]/40"
-            >
-              <div className="flex flex-wrap items-start justify-between gap-3">
-                <div className="min-w-0">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <h2 className="min-w-0 break-words font-serif text-lg font-semibold text-[var(--color-ink)]">
-                      {order.restaurant.name}
-                    </h2>
-                    <span
-                      className={`inline-flex items-center rounded-full border px-2.5 py-0.5 text-xs font-medium ${
-                        order.status === "CANCELLED"
-                          ? "border-[var(--color-error)]/30 bg-[var(--color-error-soft)] text-[var(--color-error)]"
-                          : order.status === "DELIVERED"
-                            ? "border-[var(--color-teal)]/30 bg-[var(--color-teal-soft)] text-[var(--color-teal)]"
-                            : "border-[var(--color-warning)]/30 bg-[var(--color-warning-soft)] text-[var(--color-warning)]"
-                      }`}
-                    >
-                      {formatStatusLabel(order.status)}
-                    </span>
+        <ul ref={history} className="space-y-3" aria-label="Order history">
+          {orders.map((order) => {
+            const units = order.items.reduce((count, item) => count + item.quantity, 0);
+            return (
+              <li
+                key={order.id}
+                data-new-order={!previousIds.current.has(order.id) || undefined}
+                className="rounded-xl border border-[var(--color-border)] bg-[var(--color-surface-elevated)] p-4 shadow-sm transition hover:border-[var(--color-teal)]/40"
+              >
+                <div className="flex flex-wrap items-start justify-between gap-3">
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <h2
+                        tabIndex={-1}
+                        className="min-w-0 break-words font-serif text-lg font-semibold text-[var(--color-ink)]"
+                      >
+                        {order.restaurant.name}
+                      </h2>
+                      <span
+                        className={`inline-flex items-center rounded-full border px-2.5 py-0.5 text-sm font-medium ${
+                          order.status === "CANCELLED"
+                            ? "border-[var(--color-error)]/30 bg-[var(--color-error-soft)] text-[var(--color-error)]"
+                            : order.status === "DELIVERED"
+                              ? "border-[var(--color-teal)]/30 bg-[var(--color-teal-soft)] text-[var(--color-teal)]"
+                              : "border-[var(--color-warning)]/30 bg-[var(--color-warning-soft)] text-[var(--color-warning)]"
+                        }`}
+                      >
+                        {formatStatusLabel(order.status)}
+                      </span>
+                    </div>
+                    <p className="mt-0.5 text-sm text-[var(--color-ink-muted)]">
+                      {order.restaurant.cuisine} · Placed {formatTimestamp(order.placedAt)}
+                    </p>
                   </div>
-                  <p className="mt-0.5 text-xs text-[var(--color-ink-muted)]">
-                    Ref <span className="break-all font-mono">{order.id}</span> ·{" "}
-                    {order.restaurant.cuisine} · Placed {formatTimestamp(order.placedAt)}
-                  </p>
+
+                  <div className="text-right">
+                    <p className="text-base font-bold text-[var(--color-ink)]">
+                      {formatPaiseInr(order.totalPaise)}
+                    </p>
+                    <p className="text-sm text-[var(--color-ink-muted)]">
+                      {units} {units === 1 ? "unit" : "units"}
+                    </p>
+                  </div>
                 </div>
 
-                <div className="text-right">
-                  <p className="text-base font-bold text-[var(--color-ink)]">
-                    {formatPaiseInr(order.totalPaise)}
-                  </p>
-                  <p className="text-xs text-[var(--color-ink-muted)]">
-                    Est. {order.etaMinutes} min
-                  </p>
+                <ul className="mt-3 space-y-1 border-t border-[var(--color-border)] pt-2 text-sm text-[var(--color-ink)]">
+                  {order.items.map((item) => (
+                    <li key={item.dishId} className="flex items-center justify-between gap-2">
+                      <span className="min-w-0 break-words">
+                        {item.quantity} × {item.name}
+                      </span>
+                      <span className="shrink-0 font-medium">
+                        {formatPaiseInr(item.unitPaise * item.quantity)}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+
+                <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-[var(--color-border)] pt-3 text-sm text-[var(--color-ink-muted)]">
+                  <a
+                    href={`/orders/${order.id}`}
+                    className="action-link"
+                    onClick={(event) => {
+                      event.preventDefault();
+                      onNavigate(`/orders/${order.id}`);
+                    }}
+                  >
+                    {order.status === "CANCELLED" || order.status === "DELIVERED"
+                      ? "View receipt"
+                      : "Track order"}
+                    <span className="sr-only">
+                      {" "}
+                      · {order.restaurant.name} · {formatTimestamp(order.placedAt)}
+                    </span>
+                  </a>
                 </div>
-              </div>
-
-              <ul className="mt-3 space-y-1 border-t border-[var(--color-border)] pt-2 text-xs text-[var(--color-ink)]">
-                {order.items.map((item) => (
-                  <li key={item.dishId} className="flex items-center justify-between gap-2">
-                    <span className="min-w-0 break-words">
-                      {item.quantity} × {item.name}
-                    </span>
-                    <span className="shrink-0 font-medium">
-                      {formatPaiseInr(item.unitPaise * item.quantity)}
-                    </span>
-                  </li>
-                ))}
-              </ul>
-
-              <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-[var(--color-border)] pt-3 text-xs text-[var(--color-ink-muted)]">
-                <span className="min-w-0 break-words">
-                  Delivering to{" "}
-                  <strong className="text-[var(--color-ink)]">{order.delivery.label}</strong> (
-                  {order.delivery.city})
-                </span>
-                <Button variant="secondary" onClick={() => onNavigate(`/orders/${order.id}`)}>
-                  View order &amp; tracking
-                </Button>
-              </div>
-            </li>
-          ))}
+              </li>
+            );
+          })}
         </ul>
       )}
 
@@ -223,7 +251,10 @@ export function OrdersScreen({ onNavigate }: OrdersScreenProps) {
           <Button
             variant="secondary"
             disabled={loadingMore}
-            onClick={() => void loadPage(nextCursor, true)}
+            onClick={() => {
+              previousIds.current = new Set(orders.map((o) => o.id));
+              void loadPage(nextCursor, true);
+            }}
           >
             {loadingMore ? "Loading older orders…" : "Load older orders"}
           </Button>

@@ -1,6 +1,6 @@
 import { useRef, useState, type FormEvent } from "react";
 import { operations } from "@twiggy/contracts";
-import { Alert, Button, Divider, Input } from "../components";
+import { Alert, Button, Input } from "../components";
 import type { AppPath } from "../navigation/routes";
 import { AuthLayout } from "./AuthLayout";
 import { formatAuthError, isAbortedError, normalizeError } from "./errors";
@@ -68,8 +68,8 @@ export function PasswordResetScreen({ onNavigate, modeBadge }: PasswordResetScre
       <div className="flex flex-col gap-4">
         {submitted ? (
           <Alert tone="success" title="Reset request received">
-            If an account exists for that email address, password reset instructions have been
-            sent.
+            If an account exists for that email address, password reset instructions have been sent.
+            Open the verified link before choosing a new password.
           </Alert>
         ) : (
           <form onSubmit={handleSubmit} noValidate className="flex flex-col gap-4">
@@ -104,18 +104,6 @@ export function PasswordResetScreen({ onNavigate, modeBadge }: PasswordResetScre
             </Button>
           </form>
         )}
-
-        <Divider />
-
-        <section aria-labelledby="recovery-heading" className="flex flex-col gap-2">
-          <h2 id="recovery-heading" className="text-base font-bold text-[var(--color-ink)]">
-            Completing password recovery
-          </h2>
-          <Alert tone="warning" title="Verified recovery session required">
-            Setting a new password requires opening a verified recovery link issued by the
-            authentication provider. Direct anonymous password updates are disabled.
-          </Alert>
-        </section>
       </div>
     </AuthLayout>
   );

@@ -4,6 +4,7 @@ import { CloseIcon } from "./Icons";
 
 const FOCUSABLE_SELECTOR = [
   "a[href]",
+  "summary",
   "button:not([disabled])",
   "input:not([disabled])",
   "textarea:not([disabled])",
@@ -38,7 +39,7 @@ function useFocusManagement(
     const panel = panelRef.current;
     if (panel) {
       const focusable = panel.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR);
-      const first = focusable[0] ?? panel;
+      const first = panel.querySelector<HTMLElement>("[data-safe-focus]") ?? focusable[0] ?? panel;
       first.focus();
     }
 
@@ -107,7 +108,7 @@ export function Dialog({ open, onClose, title, description, children, footer }: 
         aria-labelledby={titleId}
         aria-describedby={description ? descriptionId : undefined}
         tabIndex={-1}
-        className="relative z-10 flex max-h-[calc(100dvh-2rem)] w-full max-w-lg flex-col overflow-y-auto rounded-[var(--radius-lg)] border border-[var(--color-border-strong)] bg-[var(--color-surface-elevated)] shadow-[var(--shadow-overlay)]"
+        className="relative z-10 flex max-h-[calc(100dvh-2rem)] w-full max-w-md flex-col overflow-y-auto rounded-[var(--radius-lg)] border border-[var(--color-border-strong)] bg-[var(--color-surface-elevated)] shadow-[var(--shadow-overlay)]"
       >
         <div className="flex items-start justify-between gap-3 border-b border-[var(--color-border)] px-5 py-4">
           <div className="min-w-0">
@@ -194,7 +195,7 @@ export function Drawer({
               {title}
             </h2>
             {description && (
-              <p id={descriptionId} className="mt-0.5 text-[0.8125rem] text-[var(--color-ink-muted)]">
+              <p id={descriptionId} className="mt-0.5 text-sm text-[var(--color-ink-muted)]">
                 {description}
               </p>
             )}

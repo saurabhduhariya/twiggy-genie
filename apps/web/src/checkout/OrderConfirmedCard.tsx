@@ -1,5 +1,5 @@
 import type { Order } from "@twiggy/contracts";
-import { Alert, Badge, Card, Divider } from "../components";
+import { Button, Card, Divider } from "../components";
 import { formatPaiseInr } from "../cart/formatters";
 import type { AppPath } from "../navigation/routes";
 
@@ -11,6 +11,8 @@ type OrderConfirmedCardProps = {
 export function OrderConfirmedCard({ order, onNavigate }: OrderConfirmedCardProps) {
   return (
     <Card
+      id="current-order"
+      tabIndex={-1}
       as="section"
       tone="elevated"
       aria-label="Order placement confirmation"
@@ -18,17 +20,25 @@ export function OrderConfirmedCard({ order, onNavigate }: OrderConfirmedCardProp
     >
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div>
-          <p className="text-xs font-bold tracking-wide text-[var(--color-success)] uppercase">
-            Order placed
+          <p className="text-sm font-semibold text-[var(--color-success)]">
+            {order.status === "CANCELLED"
+              ? "Cancellation receipt"
+              : order.status === "DELIVERED"
+                ? "Delivery receipt"
+                : "Order placed"}{" "}
+            · simulated
           </p>
           <h2 className="mt-1 text-lg font-bold text-[var(--color-ink)]">
             {order.restaurant.name}
           </h2>
-          <p className="text-xs text-[var(--color-ink-secondary)]">
-            Delivering to {order.delivery.label} · {order.delivery.city} · ETA {order.etaMinutes} min
+          <p className="text-sm text-[var(--color-ink-secondary)]">
+            Delivery address · {order.delivery.label} · {order.delivery.city}
           </p>
         </div>
-        <Badge tone="success">{order.status}</Badge>
+        <details>
+          <summary className="action-link">Order reference</summary>
+          <code>{order.id}</code>
+        </details>
       </div>
 
       <Divider />
@@ -47,22 +57,20 @@ export function OrderConfirmedCard({ order, onNavigate }: OrderConfirmedCardProp
       </ul>
 
       <div className="mt-3 flex items-center justify-between rounded-[var(--radius-md)] border border-[var(--color-border)] bg-[var(--color-surface)] px-3.5 py-2.5 text-sm">
-        <span className="font-semibold text-[var(--color-ink)]">Total paid</span>
+        <span className="font-semibold text-[var(--color-ink)]">Order total</span>
         <span className="tabular-price font-bold text-[var(--color-ink)]">
           {formatPaiseInr(order.totalPaise)}
         </span>
       </div>
 
       <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
-        <Alert tone="info">Track delivery updates or open your order history.</Alert>
+        <span className="helper">Original estimate · {order.etaMinutes} min</span>
         {onNavigate && (
-          <button
-            type="button"
-            onClick={() => onNavigate(`/orders/${order.id}`)}
-            className="rounded-lg border border-[var(--color-teal-border)] bg-[var(--color-teal-soft)] px-3 py-1.5 text-xs font-semibold text-[var(--color-teal)] transition hover:bg-[var(--color-teal)] hover:text-white"
-          >
-            Track this order
-          </button>
+          <Button onClick={() => onNavigate(`/orders/${order.id}`)}>
+            {order.status === "CANCELLED" || order.status === "DELIVERED"
+              ? "View receipt"
+              : "Track this order"}
+          </Button>
         )}
       </div>
     </Card>

@@ -5,26 +5,32 @@ const orderId = "00000000-0000-4000-8000-000000000003";
 async function waitForRaceCall(page: Page, op: string, index = 0): Promise<number> {
   await expect
     .poll(() =>
-      page.evaluate(({ targetOp, idx }) => {
-        const controller = (
-          window as unknown as {
-            __twiggyRace?: { pending: () => { id: number; op: string }[] };
-          }
-        ).__twiggyRace;
-        return controller?.pending().filter((call) => call.op === targetOp)[idx]?.id ?? null;
-      }, { targetOp: op, idx: index }),
+      page.evaluate(
+        ({ targetOp, idx }) => {
+          const controller = (
+            window as unknown as {
+              __twiggyRace?: { pending: () => { id: number; op: string }[] };
+            }
+          ).__twiggyRace;
+          return controller?.pending().filter((call) => call.op === targetOp)[idx]?.id ?? null;
+        },
+        { targetOp: op, idx: index },
+      ),
     )
     .not.toBeNull();
-  return page.evaluate(({ targetOp, idx }) => {
-    const controller = (
-      window as unknown as {
-        __twiggyRace?: { pending: () => { id: number; op: string }[] };
-      }
-    ).__twiggyRace;
-    const call = controller?.pending().filter((item) => item.op === targetOp)[idx];
-    if (!call) throw new Error(`Missing pending ${targetOp} call`);
-    return call.id;
-  }, { targetOp: op, idx: index });
+  return page.evaluate(
+    ({ targetOp, idx }) => {
+      const controller = (
+        window as unknown as {
+          __twiggyRace?: { pending: () => { id: number; op: string }[] };
+        }
+      ).__twiggyRace;
+      const call = controller?.pending().filter((item) => item.op === targetOp)[idx];
+      if (!call) throw new Error(`Missing pending ${targetOp} call`);
+      return call.id;
+    },
+    { targetOp: op, idx: index },
+  );
 }
 
 async function authenticateMcpRaceTransport(page: Page): Promise<void> {
@@ -65,16 +71,21 @@ test("R5 newest-first history deduplicates cursor overlap and resumes interrupte
   await page.setViewportSize({ width: 360, height: 800 });
   await page.goto("/orders?devScenario=r5-orders");
   await expect(page.getByRole("heading", { name: "Your orders" })).toBeVisible();
-  const canvas = await page.locator("body").evaluate((body) => getComputedStyle(body).backgroundColor);
+  const canvas = await page
+    .locator("body")
+    .evaluate((body) => getComputedStyle(body).backgroundColor);
   await page.getByRole("button", { name: "Open cart" }).click();
-  await expect(page.getByRole("dialog", { name: "Order cart" })).toHaveCSS("background-color", canvas);
+  await expect(page.getByRole("dialog", { name: "Order cart" })).toHaveCSS(
+    "background-color",
+    canvas,
+  );
   await page.keyboard.press("Escape");
   const history = page.getByRole("list", { name: "Order history" });
-  await expect(history.getByText("Chaat Hub 1")).toBeVisible();
+  await expect(history.getByRole("heading", { name: "Chaat Hub 1" })).toBeVisible();
   await page.getByRole("button", { name: "Load older orders" }).click();
   await expect(history.locator(":scope > li")).toHaveCount(1);
 
-  await page.getByRole("button", { name: "View order & tracking" }).click();
+  await page.getByRole("link", { name: /Track order|View receipt/ }).click();
   await expect(page.getByRole("heading", { name: "Chaat Hub 1" })).toBeVisible();
   await expect(page.getByText("Delivered").first()).toBeVisible({ timeout: 12_000 });
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(360);
@@ -90,6 +101,7 @@ test("R6 order tracking reconciles a missing event and continues from the author
   await expect(page.getByRole("heading", { name: "Delivered" })).toBeVisible({
     timeout: 10_000,
   });
+  await page.getByText("Tracking details").click();
   await expect(page.getByText("Server sequence #5")).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(360);
 });
@@ -107,8 +119,9 @@ test("R5 cancellation requires a deliberate review and only confirms server canc
   await expect(steps).toHaveCount(5);
   for (const step of await steps.all()) {
     await expect(step).toHaveCSS("opacity", "1");
-    await expect(step).toHaveCSS("font-size", "12px");
+    await expect(step).toHaveCSS("font-size", "14px");
   }
+  await expect(page.getByRole("button", { name: "Keep order" })).toBeFocused();
   const confirm = page.getByRole("button", { name: "Confirm cancellation" });
   await expect(confirm).toHaveCSS("background-color", "rgb(163, 36, 36)");
   await expect(confirm).toHaveCSS("color", "rgb(255, 255, 255)");
@@ -146,7 +159,7 @@ test("R5 an open cancellation prompt cannot target a different order after navig
     .getByRole("list", { name: "Order history" })
     .locator(":scope > li")
     .filter({ hasText: "Chaat Hub 2" });
-  await otherOrder.getByRole("button", { name: "View order & tracking" }).click();
+  await otherOrder.getByRole("link", { name: /Track order|View receipt/ }).click();
   await expect(page.getByRole("heading", { name: "Chaat Hub 2" })).toBeVisible();
   await expect(page.getByRole("region", { name: "Order cancellation review" })).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Cancel order" })).toHaveCount(0);
@@ -171,8 +184,9 @@ test("R5 MCP grant appears once, can be copied and dismissed, then revoked with 
 }) => {
   await page.setViewportSize({ width: 360, height: 800 });
   await page.goto("/settings/mcp?devScenario=r5-mcp");
-  await expect(page.getByRole("heading", { name: "MCP access" })).toBeVisible();
-  await expect(page.getByText("/mcp", { exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Connect an assistant" })).toBeVisible();
+  await page.getByText("Server address and setup details").click();
+  await expect(page.getByLabel("MCP endpoint URL")).toHaveValue(new URL("/mcp", page.url()).href);
   const createGrant = page.getByRole("button", { name: "Create MCP grant" });
   await expect(createGrant).toHaveCSS("background-color", "rgb(7, 91, 78)");
   await expect(createGrant).toHaveCSS("color", "rgb(255, 255, 255)");
@@ -185,8 +199,11 @@ test("R5 MCP grant appears once, can be copied and dismissed, then revoked with 
   const field = tokenRegion.getByLabel("One-time MCP bearer token");
   await expect(field).toHaveAttribute("type", "password");
   await expect(tokenRegion.getByRole("heading")).toBeFocused();
-  await expect(page.getByRole("button", { name: "Open cart" })).toBeHidden();
-  await expect(tokenRegion.getByRole("button", { name: "Copy token" })).toBeInViewport({ ratio: 1 });
+  await expect(page.getByRole("button", { name: "Open cart" })).toBeVisible();
+  await expect(page.getByRole("region", { name: "Cart summary" })).toHaveCount(0);
+  await expect(tokenRegion.getByRole("button", { name: "Copy token" })).toBeInViewport({
+    ratio: 1,
+  });
   await tokenRegion.getByRole("button", { name: "Show token" }).click();
   await expect(field).toHaveAttribute("type", "text");
   await tokenRegion.getByRole("button", { name: "Hide token" }).click();
@@ -198,11 +215,15 @@ test("R5 MCP grant appears once, can be copied and dismissed, then revoked with 
     return values.some((value) => value.includes("INERT-FIXTURE-NOT-A-GRANT"));
   });
   expect(hasSecretInStorage).toBe(false);
-  await page.evaluate(() => Object.defineProperty(navigator, "clipboard", {
-    value: { writeText: async (value: string) => {
-      if (value !== "INERT-FIXTURE-NOT-A-GRANT") throw new Error("Unexpected copy value");
-    } },
-  }));
+  await page.evaluate(() =>
+    Object.defineProperty(navigator, "clipboard", {
+      value: {
+        writeText: async (value: string) => {
+          if (value !== "INERT-FIXTURE-NOT-A-GRANT") throw new Error("Unexpected copy value");
+        },
+      },
+    }),
+  );
   const copyToken = tokenRegion.getByRole("button", { name: "Copy token" });
   await copyToken.focus();
   await copyToken.press("Enter");
@@ -215,7 +236,7 @@ test("R5 MCP grant appears once, can be copied and dismissed, then revoked with 
   const revoke = page.getByRole("button", { name: "Revoke" });
   await revoke.focus();
   await revoke.press("Enter");
-  const dialog = page.getByRole("dialog", { name: "Revoke MCP access grant?" });
+  const dialog = page.getByRole("dialog", { name: "Revoke access?" });
   await expect(dialog).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(dialog).toHaveCount(0);
@@ -227,7 +248,7 @@ test("R5 MCP grant appears once, can be copied and dismissed, then revoked with 
   await expect(confirmRevoke).toHaveCSS("color", "rgb(255, 255, 255)");
   await confirmRevoke.focus();
   await confirmRevoke.press("Enter");
-  await expect(page.getByText("No MCP grants have been created yet.")).toBeVisible();
+  await expect(page.getByText("No active grants.")).toBeVisible();
   await expect(page.getByRole("status")).toContainText("Revoked MCP grant");
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(360);
 
@@ -239,12 +260,11 @@ test("R5 MCP grant appears once, can be copied and dismissed, then revoked with 
 test("R5 expired grants are labeled and issuance failures are not retried", async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 800 });
   await page.goto("/settings/mcp?devScenario=r5-mcp-expired-error");
-  await expect(page.getByRole("heading", { name: "MCP access" })).toBeVisible();
-  const canvas = await page.locator("body").evaluate((body) => getComputedStyle(body).backgroundColor);
-  await expect(page.getByRole("region", { name: "Cart summary panel" })).toHaveCSS("background-color", canvas);
+  await expect(page.getByRole("heading", { name: "Connect an assistant" })).toBeVisible();
+  await expect(page.getByRole("region", { name: "Cart summary panel" })).toHaveCount(0);
   await expect(page.getByText("Expired", { exact: true })).toBeVisible();
   await page.getByRole("button", { name: "Create MCP grant" }).click();
-  await expect(page.getByRole("alert")).toContainText("no retry was sent");
+  await expect(page.getByRole("alert")).toContainText("A grant may have been created.");
   const createButton = page.getByRole("button", { name: "Reload grants before creating" });
   await expect(createButton).toBeDisabled();
   await expect(page.getByRole("region", { name: "New MCP access token" })).toHaveCount(0);
@@ -252,7 +272,9 @@ test("R5 expired grants are labeled and issuance failures are not retried", asyn
   await expect(page.getByRole("button", { name: "Create MCP grant" })).toBeEnabled();
 });
 
-test("R5 late grant response after logout never displays the old account token", async ({ page }) => {
+test("R5 late grant response after logout never displays the old account token", async ({
+  page,
+}) => {
   await page.goto("/settings/mcp?devScenario=race-isolation");
   const sessionCall = await waitForRaceCall(page, "session");
   await page.evaluate((callId) => {
@@ -307,6 +329,7 @@ test("R6 MCP copy fallback selects the value and never reports a failed write as
   await page.setViewportSize({ width: 360, height: 800 });
   await page.goto("/settings/mcp?devScenario=r5-mcp");
 
+  await page.getByText("Server address and setup details").click();
   const endpointInput = page.getByRole("textbox", { name: "MCP endpoint URL" });
   await page.getByRole("button", { name: "Copy endpoint" }).click();
   await expect(page.getByRole("status")).toContainText("Clipboard access is unavailable");
@@ -321,8 +344,11 @@ test("R6 MCP copy fallback selects the value and never reports a failed write as
   await expect(page.getByRole("status")).toContainText("press Ctrl+C or Command+C");
   await expect(tokenInput).toBeFocused();
   await expect(tokenInput).toHaveAttribute("type", "text");
-  expect(await tokenInput.evaluate((el: HTMLInputElement) =>
-    el.selectionStart === 0 && el.selectionEnd === el.value.length)).toBe(true);
+  expect(
+    await tokenInput.evaluate(
+      (el: HTMLInputElement) => el.selectionStart === 0 && el.selectionEnd === el.value.length,
+    ),
+  ).toBe(true);
   await expect(tokenRegion.getByRole("button", { name: "Copy token" })).toBeVisible();
 
   await page.evaluate(() => {
@@ -335,8 +361,11 @@ test("R6 MCP copy fallback selects the value and never reports a failed write as
   await expect(page.getByRole("status")).toContainText("Clipboard access is unavailable");
   await expect(tokenInput).toBeFocused();
   await expect(tokenInput).toHaveAttribute("type", "text");
-  expect(await tokenInput.evaluate((el: HTMLInputElement) =>
-    el.selectionStart === 0 && el.selectionEnd === el.value.length)).toBe(true);
+  expect(
+    await tokenInput.evaluate(
+      (el: HTMLInputElement) => el.selectionStart === 0 && el.selectionEnd === el.value.length,
+    ),
+  ).toBe(true);
   await expect(tokenRegion.getByRole("button", { name: "Copy token" })).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(360);
 });
@@ -392,7 +421,7 @@ test("R6 duplicate grant issuance and revocation gestures produce one request ea
 
   const revoke = page.getByRole("button", { name: "Revoke" });
   await revoke.click();
-  const dialog = page.getByRole("dialog", { name: "Revoke MCP access grant?" });
+  const dialog = page.getByRole("dialog", { name: "Revoke access?" });
   const confirmRevoke = dialog.getByRole("button", { name: "Confirm revoke" });
   await page.evaluate(() => {
     const button = [...document.querySelectorAll("button")].find((item) =>
@@ -413,7 +442,7 @@ test("R6 duplicate grant issuance and revocation gestures produce one request ea
   await page.evaluate((callId) => {
     window.__twiggyRace?.resolveCall(callId, { tokens: [] });
   }, refreshAfterRevoke);
-  await expect(page.getByText("No MCP grants have been created yet.")).toBeVisible();
+  await expect(page.getByText("No active grants.")).toBeVisible();
   await expect(dialog).toHaveCount(0);
   await expect(confirmRevoke).toHaveCount(0);
 });
@@ -448,6 +477,8 @@ test("R6 a newly issued token supersedes the prior one and dismissal clears both
   await expect(tokenInput).toHaveValue("INERT-R6-FIRST-TOKEN");
 
   await create.click();
+  await expect(page.getByRole("button", { name: "Keep token" })).toBeFocused();
+  await page.getByRole("button", { name: "Create another grant" }).click();
   const secondIssue = await waitForRaceCall(page, "issueGrant");
   const secondGrant = {
     id: "00000000-0000-4000-8000-000000000102",
@@ -473,13 +504,16 @@ test("R6 a newly issued token supersedes the prior one and dismissal clears both
   await expect(page.getByRole("region", { name: "New MCP access token" })).toHaveCount(0);
 });
 
-test("a delayed clipboard response cannot reveal a dismissed token or announce success", async ({ page }) => {
+test("a delayed clipboard response cannot reveal a dismissed token or announce success", async ({
+  page,
+}) => {
   await page.addInitScript(() => {
     Object.defineProperty(navigator, "clipboard", {
       value: {
-        writeText: () => new Promise<void>((resolve) => {
-          window.addEventListener("finish-copy", () => resolve(), { once: true });
-        }),
+        writeText: () =>
+          new Promise<void>((resolve) => {
+            window.addEventListener("finish-copy", () => resolve(), { once: true });
+          }),
       },
     });
   });

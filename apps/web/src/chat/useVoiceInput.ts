@@ -24,7 +24,9 @@ async function encodeWav(recorded: Blob, signal: AbortSignal) {
   signal.throwIfAborted();
   const samples = Math.min(audio.length, voiceFormat.maxSamples);
   if (samples === 0) throw new Error("Empty recording");
-  const channels = Array.from({ length: audio.numberOfChannels }, (_, i) => audio.getChannelData(i));
+  const channels = Array.from({ length: audio.numberOfChannels }, (_, i) =>
+    audio.getChannelData(i),
+  );
   const pcm = new DataView(new ArrayBuffer(samples * 2));
   for (let sample = 0; sample < samples; sample++) {
     let sum = 0;
@@ -44,8 +46,10 @@ export function useVoiceInput(
   const [state, setState] = useState<VoiceState>("idle");
   const [message, setMessage] = useState("");
   const active = useRef<Recording | null>(null);
-  const supported = typeof MediaRecorder !== "undefined" &&
-    typeof OfflineAudioContext !== "undefined" && Boolean(navigator.mediaDevices?.getUserMedia);
+  const supported =
+    typeof MediaRecorder !== "undefined" &&
+    typeof OfflineAudioContext !== "undefined" &&
+    Boolean(navigator.mediaDevices?.getUserMedia);
 
   const discard = useCallback(() => {
     const recording = active.current;
@@ -64,7 +68,12 @@ export function useVoiceInput(
   const previous = useRef({ conversationId, disabled, transcribe });
   useLayoutEffect(() => {
     const last = previous.current;
-    if (last.conversationId === conversationId && last.disabled === disabled && last.transcribe === transcribe) return;
+    if (
+      last.conversationId === conversationId &&
+      last.disabled === disabled &&
+      last.transcribe === transcribe
+    )
+      return;
     previous.current = { conversationId, disabled, transcribe };
     discard();
     setState("idle");
@@ -91,6 +100,7 @@ export function useVoiceInput(
     clearTimeout(recording.timer);
     recording.recorder.stop();
     stopTracks(recording.stream);
+    delete recording.stream;
     setState("transcribing");
   }
 
@@ -107,8 +117,9 @@ export function useVoiceInput(
         return;
       }
       recording.stream = stream;
-      const mimeType = ["audio/webm;codecs=opus", "audio/ogg;codecs=opus", "audio/mp4"]
-        .find((type) => MediaRecorder.isTypeSupported(type));
+      const mimeType = ["audio/webm;codecs=opus", "audio/ogg;codecs=opus", "audio/mp4"].find(
+        (type) => MediaRecorder.isTypeSupported(type),
+      );
       const recorder = new MediaRecorder(stream, {
         audioBitsPerSecond: 32_000,
         ...(mimeType ? { mimeType } : {}),
@@ -146,10 +157,10 @@ export function useVoiceInput(
         } catch (error) {
           if (active.current !== recording) return;
           const failure = normalizeError(error);
-          const message = failure.kind === "api" &&
-            ["NO_SPEECH", "RATE_LIMITED"].includes(failure.code)
-            ? failure.message
-            : "Could not transcribe the recording. Try again or type your message.";
+          const message =
+            failure.kind === "api" && ["NO_SPEECH", "RATE_LIMITED"].includes(failure.code)
+              ? failure.message
+              : "Could not transcribe the recording. Try again or type your message.";
           fail(message);
         }
       };
@@ -159,9 +170,11 @@ export function useVoiceInput(
     } catch (error) {
       if (active.current !== recording) return;
       const denied = error instanceof DOMException && error.name === "NotAllowedError";
-      fail(denied
-        ? "Microphone access was denied. Allow it in your browser settings to record."
-        : "Could not start recording. Check that a microphone is connected.");
+      fail(
+        denied
+          ? "Microphone access was denied. Allow it in your browser settings to record."
+          : "Could not start recording. Check that a microphone is connected.",
+      );
     }
   }
 

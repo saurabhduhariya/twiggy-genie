@@ -86,7 +86,7 @@ export function PreferencesForm({
         <legend className="mb-1.5 text-sm font-bold text-[var(--color-ink)]">
           Dietary preference
         </legend>
-        <div className="grid grid-cols-2 gap-2">
+        <div className="grid grid-cols-1 min-[370px]:grid-cols-2 gap-2">
           {DIET_OPTIONS.map((option) => {
             const selected = diet === option.value;
             return (
@@ -118,10 +118,10 @@ export function PreferencesForm({
 
       <fieldset disabled={busy} aria-describedby={allergenHintId}>
         <legend className="text-sm font-bold text-[var(--color-ink)]">Allergen exclusions</legend>
-        <p id={allergenHintId} className="mb-2 text-xs text-[var(--color-ink-muted)]">
+        <p id={allergenHintId} className="mb-2 text-sm text-[var(--color-ink-muted)]">
           Allergen cross-contact is still possible.
         </p>
-        <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 md:grid-cols-4">
+        <div className="grid grid-cols-1 min-[370px]:grid-cols-2 gap-2 sm:grid-cols-3 md:grid-cols-4">
           {ALLERGEN_OPTIONS.map((option) => {
             const checked = allergens.includes(option.value);
             return (
@@ -130,7 +130,7 @@ export function PreferencesForm({
                 className={[
                   "flex min-h-11 cursor-pointer items-center gap-2.5 rounded-[var(--radius-md)] border px-3 py-2 text-sm font-medium transition-colors",
                   checked
-                    ? "border-[var(--color-saffron-border)] bg-[var(--color-saffron-soft)] text-[var(--color-saffron-ink)]"
+                    ? "border-[var(--color-teal)] bg-[var(--color-teal-soft)] text-[var(--color-teal)]"
                     : "border-[var(--color-border)] bg-[var(--color-surface-elevated)] text-[var(--color-ink)] hover:border-[var(--color-border-strong)]",
                 ].join(" ")}
               >
@@ -140,9 +140,9 @@ export function PreferencesForm({
                   value={option.value}
                   checked={checked}
                   onChange={() => toggleAllergen(option.value)}
-                  className="h-4 w-4 shrink-0 accent-[var(--color-saffron)]"
+                  className="h-4 w-4 shrink-0 accent-[var(--color-teal)]"
                 />
-                <span className="truncate">{option.label}</span>
+                <span className="min-w-0">{option.label}</span>
               </label>
             );
           })}

@@ -1,3 +1,4 @@
+import { empty } from "../../packages/contracts/src/fixtures/index.ts";
 import { expect, test, type Page } from "@playwright/test";
 
 const CONV_ID = "00000000-0000-4000-8000-000000000005";
@@ -13,15 +14,23 @@ test("R3 M02 recommendation flow streams tool traces, assistant text, and recomm
   await page.setViewportSize({ width: 1280, height: 800 });
   await page.goto("/chat?devScenario=r3-m02");
 
-  await expect(page.getByRole("heading", { name: "What would you like to eat today?" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "What sounds good?" })).toBeVisible();
   await page.getByRole("button", { name: "Suggest a vegetarian dish" }).click();
 
-  await expect(page.getByText("Try Mysore Masala Dosa.")).toBeVisible();
+  await expect(
+    page
+      .getByRole("region", { name: "Conversation transcript" })
+      .getByText("Try Mysore Masala Dosa."),
+  ).toBeVisible();
   await expect(page.getByRole("heading", { name: "Mysore Masala Dosa" })).toBeVisible();
-  await expect(page.getByRole("region", { name: "Food recommendations" })
-    .getByText(/Eligible for your profile/)).toHaveCount(0);
+  await expect(
+    page
+      .getByRole("region", { name: "Food recommendations" })
+      .getByText(/Eligible for your profile/),
+  ).toHaveCount(0);
   await expect(page.getByText("₹343")).toBeVisible();
   await expect(page.getByText("2 tool checks completed")).toBeVisible();
+  await page.getByRole("button", { name: "Open cart" }).click();
   const cart = page.getByRole("region", { name: "Cart summary panel" });
   await expect(cart.getByText("Your cart is empty")).toBeVisible();
   await expect(cart.getByText("0 items", { exact: true })).toBeVisible();
@@ -35,14 +44,20 @@ test("R3 M02 empty results and clarification reply binding via replyTo", async (
   await page.goto("/chat?devScenario=r3-m02-empty");
 
   await page.getByRole("button", { name: "Dinner under ₹50" }).click();
-  await expect(page.getByText("No matching dishes.")).toBeVisible();
+  await expect(
+    page.getByRole("region", { name: "Conversation transcript" }).getByText("No matching dishes."),
+  ).toBeVisible();
   await expect(page.getByText(/No matching eligible dishes were returned/)).toBeVisible();
 
   // Clarification flow + follow-up bound via replyTo
   await page.goto("/chat?devScenario=r3-m02-clarify");
   await page.getByRole("button", { name: "Something nice" }).click();
-  await expect(page.getByText("Clarification needed")).toBeVisible();
-  await expect(page.getByText("Which cuisine sounds good?")).toBeVisible();
+  await expect(page.getByText("Reply to Genie’s question")).toBeVisible();
+  await expect(
+    page
+      .getByRole("region", { name: "Conversation transcript" })
+      .getByText("Which cuisine sounds good?"),
+  ).toBeVisible();
 
   const composer = page.getByLabel("Ask Twiggy Genie");
   await composer.fill("South Indian");
@@ -58,6 +73,7 @@ test("R3 M03 allergen and budget conflicts show failed tool traces and reconcile
 
   await page.getByRole("button", { name: "Add Lemon Rice (Regular)" }).click();
   await expect(page.getByRole("alert").filter({ hasText: /ALLERGEN_CONFLICT/ })).toBeVisible();
+  await page.getByRole("button", { name: "Open cart" }).click();
   await expect(page.getByText("Your cart is empty")).toBeVisible();
 
   await page.goto("/chat?devScenario=r3-m03-budget");
@@ -74,27 +90,34 @@ test("R3 M07 provider error, lost started lookup recovery, and partial stream re
   // Provider error
   await page.goto("/chat?devScenario=r3-m07-provider");
   await page.getByRole("button", { name: "Show dinner" }).click();
+  await page.getByText("Error details").click();
   await expect(page.getByText(/PROVIDER_UNAVAILABLE/)).toBeVisible();
 
   // Lost started -> lookupTurn -> conversation (frozen M07lost recover fixture returns status: "unknown")
   await page.goto("/chat?devScenario=r3-m07-lost");
   await page.getByRole("button", { name: "Show dinner" }).click();
-  await expect(page.getByRole("button", { name: "Reconcile conversation" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Check last request" })).toBeVisible();
   await expect(page.getByLabel("Ask Twiggy Genie")).toBeDisabled();
   await expect(page.getByRole("button", { name: "New chat" })).toBeDisabled();
 
   // Partial stream after started -> conversation (frozen M07partial recover fixture returns status: "unknown")
   await page.goto("/chat?devScenario=r3-m07-partial");
   await page.getByRole("button", { name: "Show dinner" }).click();
-  await expect(page.getByRole("button", { name: "Reconcile conversation" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Check last request" })).toBeVisible();
   await expect(page.getByLabel("Ask Twiggy Genie")).toBeDisabled();
 });
 
-test("R3 restores existing /chat/:conversationId without duplicating messages", async ({ page }) => {
+test("R3 restores existing /chat/:conversationId without duplicating messages", async ({
+  page,
+}) => {
   await page.setViewportSize({ width: 1280, height: 800 });
   await page.goto(`/chat/${CONV_ID}?devScenario=r3-restore`);
 
-  await expect(page.getByText("Try Mysore Masala Dosa.")).toBeVisible();
+  await expect(
+    page
+      .getByRole("region", { name: "Conversation transcript" })
+      .getByText("Try Mysore Masala Dosa."),
+  ).toBeVisible();
   await expect(page.getByRole("heading", { name: "Mysore Masala Dosa" })).toBeVisible();
   await expect(page.getByText("Suggest a vegetarian dish")).toHaveCount(1);
 });
@@ -104,7 +127,9 @@ async function waitForRaceCall(page: Page, op: string, index = 0) {
     .poll(async () => {
       return page.evaluate(
         ({ targetOp, idx }) => {
-          const ctrl = (window as unknown as { __twiggyRace?: { pending: () => { id: number; op: string }[] } }).__twiggyRace;
+          const ctrl = (
+            window as unknown as { __twiggyRace?: { pending: () => { id: number; op: string }[] } }
+          ).__twiggyRace;
           const matching = ctrl?.pending().filter((c) => c.op === targetOp) ?? [];
           return matching[idx]?.id ?? null;
         },
@@ -115,7 +140,9 @@ async function waitForRaceCall(page: Page, op: string, index = 0) {
 
   return page.evaluate(
     ({ targetOp, idx }) => {
-      const ctrl = (window as unknown as { __twiggyRace: { pending: () => { id: number; op: string }[] } }).__twiggyRace;
+      const ctrl = (
+        window as unknown as { __twiggyRace: { pending: () => { id: number; op: string }[] } }
+      ).__twiggyRace;
       const found = ctrl.pending().filter((c) => c.op === targetOp)[idx];
       if (!found) throw new Error(`Missing call ${targetOp}[${idx}]`);
       return found.id;
@@ -144,6 +171,10 @@ test("R3 live streaming, plain-text XSS safety, account switch isolation, and mo
       version: 1,
     });
   }, profileAId);
+  await page.evaluate(({ id, cart }) => window.__twiggyRace?.resolveCall(id, cart), {
+    id: await waitForRaceCall(page, "cart"),
+    cart: empty,
+  });
 
   const composer = page.getByLabel("Ask Twiggy Genie");
   await composer.fill("Suggest a vegetarian dish");
@@ -179,15 +210,19 @@ test("R3 live streaming, plain-text XSS safety, account switch isolation, and mo
         type: "delta",
         turnId: "00000000-0000-4000-8000-000000000300",
         seq: 3,
-        payload: { text: '<script>window.__xss=1</script>Account A secret delta' },
+        payload: { text: "<script>window.__xss=1</script>Account A secret delta" },
       });
     },
     { streamId: streamInfo.id, reqId: streamInfo.input.requestId, convId: CONV_ID },
   );
 
-  await expect(page.getByText("Running 1 tool check (1 total)")).toBeVisible();
-  await expect(page.getByText('<script>window.__xss=1</script>Account A secret delta')).toBeVisible();
-  expect(await page.evaluate(() => (window as unknown as { __xss?: number }).__xss)).toBeUndefined();
+  await expect(page.getByText("Search restaurants…")).toBeVisible();
+  await expect(
+    page.getByText("<script>window.__xss=1</script>Account A secret delta"),
+  ).toBeVisible();
+  expect(
+    await page.evaluate(() => (window as unknown as { __xss?: number }).__xss),
+  ).toBeUndefined();
 
   // Check zero horizontal overflow at 360px
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(360);
@@ -206,6 +241,10 @@ test("R3 live streaming, plain-text XSS safety, account switch isolation, and mo
       version: 1,
     });
   }, profileBId);
+  await page.evaluate(({ id, cart }) => window.__twiggyRace?.resolveCall(id, cart), {
+    id: await waitForRaceCall(page, "cart"),
+    cart: empty,
+  });
 
   // Push late frame into Account A's stream after Account B is active
   await page.evaluate((streamId) => {

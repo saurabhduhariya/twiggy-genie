@@ -1,3 +1,4 @@
+import { empty } from "../../packages/contracts/src/fixtures/index.ts";
 import { expect, test, type Page } from "@playwright/test";
 
 const ACCOUNT_A = {
@@ -43,7 +44,9 @@ async function waitForCall(page: Page, op: string, index = 0) {
     .poll(async () => {
       return page.evaluate(
         ({ targetOp, idx }) => {
-          const ctrl = (window as unknown as { __twiggyRace?: { pending: () => { id: number; op: string }[] } }).__twiggyRace;
+          const ctrl = (
+            window as unknown as { __twiggyRace?: { pending: () => { id: number; op: string }[] } }
+          ).__twiggyRace;
           const matching = ctrl?.pending().filter((c) => c.op === targetOp) ?? [];
           return matching[idx]?.id ?? null;
         },
@@ -54,7 +57,9 @@ async function waitForCall(page: Page, op: string, index = 0) {
 
   return page.evaluate(
     ({ targetOp, idx }) => {
-      const ctrl = (window as unknown as { __twiggyRace: { pending: () => { id: number; op: string }[] } }).__twiggyRace;
+      const ctrl = (
+        window as unknown as { __twiggyRace: { pending: () => { id: number; op: string }[] } }
+      ).__twiggyRace;
       const matching = ctrl.pending().filter((c) => c.op === targetOp);
       const found = matching[idx];
       if (!found) throw new Error(`Missing pending call ${targetOp}[${idx}]`);
@@ -67,7 +72,9 @@ async function waitForCall(page: Page, op: string, index = 0) {
 async function resolveCall(page: Page, id: number, value: unknown) {
   await page.evaluate(
     ({ callId, val }) => {
-      const ctrl = (window as unknown as { __twiggyRace: { resolveCall: (i: number, v: unknown) => void } }).__twiggyRace;
+      const ctrl = (
+        window as unknown as { __twiggyRace: { resolveCall: (i: number, v: unknown) => void } }
+      ).__twiggyRace;
       ctrl.resolveCall(callId, val);
     },
     { callId: id, val: value },
@@ -76,7 +83,8 @@ async function resolveCall(page: Page, id: number, value: unknown) {
 
 async function emitSession(page: Page, session: unknown) {
   await page.evaluate((next) => {
-    const ctrl = (window as unknown as { __twiggyRace: { emitSession: (s: unknown) => void } }).__twiggyRace;
+    const ctrl = (window as unknown as { __twiggyRace: { emitSession: (s: unknown) => void } })
+      .__twiggyRace;
     ctrl.emitSession(next);
   }, session);
 }
@@ -88,7 +96,9 @@ test("R2.1 obsolete signIn response cannot overwrite a newer authoritative sessi
   const sessionCallId = await waitForCall(page, "session");
   await resolveCall(page, sessionCallId, { state: "anonymous" });
 
-  await expect(page.getByRole("heading", { level: 1, name: "Sign in to Twiggy Genie" })).toBeVisible();
+  await expect(
+    page.getByRole("heading", { level: 1, name: "Sign in to Twiggy Genie" }),
+  ).toBeVisible();
 
   // Start Account A signIn (remains pending)
   await page.getByLabel("Email address").fill(ACCOUNT_A.email);
@@ -101,6 +111,8 @@ test("R2.1 obsolete signIn response cannot overwrite a newer authoritative sessi
   const profileBId = await waitForCall(page, "profile");
   await resolveCall(page, profileBId, ACCOUNT_B.profile);
 
+  await resolveCall(page, await waitForCall(page, "cart"), { ...empty, budgetPaise: 120000 });
+  await page.getByRole("button", { name: "Open cart" }).click();
   await expect(page.getByText("Non-vegetarian · Excludes Shellfish")).toBeVisible();
 
   // Now obsolete signIn(A) finally resolves (transport ignored AbortSignal)
@@ -152,7 +164,9 @@ test("R2.1 stale addAddress resolution in SetupScreen does not populate Account 
   await resolveCall(page, sessionCallId, { state: "authenticated", email: ACCOUNT_A.email });
   const profileAId = await waitForCall(page, "profile");
   await page.evaluate((id) => {
-    const ctrl = (window as unknown as { __twiggyRace: { rejectCall: (i: number, e: unknown) => void } }).__twiggyRace;
+    const ctrl = (
+      window as unknown as { __twiggyRace: { rejectCall: (i: number, e: unknown) => void } }
+    ).__twiggyRace;
     ctrl.rejectCall(id, {
       error: {
         code: "PROFILE_REQUIRED",
@@ -163,18 +177,22 @@ test("R2.1 stale addAddress resolution in SetupScreen does not populate Account 
     });
   }, profileAId);
 
-  await expect(page.getByText(ACCOUNT_A.email)).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Where should we deliver?" })).toBeVisible();
 
   // Account A submits Step 1 address (pending)
   await page.context().grantPermissions(["geolocation"]);
   await page.context().setGeolocation({ latitude: 12.968, longitude: 77.587 });
   await page.route("https://photon.komoot.io/reverse?*", (route) => route.fulfill({ status: 503 }));
   await page.getByLabel("Delivery address", { exact: true }).fill("Account A Secret Home");
-  const lookup = page.waitForResponse((response) => new URL(response.url()).hostname === "photon.komoot.io");
+  const lookup = page.waitForResponse(
+    (response) => new URL(response.url()).hostname === "photon.komoot.io",
+  );
   await page.getByRole("button", { name: "Use current location" }).click();
   expect((await lookup).status()).toBe(503);
   await expect(page.getByText(/Address lookup is unavailable/)).toBeVisible();
-  await expect(page.getByLabel("Delivery address", { exact: true })).toHaveValue("Account A Secret Home");
+  await expect(page.getByLabel("Delivery address", { exact: true })).toHaveValue(
+    "Account A Secret Home",
+  );
   await expect(page.getByText("Delivery location selected.")).toBeVisible();
   await page.getByRole("button", { name: "Save delivery address" }).click();
   const addAddrAId = await waitForCall(page, "addAddress");
@@ -183,7 +201,9 @@ test("R2.1 stale addAddress resolution in SetupScreen does not populate Account 
   await emitSession(page, { state: "authenticated", email: ACCOUNT_B.email });
   const profileBId = await waitForCall(page, "profile");
   await page.evaluate((id) => {
-    const ctrl = (window as unknown as { __twiggyRace: { rejectCall: (i: number, e: unknown) => void } }).__twiggyRace;
+    const ctrl = (
+      window as unknown as { __twiggyRace: { rejectCall: (i: number, e: unknown) => void } }
+    ).__twiggyRace;
     ctrl.rejectCall(id, {
       error: {
         code: "PROFILE_REQUIRED",
@@ -194,7 +214,7 @@ test("R2.1 stale addAddress resolution in SetupScreen does not populate Account 
     });
   }, profileBId);
 
-  await expect(page.getByText(ACCOUNT_B.email)).toBeVisible();
+  await expect(page.getByLabel("Delivery address", { exact: true })).toHaveValue("");
 
   // Late addAddress from Account A resolves
   await resolveCall(page, addAddrAId, ACCOUNT_A.address);
@@ -202,7 +222,7 @@ test("R2.1 stale addAddress resolution in SetupScreen does not populate Account 
   // Account B's SetupScreen must NOT confirm Account A's address or enable Step 2!
   await expect(page.getByText("Account A Secret Home")).toHaveCount(0);
   await expect(page.getByText("Delivery address confirmed")).toHaveCount(0);
-  await expect(page.getByRole("button", { name: "Save profile & continue" })).toBeDisabled();
+  await expect(page.getByRole("button", { name: "Save profile & continue" })).toHaveCount(0);
 });
 
 test("R2.1 provider unmount cleans up onSession listener", async ({ page }) => {
@@ -211,7 +231,8 @@ test("R2.1 provider unmount cleans up onSession listener", async ({ page }) => {
   await resolveCall(page, sessionCallId, { state: "anonymous" });
 
   const beforeUnmount = await page.evaluate(() => {
-    const ctrl = (window as unknown as { __twiggyRace: { listenerCount: () => number } }).__twiggyRace;
+    const ctrl = (window as unknown as { __twiggyRace: { listenerCount: () => number } })
+      .__twiggyRace;
     return ctrl.listenerCount();
   });
   expect(beforeUnmount).toBe(1);
@@ -223,7 +244,8 @@ test("R2.1 provider unmount cleans up onSession listener", async ({ page }) => {
   await expect(page.getByTestId("race-unmounted")).toBeVisible();
 
   const afterUnmount = await page.evaluate(() => {
-    const ctrl = (window as unknown as { __twiggyRace: { listenerCount: () => number } }).__twiggyRace;
+    const ctrl = (window as unknown as { __twiggyRace: { listenerCount: () => number } })
+      .__twiggyRace;
     return ctrl.listenerCount();
   });
   expect(afterUnmount).toBe(0);
@@ -245,7 +267,9 @@ test("R2.1 logout invalidates in-flight signIn and resets component drafts acros
 
   // Authoritative session invalidation (logout) wipes protected content
   await emitSession(page, { state: "anonymous" });
-  await expect(page.getByRole("heading", { level: 1, name: "Sign in to Twiggy Genie" })).toBeVisible();
+  await expect(
+    page.getByRole("heading", { level: 1, name: "Sign in to your profile" }),
+  ).toBeVisible();
 
   // Start signIn(A), then immediately receive authoritative logout before signIn(A) resolves
   await page.getByLabel("Email address").fill(ACCOUNT_A.email);

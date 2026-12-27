@@ -25,20 +25,25 @@ import {
   type ValidatedAddressInput,
 } from "./validation";
 
-export function ProfileScreen({ cartSettings }: { cartSettings?: ReactNode }) {
+export function ProfileScreen({
+  cartSettings,
+  reviewChanged,
+}: {
+  cartSettings?: ReactNode;
+  reviewChanged?: boolean;
+}) {
   const {
     session,
     profile,
     addresses,
     addressesLoaded,
-    previewInvalidationCount,
+
     reloadProfile,
     saveProfile,
     loadAddresses,
     addAddress,
     replaceAddress,
     archiveAddress,
-    signOut,
   } = useSession();
 
   const [formKey, setFormKey] = useState(0);
@@ -63,7 +68,6 @@ export function ProfileScreen({ cartSettings }: { cartSettings?: ReactNode }) {
   const [addrNotice, setAddrNotice] = useState<string | null>(null);
   const [addingAddress, setAddingAddress] = useState(false);
   const [editingAddress, setEditingAddress] = useState<Address | null>(null);
-  const [signOutBusy, setSignOutBusy] = useState(false);
 
   const feedback = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -234,19 +238,8 @@ export function ProfileScreen({ cartSettings }: { cartSettings?: ReactNode }) {
     }
   }
 
-  async function handleSignOut() {
-    if (signOutBusy) return;
-    setSignOutBusy(true);
-    try {
-      await signOut();
-    } catch (err) {
-      if (isAbortedError(err)) return;
-      setSignOutBusy(false);
-    }
-  }
-
   return (
-    <div className="flex flex-col gap-4">
+    <div className="mx-auto flex max-w-2xl flex-col gap-6">
       <header className="flex flex-wrap items-start justify-between gap-3 border-b border-[var(--color-border)] pb-3">
         <div className="min-w-0">
           <h1 className="text-2xl font-bold leading-tight text-[var(--color-ink)] sm:text-3xl">
@@ -268,19 +261,10 @@ export function ProfileScreen({ cartSettings }: { cartSettings?: ReactNode }) {
           >
             Reload profile
           </Button>
-          <Button
-            variant="secondary"
-            size="sm"
-            loading={signOutBusy}
-            loadingLabel="Signing out…"
-            onClick={handleSignOut}
-          >
-            Sign out
-          </Button>
         </div>
       </header>
 
-      {previewInvalidationCount > 0 && (
+      {reviewChanged && (
         <Alert tone="info">
           Review your cart again before confirming an order with these changes.
         </Alert>
@@ -483,7 +467,7 @@ export function ProfileScreen({ cartSettings }: { cartSettings?: ReactNode }) {
                         {isActive && <Badge tone="teal">Active</Badge>}
                       </div>
                       {isActive && (
-                        <p className="mt-1 text-xs text-[var(--color-ink-muted)]">
+                        <p className="mt-1 text-sm text-[var(--color-ink-muted)]">
                           Select another address before archiving this one.
                         </p>
                       )}

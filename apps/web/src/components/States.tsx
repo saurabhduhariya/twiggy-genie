@@ -50,13 +50,7 @@ type EmptyStateProps = {
   className?: string;
 };
 
-export function EmptyState({
-  icon,
-  title,
-  description,
-  action,
-  className = "",
-}: EmptyStateProps) {
+export function EmptyState({ icon, title, description, action, className = "" }: EmptyStateProps) {
   return (
     <div
       className={[
@@ -68,7 +62,7 @@ export function EmptyState({
     >
       {icon && <div className="text-[var(--color-ink-muted)]">{icon}</div>}
       <p className="text-sm font-semibold text-[var(--color-ink)]">{title}</p>
-      <p className="text-[0.8125rem] leading-relaxed text-[var(--color-ink-muted)]">{description}</p>
+      <p className="text-sm leading-relaxed text-[var(--color-ink-muted)]">{description}</p>
       {action && <div className="mt-1">{action}</div>}
     </div>
   );
@@ -101,9 +95,7 @@ export function ErrorState({
         <AlertCircleIcon size={18} />
         <span>{title}</span>
       </div>
-      <p className="text-[0.8125rem] leading-relaxed text-[var(--color-ink-secondary)]">
-        {description}
-      </p>
+      <p className="text-sm leading-relaxed text-[var(--color-ink-secondary)]">{description}</p>
       {action && <div className="mt-1">{action}</div>}
     </div>
   );

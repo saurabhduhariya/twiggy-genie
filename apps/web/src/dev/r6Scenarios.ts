@@ -74,6 +74,7 @@ export const r6Scenarios: Record<R6ScenarioId, Step[]> = {
   "r6-long-content": [
     step("session", [], { state: "authenticated", email: INERT_DEMO_USER.email }),
     step("profile", [], profile),
+    step("cart", [], one),
     step("orders", [{ limit: 20 }], {
       orders: [longContentOrder],
       nextCursor: null,
@@ -85,6 +86,7 @@ export const r6Scenarios: Record<R6ScenarioId, Step[]> = {
   "r6-checkout-restore": [
     step("session", [], { state: "authenticated", email: INERT_DEMO_USER.email }),
     step("profile", [], profile),
+    step("cart", [], one),
     step("conversation", [conversationId], checkoutConversation),
   ],
 };

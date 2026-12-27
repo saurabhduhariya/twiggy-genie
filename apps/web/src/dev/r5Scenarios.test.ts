@@ -14,6 +14,7 @@ describe("R5 development playback scenarios", () => {
     expect(script.map((item) => item.op)).toEqual([
       "session",
       "profile",
+      "cart",
       "orders",
       "orders",
       "order",
@@ -21,9 +22,9 @@ describe("R5 development playback scenarios", () => {
       "order",
       "events",
     ]);
-    expect(script[3]?.args[0]).toEqual({ cursor: "m08-older-page", limit: 20 });
-    expect(script[5]?.args).toEqual([placed.id, 1]);
-    expect(script[7]?.args).toEqual([placed.id, 2]);
+    expect(script[4]?.args[0]).toEqual({ cursor: "m08-older-page", limit: 20 });
+    expect(script[6]?.args).toEqual([placed.id, 1]);
+    expect(script[8]?.args).toEqual([placed.id, 2]);
   });
 
   it("keeps grant tokens synthetic and places cancellation behind two explicit typed turns", () => {
@@ -43,8 +44,8 @@ describe("R5 development playback scenarios", () => {
 
   it("uses a frozen-expiry grant and one explicitly failed issue request", () => {
     const script = r5Scenarios["r5-mcp-expired-error"];
-    expect(script[2]?.op).toBe("grants");
-    expect(script[3]).toMatchObject({ op: "issueGrant", failure: { kind: "offline" } });
+    expect(script[3]?.op).toBe("grants");
+    expect(script[4]).toMatchObject({ op: "issueGrant", failure: { kind: "offline" } });
     expect(script.filter((item) => item.op === "issueGrant")).toHaveLength(1);
   });
 });

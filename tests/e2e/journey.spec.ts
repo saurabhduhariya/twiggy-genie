@@ -10,19 +10,23 @@ const password = "fixture-password-only";
 const id = () => `active-${randomUUID()}@example.test`;
 async function login(page: Page, email: string, path = "/chat") {
   await page.goto(path);
-  await expect(page.getByRole("heading", { name: "Sign in to Twiggy Genie" })).toBeVisible();
+  await expect(
+    page.getByRole("heading", {
+      name: path === "/profile" ? "Sign in to your profile" : "Sign in to Twiggy Genie",
+    }),
+  ).toBeVisible();
   await page.getByLabel("Email address").fill(email);
   await page.getByLabel("Password").fill(password);
   await page.getByLabel("Password").press("Enter");
 }
 
 async function setup(page: Page, label = "Home delivery") {
-  await expect(
-    page.getByRole("heading", { name: "Complete your delivery & dietary profile" }),
-  ).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Where should we deliver?" })).toBeVisible();
   await page.context().grantPermissions(["geolocation"]);
   await page.context().setGeolocation({ latitude: 12.9680135, longitude: 77.587095 });
-  await page.route("https://photon.komoot.io/reverse?*", (route) => route.fulfill({ json: { features: [] } }));
+  await page.route("https://photon.komoot.io/reverse?*", (route) =>
+    route.fulfill({ json: { features: [] } }),
+  );
   await page.getByLabel("Delivery address", { exact: true }).fill(label);
   await page.getByLabel("Supported city").selectOption("Bengaluru");
   await page.getByRole("button", { name: "Use current location" }).click();
@@ -52,7 +56,9 @@ async function readTrace(response: Response) {
     );
 }
 
-test("browsing loads the saved cart and labels dishes from another restaurant", async ({ page }) => {
+test("browsing loads the saved cart and labels dishes from another restaurant", async ({
+  page,
+}) => {
   await page.setViewportSize({ width: 1280, height: 800 });
   const email = id();
   await login(page, email);
@@ -62,14 +68,17 @@ test("browsing loads the saved cart and labels dishes from another restaurant", 
   await login(page, email);
 
   const cart = page.getByRole("region", { name: "Cart summary panel" });
-  await expect(cart.getByText("Cart not loaded yet")).toBeVisible();
+  await expect(cart.getByText(/1× Mysore Masala Dosa/)).toBeVisible();
+  await expect(cart.getByRole("button", { name: "Review order" })).toBeDisabled();
   await expect(cart.getByText("0 items", { exact: true })).toHaveCount(0);
   await expect(cart.getByText("Server total", { exact: true })).toHaveCount(0);
   await send(page, "Find vegetarian food");
   await expect(cart.getByText(/1× Mysore Masala Dosa/)).toBeVisible();
 
   const recommendations = page.getByRole("region", { name: "Food recommendations" });
-  const standalone = recommendations.getByRole("article").filter({ hasText: "For a separate order" });
+  const standalone = recommendations
+    .getByRole("article")
+    .filter({ hasText: "For a separate order" });
   await expect(standalone.first()).toBeVisible();
   await expect(standalone.getByRole("button", { name: "Add to cart" })).toHaveCount(0);
 
@@ -81,11 +90,15 @@ test("browsing loads the saved cart and labels dishes from another restaurant", 
   await send(page, "Find vegetarian food from Chaat Hub 1");
   await recommendations.getByRole("button", { name: "Add to cart" }).first().click();
   await expect(review).toBeVisible();
+  await expect(cart).toHaveCount(0);
+  await page.getByRole("button", { name: "Open cart" }).click();
   await expect(cart.getByText("2 items", { exact: true })).toBeVisible();
   await expect(cart.getByRole("list", { name: "Cart items" }).getByRole("listitem")).toHaveCount(2);
 });
 
-test("Clear cart resets a multi-dish cart before ordering from another restaurant", async ({ page }) => {
+test("Clear cart resets a multi-dish cart before ordering from another restaurant", async ({
+  page,
+}) => {
   await page.setViewportSize({ width: 1280, height: 800 });
   await login(page, id());
   await setup(page);
@@ -93,13 +106,20 @@ test("Clear cart resets a multi-dish cart before ordering from another restauran
   await expect(review).toBeVisible();
   await send(page, "Add 1 Idli Sambar from Chaat Hub 1 under ₹1000");
   const recommendations = page.getByRole("region", { name: "Food recommendations" });
-  await recommendations.getByRole("article")
+  const selected = page.waitForResponse(
+    (response) =>
+      response.url().endsWith("/api/chat/turns") &&
+      response.request().postDataJSON().action?.kind === "select",
+  );
+  await recommendations
+    .getByRole("article")
     .filter({ has: page.getByRole("heading", { name: "Idli Sambar (Combo)" }) })
     .getByRole("button", { name: "Add to cart" })
     .click();
   await expect(review.getByText(/Idli Sambar/)).toBeVisible();
 
   const cart = page.getByRole("region", { name: "Cart summary panel" });
+  await page.getByRole("button", { name: "Open cart" }).click();
   await expect(cart.getByText(/1× Mysore Masala Dosa/)).toBeVisible();
   await expect(cart.getByText(/1× Idli Sambar/)).toBeVisible();
   await expect(cart.getByText(/This order has a saved limit/)).toBeVisible();
@@ -115,25 +135,29 @@ test("Clear cart resets a multi-dish cart before ordering from another restauran
   await expect(cart.getByText("2 items", { exact: true })).toBeVisible();
   expect(resets).toHaveLength(0);
 
+  await page.keyboard.press("Escape");
   await page.setViewportSize({ width: 360, height: 800 });
   await page.getByRole("button", { name: "Open cart" }).click();
   const drawer = page.getByRole("dialog", { name: "Order cart" });
-  const versionLabel = await drawer.getByText(/^v\d+$/).textContent();
+  const versionLabel = (await readTrace(await selected)).find((frame) => frame.type === "preview")
+    ?.payload.prompt.preview.cart.version;
   await drawer.getByRole("button", { name: "Clear cart", exact: true }).click();
   await drawer.getByRole("button", { name: "Clear cart and start over" }).click();
   await expect(drawer.getByText("Your cart is empty")).toBeVisible();
   await expect(drawer.getByText("No budget cap")).toBeVisible();
   await expect(drawer.getByRole("status").filter({ hasText: "Cart cleared" })).toBeVisible();
   await expect(drawer.getByRole("button", { name: "Clear cart", exact: true })).toHaveCount(0);
-  expect(resets).toEqual([{ expectedVersion: Number(versionLabel?.slice(1)) }]);
+  expect(resets).toEqual([{ expectedVersion: versionLabel }]);
   await page.keyboard.press("Escape");
   await expect(review).toHaveCount(0);
 
   await send(page, "Find Chole Bhature from Dosa Co 25");
-  const choleBhature = recommendations.getByRole("article").filter({
-    has: page.getByRole("heading", { name: /Chole Bhature/ }),
-    hasText: "Dosa Co 25",
-  });
+  const choleBhature = recommendations
+    .getByRole("region", { name: /Dosa Co 25/ })
+    .getByRole("article")
+    .filter({
+      has: page.getByRole("heading", { name: /Chole Bhature/ }),
+    });
   await choleBhature.first().getByRole("button", { name: "Add to cart" }).click();
   await expect(review.getByText(/Chole Bhature/)).toBeVisible();
   await expect(review.getByText(/Mysore Masala Dosa|Idli Sambar/)).toHaveCount(0);
@@ -184,7 +208,9 @@ test("New chat starts a fresh conversation in the same signed-in tab", async ({ 
   await newChat.focus();
   await newChat.press("Enter");
   await expect(composer).toBeFocused();
-  const firstTurn = page.waitForRequest((request) => new URL(request.url()).pathname === "/api/chat/turns");
+  const firstTurn = page.waitForRequest(
+    (request) => new URL(request.url()).pathname === "/api/chat/turns",
+  );
   await send(page, "Find vegetarian food");
   expect(Object.keys((await firstTurn).postDataJSON()).sort()).toEqual(["requestId", "text"]);
   await expect(page).toHaveURL(/\/chat\/[\w-]+$/);
@@ -195,7 +221,9 @@ test("New chat starts a fresh conversation in the same signed-in tab", async ({ 
   expect(page.context().pages()).toEqual([page]);
 });
 
-test("cart quantity stays in the cart and a saved order cap survives profile changes until reset", async ({ page }) => {
+test("cart quantity stays in the cart and a saved order cap survives profile changes until reset", async ({
+  page,
+}) => {
   await page.setViewportSize({ width: 1280, height: 800 });
   const email = id();
   await login(page, email);
@@ -216,7 +244,7 @@ test("cart quantity stays in the cart and a saved order cap survives profile cha
   await page.goBack();
   await send(page, "Order 1 Mysore Masala Dosa from Chaat Hub 1 under ₹500");
   await expect(review).toBeVisible();
-  await expect(cart.getByText("Cap ₹499.99", { exact: true })).toBeVisible();
+  await expect(review.getByText("₹499.99", { exact: true }).first()).toBeVisible();
   await profileLink.click();
   await page.getByRole("button", { name: "Remove budget cap" }).click();
   await saveProfile.click();
@@ -224,7 +252,9 @@ test("cart quantity stays in the cart and a saved order cap survives profile cha
   await page.goBack();
   await expect(cart.getByText("Cap ₹499.99", { exact: true })).toBeVisible();
   await increase.click();
-  await expect(cart.getByRole("alert")).toContainText("That quantity exceeds the ₹499.99 cart cap.");
+  await expect(cart.getByRole("alert")).toContainText(
+    "That quantity exceeds the ₹499.99 cart cap.",
+  );
   await expect(cart.getByText(/1× Mysore Masala Dosa/)).toBeVisible();
   await expect(transcript.getByText(/Increase Mysore|BUDGET_EXCEEDED/)).toHaveCount(0);
 
@@ -232,31 +262,40 @@ test("cart quantity stays in the cart and a saved order cap survives profile cha
   const startNew = page.getByRole("button", { name: "Start a new cart" });
   await startNew.click();
   await page.getByRole("button", { name: "Keep cart" }).click();
+  await page.getByRole("button", { name: "Open cart" }).click();
   await expect(cart.getByText(/1× Mysore Masala Dosa/)).toBeVisible();
+  await page.keyboard.press("Escape");
   await startNew.click();
   await page.getByRole("button", { name: "Clear cart and start over" }).click();
+  await expect(page.getByText(/Cart cleared/)).toBeVisible();
+  await page.getByRole("button", { name: "Open cart" }).click();
   await expect(cart.getByText("Your cart is empty")).toBeVisible();
   await expect(cart.getByText("No budget cap")).toBeVisible();
+  await page.keyboard.press("Escape");
 
   await page.goBack();
   await order(page, 1);
   await expect(review).toBeVisible();
+  await page.getByRole("button", { name: "Open cart" }).click();
   await increase.click();
   await expect(twoDosas).toBeVisible();
   await expect(increase).toBeEnabled();
   await expect(review).toHaveCount(0);
   await expect(transcript.getByText(/Increase Mysore/)).toHaveCount(0);
 
+  await page.keyboard.press("Escape");
   const currentConversation = new URL(page.url()).pathname;
   await login(page, email, currentConversation);
   await expect(twoDosas).toBeVisible();
-  await expect(transcript.getByText(/Set quantity of|Increase Mysore|BUDGET_EXCEEDED/)).toHaveCount(0);
+  await expect(transcript.getByText(/Set quantity of|Increase Mysore|BUDGET_EXCEEDED/)).toHaveCount(
+    0,
+  );
 
   await cart.getByRole("button", { name: /Decrease quantity of Mysore Masala Dosa/ }).click();
   await expect(cart.getByText(/1× Mysore Masala Dosa/)).toBeVisible();
   await send(page, "Make it two");
   await expect(transcript.getByText("Make it two", { exact: true })).toBeVisible();
-  await expect(twoDosas).toBeVisible();
+  await expect(review.getByText(/2× Mysore Masala Dosa/)).toBeVisible();
   await expect(review).toBeVisible();
 });
 
@@ -290,18 +329,35 @@ test("production browser uses real HTTP and MCP for multi-turn high-value checko
   await login(page, id(), "/chat?devScenario=r4-m06-high-value");
   await setup(page);
   await send(page, "Something nice");
-  await expect(page.getByText("Which dish or cuisine would you like?")).toBeVisible();
+  await expect(
+    page
+      .getByRole("region", { name: "Conversation transcript" })
+      .getByText("Which dish or cuisine would you like?"),
+  ).toBeVisible();
   await send(page, "Find vegetarian food");
   await expect(page.getByRole("button", { name: "Add to cart" }).first()).toBeVisible();
   await order(page, 5);
   await expect(page.getByRole("button", { name: /Confirm & place order/ })).toBeVisible();
   await send(page, "Make it six");
+  const heading = page.locator("#checkout-heading");
+  await expect(heading).toHaveText("Review your order");
+  const reviewNearTop = () =>
+    heading.evaluate((element) => {
+      const top = element.getBoundingClientRect().top;
+      return (
+        top >= (document.querySelector("header")?.getBoundingClientRect().bottom ?? 0) &&
+        top < window.innerHeight / 2
+      );
+    });
+  await expect.poll(reviewNearTop).toBe(true);
   await page.getByRole("button", { name: "Continue to final confirmation" }).click();
   await expect(
     page.getByRole("region", { name: "High-value order second confirmation" }),
   ).toBeVisible();
   await expect(page.getByRole("region", { name: "Order placement confirmation" })).toHaveCount(0);
-  await page.getByRole("button", { name: "Confirm high-value order (₹2,058)" }).click();
+  await expect(heading).toBeFocused();
+  await expect.poll(reviewNearTop).toBe(true);
+  await page.getByRole("button", { name: "Confirm high-value order · ₹2,058" }).click();
   const receipt = page.getByRole("region", { name: "Order placement confirmation" });
   await expect(receipt).toBeVisible();
   await expect(receipt.getByText("₹2,058").first()).toBeVisible();
@@ -319,7 +375,10 @@ test("production browser uses real HTTP and MCP for multi-turn high-value checko
   });
   await receipt.getByRole("button", { name: /Track/ }).click();
   const timeline = page.getByRole("region", { name: "Live order tracking" });
-  await expect(timeline.getByText("Completed", { exact: true })).toBeVisible({ timeout: 72000 });
+  await expect(timeline.getByText("Delivery receipt", { exact: true })).toBeVisible({
+    timeout: 72000,
+  });
+  await expect(timeline.getByText(/6 items/)).toBeVisible();
   expect(trackRequests.length).toBeGreaterThan(1);
   expect(trackRequests.every((cursor) => /^[1-5]$/.test(cursor))).toBe(true);
   const orderId = new URL(page.url()).pathname.split("/").at(-1);
@@ -370,7 +429,7 @@ test("lost placement response recovers by receipt, then cancellation and account
   await login(page, account);
   await setup(page);
   await order(page, 1);
-  await page.getByRole("button", { name: "Confirm & place order (₹343)" }).waitFor();
+  await page.getByRole("button", { name: "Confirm & place order · ₹343" }).waitFor();
   const seen: (string | undefined)[] = [];
   let committed = false;
   await page.route("**/api/chat/turns", async (route) => {
@@ -389,7 +448,7 @@ test("lost placement response recovers by receipt, then cancellation and account
   page.on("request", (request) => {
     if (new URL(request.url()).pathname.startsWith("/api/chat/requests/")) lookedUp++;
   });
-  await page.getByRole("button", { name: "Confirm & place order (₹343)" }).click();
+  await page.getByRole("button", { name: "Confirm & place order · ₹343" }).click();
   await expect(page.getByText("Conversation recovered")).toBeVisible();
   expect(committed).toBe(true);
   expect(seen).toHaveLength(1);
@@ -401,10 +460,11 @@ test("lost placement response recovers by receipt, then cancellation and account
   await page.getByRole("button", { name: /Cancel order/ }).click();
   await page.getByRole("button", { name: "Confirm cancellation" }).click();
   await expect(
-    page.getByRole("region", { name: "Live order tracking" }).getByText("Completed"),
+    page.getByRole("region", { name: "Live order tracking" }).getByText("Cancellation receipt"),
   ).toBeVisible();
-  await expect(page.getByText(/Placed .*Status: Cancelled/i)).toBeVisible();
+  await expect(page.getByText("Order cancelled")).toBeVisible();
 
+  await page.getByRole("button", { name: "Open navigation menu" }).click();
   await page.getByRole("button", { name: "Sign out" }).click();
   await expect(page.getByRole("heading", { name: "Sign in to Twiggy Genie" })).toBeVisible();
   await login(page, id());
@@ -447,18 +507,45 @@ test("refreshes verified browser Auth and manages one-time MCP grants without br
   if (!baseURL) throw new Error("Missing test origin");
   const assistant = await connect(baseURL, token, modern);
   try {
-    expect(await tool(assistant, "view_cart", {})).toMatchObject({
-      ok: true,
-      data: { total_paise: 0 },
+    const before = await tool(assistant, "view_cart");
+    if (!before.ok) throw new Error("Cart read failed");
+    expect(before.data.total_paise).toBe(0);
+    const added = await tool(assistant, "add_to_cart", {
+      dish_id: "D0001",
+      expected_version: before.data.version,
     });
+    if (!added.ok) throw new Error("External add failed");
+    await region.getByRole("button", { name: "Dismiss token" }).press("Enter");
+    await expect(region).toHaveCount(0);
+    await page.getByRole("button", { name: "Go to Genie" }).click();
+    await page.getByRole("button", { name: "Open cart" }).click();
+    const drawer = page.getByRole("dialog", { name: "Order cart" });
+    await drawer.getByRole("button", { name: "Refresh cart" }).click();
+    await expect(drawer.getByText("Cart updated · 1 item · ₹343")).toBeVisible();
+    await expect(drawer.getByRole("button", { name: "Review order" })).toBeDisabled();
+    await drawer.getByRole("button", { name: "Continue in Genie" }).click();
+    await expect(page.getByLabel("Ask Twiggy Genie")).toBeFocused();
+    await send(page, "Find vegetarian food from Chaat Hub 1");
+    const cart = page.getByRole("region", { name: "Cart summary panel" });
+    await cart.getByRole("button", { name: /Increase quantity of Mysore Masala Dosa/ }).click();
+    await expect(cart.getByText("2× Mysore Masala Dosa")).toBeVisible();
+    expect(await tool(assistant, "view_cart")).toMatchObject({
+      ok: true,
+      data: { total_paise: 68600, items: [{ dish: { id: "D0001" }, quantity: 2 }] },
+    });
+    const stale = await tool(assistant, "update_cart_item", {
+      dish_id: "D0001",
+      quantity: 3,
+      expected_version: added.data.version,
+    });
+    expect(stale.ok).toBe(false);
+    await page.getByRole("link", { name: "MCP Access" }).click();
   } finally {
     await assistant.close();
   }
-  await region.getByRole("button", { name: "Dismiss token" }).press("Enter");
-  await expect(region).toHaveCount(0);
-  await page.getByRole("button", { name: "Revoke", exact: true }).press("Enter");
+  await page.getByRole("button", { name: "Revoke access", exact: true }).press("Enter");
   await page.getByRole("button", { name: "Confirm revoke" }).press("Enter");
-  await expect(page.getByText("No MCP grants have been created yet.")).toBeVisible();
+  await expect(page.getByText("No active grants.")).toBeVisible();
   await expect(connect(baseURL, token, modern)).rejects.toThrow();
   expect(browserMcp).toBe(0);
 });
@@ -494,7 +581,7 @@ test("second-tab profile changes and expired reviews require fresh approval", as
   await login(page, email);
   await setup(page);
   await order(page, 1);
-  const approve = page.getByRole("button", { name: "Confirm & place order (₹343)" });
+  const approve = page.getByRole("button", { name: "Confirm & place order · ₹343" });
   await expect(approve).toBeEnabled();
 
   const otherContext = await browser.newContext();
@@ -556,7 +643,9 @@ test("second-tab profile changes and expired reviews require fresh approval", as
   }
 });
 
-test("changing destination reviews unsaved preferences, saves both and retires the old checkout", async ({ page }) => {
+test("changing destination reviews unsaved preferences, saves both and retires the old checkout", async ({
+  page,
+}) => {
   await page.setViewportSize({ width: 1280, height: 800 });
   await login(page, id());
   await setup(page);
@@ -596,7 +685,9 @@ test("changing destination reviews unsaved preferences, saves both and retires t
   await expect(review).toContainText("Office entrance");
 });
 
-test("mobile cart keeps a rejected review actionable and resumes a saved cart without sending a turn", async ({ page }) => {
+test("mobile cart keeps a rejected review actionable and resumes a saved cart without sending a turn", async ({
+  page,
+}) => {
   await page.setViewportSize({ width: 360, height: 800 });
   const email = id();
   await login(page, email);
@@ -610,9 +701,17 @@ test("mobile cart keeps a rejected review actionable and resumes a saved cart wi
   let attempts = 0;
   await page.route("**/api/chat/turns", async (route) => {
     attempts++;
-    await route.fulfill({ status: 429, json: {
-      error: { code: "RATE_LIMITED", message: "Try again later.", retryable: false, requestId: randomUUID() },
-    } });
+    await route.fulfill({
+      status: 429,
+      json: {
+        error: {
+          code: "RATE_LIMITED",
+          message: "Try again later.",
+          retryable: false,
+          requestId: randomUUID(),
+        },
+      },
+    });
   });
   const requestReview = drawer.getByRole("button", { name: "Review order", exact: true });
   await requestReview.click();
@@ -630,4 +729,113 @@ test("mobile cart keeps a rejected review actionable and resumes a saved cart wi
   await expect(page.getByLabel("Ask Twiggy Genie")).toBeFocused();
   await expect(page.getByLabel("Ask Twiggy Genie")).toHaveValue("");
   expect(attempts).toBe(1);
+});
+
+test("Voice is opt-in, cancellable and editable, including denied and unsupported devices", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 360, height: 800 });
+  // No microphone, speaker or provider is used. Exercise the app's WAV encoder and HTTP transport.
+  await page.addInitScript(() => {
+    let starts = 0;
+    function count(name: string) {
+      document.documentElement.dataset[name] = String(
+        Number(document.documentElement.dataset[name] ?? 0) + 1,
+      );
+    }
+    Object.defineProperty(navigator, "mediaDevices", {
+      value: {
+        getUserMedia: async () => {
+          count("captures");
+          if (++starts === 1) throw new DOMException("Denied", "NotAllowedError");
+          return { getTracks: () => [{ stop: () => count("stops") }] };
+        },
+      },
+    });
+    class Recorder {
+      static isTypeSupported() {
+        return true;
+      }
+      state = "inactive";
+      mimeType = "audio/webm";
+      ondataavailable?: (event: { data: Blob }) => void;
+      onstop?: () => void;
+      start() {
+        this.state = "recording";
+      }
+      stop() {
+        this.state = "inactive";
+        this.ondataavailable?.({ data: new Blob(["fixture"]) });
+        this.onstop?.();
+      }
+    }
+    Object.assign(window, {
+      MediaRecorder: Recorder,
+      OfflineAudioContext: class {
+        async decodeAudioData() {
+          return {
+            numberOfChannels: 1,
+            length: 1600,
+            getChannelData: () => new Float32Array(1600),
+          };
+        }
+      },
+      SpeechSynthesisUtterance: class {},
+    });
+    Object.defineProperty(window, "speechSynthesis", {
+      value: {
+        getVoices: () => [{ localService: true, lang: "en-IN" }],
+        speak: () => count("spoken"),
+        cancel: () => count("cancelled"),
+      },
+    });
+  });
+  let uploads = 0;
+  const text = "मुझे हल्का खाना चाहिए ".repeat(84).trim();
+  await page.route("**/voice/transcriptions", (route) => {
+    uploads++;
+    expect(route.request().postDataBuffer()?.subarray(0, 4).toString()).toBe("RIFF");
+    return route.fulfill({ json: { text } });
+  });
+  await login(page, id());
+  await setup(page);
+  const record = page.getByRole("button", { name: "Record voice message" });
+  const composer = page.getByLabel("Ask Twiggy Genie");
+  const root = page.locator("html");
+  await expect(page.getByText("Groq transcribes voice clips.")).toBeVisible();
+  await expect(root).not.toHaveAttribute("data-captures");
+  await page.getByRole("button", { name: "Find masala dosa" }).click();
+  await expect(composer).toHaveValue("Find masala dosa");
+  await expect(composer).toBeFocused();
+  await expect(page).toHaveURL(/\/chat$/);
+  await composer.clear();
+  await record.click();
+  await expect(page.getByText(/Microphone access was denied/)).toBeVisible();
+  await record.click();
+  await page.getByRole("button", { name: "Cancel voice" }).click();
+  await expect(root).toHaveAttribute("data-stops", "1");
+  await composer.fill("Please");
+  await record.click();
+  expect(uploads).toBe(0);
+  await page.getByRole("button", { name: "Stop recording" }).click();
+  await expect(composer).toHaveValue(`Please ${text}`);
+  await expect(page).toHaveURL(/\/chat$/);
+  expect(uploads).toBe(1);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(360);
+  await send(page, "Find vegetarian food");
+  const listen = page.getByRole("button", { name: "Read response aloud" }).first();
+  await expect(listen).toBeEnabled();
+  await expect(root).not.toHaveAttribute("data-spoken");
+  await listen.click();
+  await page.getByRole("button", { name: "Stop speaking" }).click();
+  await expect(root).toHaveAttribute("data-cancelled", "1");
+  await record.click();
+  await page.getByRole("button", { name: "New chat" }).click();
+  await expect(root).toHaveAttribute("data-stops", "3");
+  expect(uploads).toBe(1);
+  await page.evaluate(() => Object.defineProperty(window, "MediaRecorder", { value: undefined }));
+  await composer.fill("Text still works");
+  await expect(record).toBeDisabled();
+  await expect(page.getByText("Voice recording is unavailable in this browser.")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Send message" })).toBeEnabled();
 });

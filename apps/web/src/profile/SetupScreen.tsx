@@ -1,26 +1,22 @@
-import { useState } from "react";
+import { useState, useEffect, useRef } from "react";
 import type { Address } from "@twiggy/contracts";
 import { isAbortedError, normalizeError } from "../auth/errors";
 import { useSession } from "../auth/SessionContext";
-import {
-  Alert,
-  Badge,
-  BrandWordmark,
-  Button,
-  Card,
-  Divider,
-  SectionHeading,
-} from "../components";
+import { Badge, BrandWordmark, Button } from "../components";
 import { AddressForm } from "./AddressForm";
 import { PreferencesForm, type PreferencesDraft } from "./PreferencesForm";
-import { formatAddressError, validateProfilePayload, type ValidatedAddressInput } from "./validation";
+import {
+  formatAddressError,
+  validateProfilePayload,
+  type ValidatedAddressInput,
+} from "./validation";
 
 type SetupScreenProps = {
   modeBadge?: string;
 };
 
 export function SetupScreen({ modeBadge }: SetupScreenProps) {
-  const { session, profile, addAddress, saveProfile, signOut } = useSession();
+  const { profile, replaceAddress, addAddress, saveProfile, signOut } = useSession();
   const [savedAddress, setSavedAddress] = useState<Address | null>(null);
   const [addressBusy, setAddressBusy] = useState(false);
   const [addressError, setAddressError] = useState<string | null>(null);
@@ -28,13 +24,20 @@ export function SetupScreen({ modeBadge }: SetupScreenProps) {
   const [profileError, setProfileError] = useState<string | null>(null);
   const [signOutBusy, setSignOutBusy] = useState(false);
 
-  const userEmail = session !== "loading" && session.state === "authenticated" ? session.email : "";
+  const [editing, setEditing] = useState(false);
+  const heading = useRef<HTMLHeadingElement>(null);
+  useEffect(() => {
+    if (editing || savedAddress) heading.current?.focus();
+  }, [savedAddress, editing]);
 
   async function handleSaveAddress(input: ValidatedAddressInput) {
     setAddressBusy(true);
     setAddressError(null);
     try {
-      const created = await addAddress(input);
+      const created = savedAddress
+        ? await replaceAddress(savedAddress.id, { ...input, version: savedAddress.version })
+        : await addAddress(input);
+      setEditing(false);
       setSavedAddress(created);
     } catch (err) {
       if (isAbortedError(err)) return;
@@ -115,76 +118,61 @@ export function SetupScreen({ modeBadge }: SetupScreenProps) {
         tabIndex={-1}
         className="mx-auto flex w-full max-w-3xl flex-1 flex-col gap-6 px-4 py-6 sm:px-6 sm:py-8"
       >
-        <div className="border-b border-[var(--color-border)] pb-4">
-          <Badge tone="teal">Required setup</Badge>
-          <h1 className="mt-2.5 text-2xl font-bold leading-tight text-[var(--color-ink)] sm:text-3xl">
-            Complete your delivery &amp; dietary profile
+        <div>
+          <p className="helper">Step {savedAddress && !editing ? "2" : "1"} of 2</p>
+          <h1 ref={heading} tabIndex={-1} className="mt-3">
+            {savedAddress && !editing ? "What can you eat?" : "Where should we deliver?"}
           </h1>
-          <p className="mt-1.5 text-sm leading-relaxed text-[var(--color-ink-secondary)]">
-            Signed in as <strong className="break-all text-[var(--color-ink)]">{userEmail}</strong>.
-            Twiggy Genie requires a delivery address and dietary preferences before recommending or
-            ordering food.
-          </p>
         </div>
-
-        <Card as="section" tone="elevated" aria-labelledby="setup-address-heading">
-          <SectionHeading
-            title="Step 1 · Delivery address"
-            subtitle="Save a delivery address in one of the six supported cities first."
-            action={
-              savedAddress ? (
-                <Badge tone="success">Saved</Badge>
-              ) : (
-                <Badge tone="saffron">Required</Badge>
-              )
-            }
-          />
-          <div id="setup-address-heading" className="sr-only">
-            Step 1 Delivery address
+        {savedAddress && !editing ? (
+          <div className="pair border-y border-[var(--color-border)] py-3">
+            <div>
+              <p className="helper">Delivery address confirmed</p>
+              {savedAddress.label} · {savedAddress.city}
+            </div>
+            <Button
+              size="sm"
+              variant="secondary"
+              disabled={profileBusy}
+              onClick={() => setEditing(true)}
+            >
+              Edit address
+            </Button>
           </div>
-          <Divider />
-
-          {savedAddress ? (
-            <Alert tone="success" title="Delivery address confirmed">
-              <span className="wrap-anywhere">{savedAddress.label} · {savedAddress.city}</span>
-            </Alert>
-          ) : (
-            <AddressForm
-              submitLabel="Save delivery address"
-              busy={addressBusy}
-              serverError={addressError}
-              onSubmit={handleSaveAddress}
+        ) : (
+          <AddressForm
+            {...(savedAddress
+              ? {
+                  initialValue: savedAddress,
+                  onCancel: () => {
+                    setEditing(false);
+                    setAddressError(null);
+                  },
+                }
+              : {})}
+            submitLabel="Save delivery address"
+            busy={addressBusy}
+            serverError={addressError}
+            onSubmit={handleSaveAddress}
+          />
+        )}
+        {savedAddress && (
+          <div hidden={editing}>
+            <p className="mb-4">
+              Vegetarian is the default. Check your diet and exclusions before continuing.
+            </p>
+            <PreferencesForm
+              initialDiet={profile?.diet ?? "veg"}
+              initialAllergens={profile?.allergens ?? []}
+              initialBudget={profile?.budget ?? null}
+              submitLabel="Save profile & continue"
+              submitDisabled={!savedAddress}
+              busy={profileBusy}
+              serverError={profileError}
+              onSubmit={handleSaveProfile}
             />
-          )}
-        </Card>
-
-        <Card as="section" tone="elevated" aria-labelledby="setup-preferences-heading">
-          <SectionHeading
-            title="Step 2 · Dietary, allergen & budget rules"
-            action={
-              savedAddress ? (
-                <Badge tone="teal">Ready</Badge>
-              ) : (
-                <Badge tone="neutral">Waiting for address</Badge>
-              )
-            }
-          />
-          <div id="setup-preferences-heading" className="sr-only">
-            Step 2 Dietary, allergen and budget rules
           </div>
-          <Divider />
-
-          <PreferencesForm
-            initialDiet={profile?.diet ?? "veg"}
-            initialAllergens={profile?.allergens ?? []}
-            initialBudget={profile?.budget ?? null}
-            submitLabel="Save profile & continue"
-            submitDisabled={!savedAddress}
-            busy={profileBusy}
-            serverError={profileError}
-            onSubmit={handleSaveProfile}
-          />
-        </Card>
+        )}
       </main>
     </div>
   );

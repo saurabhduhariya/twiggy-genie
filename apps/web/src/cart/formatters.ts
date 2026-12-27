@@ -1,3 +1,9 @@
+import type { Candidate } from "@twiggy/contracts";
+
+export function formatVegType(type: Candidate["dish"]["vegType"]) {
+  return { veg: "Vegetarian", egg: "Eggetarian", nonveg: "Non-vegetarian" }[type];
+}
+
 export function formatPaiseInr(paise: number): string {
   const rupees = paise / 100;
   const isWhole = Number.isInteger(rupees);
@@ -7,7 +13,10 @@ export function formatPaiseInr(paise: number): string {
   })}`;
 }
 
-export function formatExpiryStatus(expiresAt: string, nowMs: number): {
+export function formatExpiryStatus(
+  expiresAt: string,
+  nowMs: number,
+): {
   expired: boolean;
   label: string;
 } {

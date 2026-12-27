@@ -1,19 +1,13 @@
 import type { Action, Cart, Dish, Profile } from "@twiggy/contracts";
 import { useState } from "react";
-import {
-  Alert,
-  BagIcon,
-  Badge,
-  Button,
-  Card,
-  Divider,
-  EmptyState,
-  SectionHeading,
-} from "../components";
-import { getAllergenLabel, getDietLabel } from "../profile/validation";
+import { Alert, BagIcon, Button, Divider, EmptyState } from "../components";
+import { Restrictions } from "./Restrictions";
 import { formatPaiseInr } from "./formatters";
 
 type CartPanelProps = {
+  merchantName: string | null;
+  notice: string;
+  affectedDish: string | null;
   cart: Cart | null;
   profile: Profile | null;
   hasActiveConversation: boolean;
@@ -36,6 +30,9 @@ type CartPanelProps = {
 
 export function CartPanel({
   cart,
+  merchantName,
+  notice,
+  affectedDish,
   profile,
   hasActiveConversation,
   chatBusy,
@@ -56,9 +53,7 @@ export function CartPanel({
 }: CartPanelProps) {
   const [cartToClear, setCartToClear] = useState<Cart | null>(null);
   const confirmingClear =
-    cartToClear !== null &&
-    cartToClear.id === cart?.id &&
-    cartToClear.version === cart.version;
+    cartToClear !== null && cartToClear.id === cart?.id && cartToClear.version === cart.version;
   const itemCount = cart?.items.reduce((sum, item) => sum + item.quantity, 0) ?? 0;
   const totalPaise = cart?.totalPaise ?? 0;
   const totalLabel = formatPaiseInr(totalPaise);
@@ -79,93 +74,34 @@ export function CartPanel({
     !hasActiveReview;
 
   return (
-    <Card as="section" tone="elevated" aria-label="Cart summary panel">
-      <SectionHeading
-        title="Your cart"
-        subtitle={
-          budgetPaise !== null
-            ? `Cap ${formatPaiseInr(budgetPaise)}`
-            : "No budget cap"
-        }
-        action={cart && (
-          <div className="flex items-center gap-1.5">
-            <Badge tone="neutral">v{cart.version}</Badge>
-            <Badge tone="teal">
-              {itemCount} {itemCount === 1 ? "item" : "items"}
-            </Badge>
-          </div>
+    <section className="summary-paper space-y-3" aria-label="Cart summary panel">
+      <div className="pair">
+        <h2>Your cart</h2>
+        {cart && (
+          <span className="helper">
+            {itemCount} {itemCount === 1 ? "item" : "items"}
+          </span>
         )}
-      />
-
-      {profile && (
-        <p className="mt-2 text-xs text-[var(--color-ink-secondary)]">
-          {getDietLabel(profile.diet)}
-          {profile.allergens.length > 0
-            ? ` · Excludes ${profile.allergens.map(getAllergenLabel).join(", ")}`
-            : " · No allergen exclusions"}
+      </div>
+      {notice && (
+        <p role="status" className="helper">
+          {notice}
         </p>
       )}
-
-      {orderBudget !== undefined && (
-        <p className="mt-2 text-xs text-[var(--color-ink-secondary)]">
-          This order has a saved limit of {formatPaiseInr(Math.round(orderBudget * 100))}.
-        </p>
+      {cartError && !cart?.items.some((line) => line.dish.id === affectedDish) && (
+        <Alert tone="error">{cartError}</Alert>
       )}
-
-      <Divider />
-
-      {cartError && (
-        <div className="mb-3">
-          <Alert tone="error">{cartError}</Alert>
-        </div>
-      )}
-
       {clearCartFeedback && (clearCartFeedback.tone === "error" || itemCount === 0) && (
         <div className="mb-3">
           <Alert tone={clearCartFeedback.tone}>{clearCartFeedback.message}</Alert>
         </div>
       )}
 
-      {cart && (cart.items.length > 0 || Object.keys(cart.limits).length > 0) && (
-        <fieldset className="mb-3 flex flex-col items-start gap-2" aria-label="Cart reset">
-          {confirmingClear && (
-            <p className="text-sm text-[var(--color-ink-secondary)]">
-              Clear all items and saved limits for this order? Your profile preferences still apply.
-            </p>
-          )}
-          <div className="flex flex-wrap gap-2">
-            <Button
-              variant="secondary"
-              size="sm"
-              disabled={clearCartDisabled && !confirmingClear}
-              loading={clearCartBusy}
-              loadingLabel="Clearing cart…"
-              aria-expanded={confirmingClear}
-              onClick={() => setCartToClear(confirmingClear ? null : cart)}
-            >
-              {confirmingClear ? "Keep cart" : "Clear cart"}
-            </Button>
-            {confirmingClear && (
-              <Button
-                variant="destructive"
-                size="sm"
-                disabled={clearCartDisabled}
-                onClick={() => {
-                  setCartToClear(null);
-                  onClearCart(cart.version);
-                }}
-              >
-                Clear cart and start over
-              </Button>
-            )}
-          </div>
-        </fieldset>
-      )}
-
       {cart && cart.violations.length > 0 && (
         <div className="mb-3">
           <Alert tone="warning" title="Cart restrictions need attention">
-            Server reported: {cart.violations.join(", ")}. Adjust items before checkout review.
+            Adjust items before review.{" "}
+            {cart.violations.map((code) => code.toLowerCase().replaceAll("_", " ")).join(", ")}.
           </Alert>
         </div>
       )}
@@ -187,18 +123,15 @@ export function CartPanel({
         </div>
       ) : chatUncertain ? (
         <div className="mb-3">
-          <Alert tone="warning">
-            Cart controls are locked until the uncertain turn is reconciled.
-          </Alert>
+          <Alert tone="warning">Check the last request in Genie before changing the cart.</Alert>
         </div>
       ) : null}
 
       {itemCount > 0 && (
-        <p className="mb-2 text-xs text-[var(--color-ink-secondary)]">
-          You can add more dishes from this restaurant before checkout.
+        <p className="border-t border-[var(--color-border)] pt-4 text-sm font-semibold text-[var(--color-teal)]">
+          {merchantName ?? "One restaurant per order"}
         </p>
       )}
-
       {cart && cart.items.length > 0 ? (
         <ul className="flex flex-col gap-3 text-sm" aria-label="Cart items">
           {cart.items.map((line) => {
@@ -212,14 +145,14 @@ export function CartPanel({
             return (
               <li
                 key={line.dish.id}
-                className="rounded-[var(--radius-md)] border border-[var(--color-border)] bg-[var(--color-surface)] p-3"
+                className="border-b border-dashed border-[var(--color-border-strong)] pb-3"
               >
                 <div className="flex items-start justify-between gap-2">
                   <div className="min-w-0">
-                    <p className="font-semibold text-[var(--color-ink)]">
+                    <p className="dish-name">
                       {line.quantity}× {line.dish.name}
                     </p>
-                    <p className="tabular-price text-xs text-[var(--color-ink-secondary)]">
+                    <p className="tabular-price text-sm text-[var(--color-ink-secondary)]">
                       {formatPaiseInr(line.dish.pricePaise)} each
                     </p>
                   </div>
@@ -229,7 +162,7 @@ export function CartPanel({
                 </div>
 
                 <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2">
-                  <div className="inline-flex items-center gap-1.5">
+                  <div className="stepper">
                     <Button
                       variant="secondary"
                       size="sm"
@@ -250,7 +183,7 @@ export function CartPanel({
                       −
                     </Button>
                     <output
-                      className="tabular-price min-w-[2ch] text-center text-xs font-semibold text-[var(--color-ink)]"
+                      className="tabular-price min-w-[2ch] text-center text-sm font-semibold text-[var(--color-ink)]"
                       aria-label={`Quantity of ${line.dish.name}: ${line.quantity}`}
                     >
                       {line.quantity}
@@ -296,11 +229,12 @@ export function CartPanel({
                   </Button>
                 </div>
 
+                {cartError && affectedDish === line.dish.id && (
+                  <Alert tone="error">{cartError}</Alert>
+                )}
                 {eligibleSwaps.length > 0 && (
-                  <div className="mt-2 border-t border-[var(--color-border)] pt-2">
-                    <p className="text-[0.6875rem] font-semibold tracking-wide text-[var(--color-ink-muted)] uppercase">
-                      Eligible swap
-                    </p>
+                  <details className="mt-2 border-t border-[var(--color-border)]">
+                    <summary className="action-link">Swap {line.dish.name}</summary>
                     <div className="mt-1.5 flex flex-wrap gap-1.5">
                       {eligibleSwaps.map((alt) => (
                         <Button
@@ -320,16 +254,20 @@ export function CartPanel({
                             )
                           }
                         >
-                          Swap for {alt.name} ({formatPaiseInr(alt.pricePaise)})
+                          Swap for {alt.name} ({formatPaiseInr(alt.pricePaise)}) · {alt.etaMinutes}{" "}
+                          min
+                          <span className="sr-only"> instead of {line.dish.name}</span>
                         </Button>
                       ))}
                     </div>
-                  </div>
+                  </details>
                 )}
               </li>
             );
           })}
         </ul>
+      ) : cartRefreshing && !cart ? (
+        <p role="status">Checking your cart…</p>
       ) : (
         <EmptyState
           icon={<BagIcon size={22} />}
@@ -342,57 +280,25 @@ export function CartPanel({
         />
       )}
 
-      {cart && cart.items.length > 0 && (
-        <div className="mt-3 flex flex-col gap-2">
-          {!hasActiveConversation && !chatUncertain && !chatBusy && onContinue && (
-            <>
-              <p className="text-sm">Send Genie a message to edit or review this saved cart.</p>
-              <Button onClick={onContinue}>Continue in Genie</Button>
-            </>
+      {cart && (
+        <div className="helper space-y-1">
+          {profile && <Restrictions profile={profile} limits={cart.limits} />}
+          {orderBudget !== undefined && (
+            <p>This order has a saved limit of {formatPaiseInr(Math.round(orderBudget * 100))}.</p>
           )}
-          <Button
-            variant="primary"
-            size="sm"
-            disabled={!canReview}
-            loading={chatBusy && quantityStatus === null}
-            loadingLabel="Updating cart…"
-            onClick={() =>
-              onAction(
-                { kind: "review", cartVersion: cart.version },
-                "Review order for checkout",
-              )
-            }
-            className="w-full"
-          >
-            {hasActiveReview ? "Checkout review open" : "Review order"}
-          </Button>
+          <p>{budgetPaise !== null ? `Cap ${formatPaiseInr(budgetPaise)}` : "No budget cap"}</p>
         </div>
       )}
-
-      <div className="mt-2.5">
-        <Button
-          variant="secondary"
-          size="sm"
-          loading={cartRefreshing}
-          loadingLabel="Refreshing cart…"
-          disabled={chatBusy}
-          onClick={onRefreshCart}
-          className="w-full"
-        >
-          Refresh cart
-        </Button>
-      </div>
-
       {cart && (
         <>
           <Divider />
           <div className="flex flex-col gap-1.5 text-sm">
-            <div className="flex items-center justify-between">
-              <span className="text-[var(--color-ink-muted)]">Server total</span>
+            <div className="pair amount">
+              <span className="text-[var(--color-ink-muted)]">Total</span>
               <span className="tabular-price font-bold text-[var(--color-ink)]">{totalLabel}</span>
             </div>
             {remainingPaise !== null && (
-              <div className="flex items-center justify-between text-xs">
+              <div className="flex items-center justify-between text-sm">
                 <span className="text-[var(--color-ink-muted)]">
                   {overBudget ? "Over budget by" : "Remaining budget"}
                 </span>
@@ -406,7 +312,7 @@ export function CartPanel({
               </div>
             )}
             {cart.etaMinutes !== null && (
-              <div className="flex items-center justify-between text-xs">
+              <div className="flex items-center justify-between text-sm">
                 <span className="text-[var(--color-ink-muted)]">Estimated delivery</span>
                 <span className="tabular-price font-medium text-[var(--color-ink-secondary)]">
                   {cart.etaMinutes} min
@@ -416,6 +322,78 @@ export function CartPanel({
           </div>
         </>
       )}
-    </Card>
+      {cart && cart.items.length > 0 && (
+        <div className="mt-3 flex flex-col gap-2">
+          {!hasActiveConversation && !chatUncertain && !chatBusy && onContinue && (
+            <>
+              <p className="text-sm">Send Genie a message to edit or review this saved cart.</p>
+              <Button onClick={onContinue}>Continue in Genie</Button>
+            </>
+          )}
+          <Button
+            variant="primary"
+            size="sm"
+            disabled={!canReview}
+            onClick={() =>
+              onAction({ kind: "review", cartVersion: cart.version }, "Review order for checkout")
+            }
+            className="decision"
+          >
+            {hasActiveReview ? "Checkout review open" : "Review order"}
+          </Button>
+        </div>
+      )}
+
+      <div className="mt-2.5">
+        <Button
+          variant="ghost"
+          size="sm"
+          loading={cartRefreshing}
+          loadingLabel="Refreshing cart…"
+          disabled={chatBusy}
+          onClick={onRefreshCart}
+          className="w-full"
+        >
+          Refresh cart
+        </Button>
+      </div>
+
+      <p className="helper">Ordering with another assistant? Refresh to see changes here.</p>
+      {cart && (cart.items.length > 0 || Object.keys(cart.limits).length > 0) && (
+        <fieldset className="mb-3 flex flex-col items-start gap-2" aria-label="Cart reset">
+          {confirmingClear && (
+            <p className="text-sm text-[var(--color-ink-secondary)]">
+              Clear all items and saved limits for this order? Your profile preferences still apply.
+            </p>
+          )}
+          <div className="flex flex-wrap gap-2">
+            <Button
+              variant="secondary"
+              size="sm"
+              disabled={clearCartDisabled && !confirmingClear}
+              loading={clearCartBusy}
+              loadingLabel="Clearing cart…"
+              aria-expanded={confirmingClear}
+              onClick={() => setCartToClear(confirmingClear ? null : cart)}
+            >
+              {confirmingClear ? "Keep cart" : "Clear cart"}
+            </Button>
+            {confirmingClear && (
+              <Button
+                variant="destructive"
+                size="sm"
+                disabled={clearCartDisabled}
+                onClick={() => {
+                  setCartToClear(null);
+                  onClearCart(cart.version);
+                }}
+              >
+                Clear cart and start over
+              </Button>
+            )}
+          </div>
+        </fieldset>
+      )}
+    </section>
   );
 }

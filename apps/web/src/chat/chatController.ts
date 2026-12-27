@@ -234,8 +234,7 @@ export function createChatController(options: ChatControllerOptions): ChatContro
     const startingState = getState();
     const expectedRequestId =
       requestId ?? startingState.activeTurn?.requestId ?? startingState.lastUncertainRequestId;
-    let expectedTurnId =
-      startingState.activeTurn?.turnId ?? startingState.lastUncertainTurnId;
+    let expectedTurnId = startingState.activeTurn?.turnId ?? startingState.lastUncertainTurnId;
     const expectedOrderId =
       reconcileOptions.targetOrderId ??
       startingState.activeTurn?.targetOrderId ??
@@ -290,10 +289,7 @@ export function createChatController(options: ChatControllerOptions): ChatContro
           try {
             const receipt = await transport.lookupTurn(expectedRequestId, controller.signal);
             if (!isCurrent(opId)) return;
-            if (
-              knownConversationId !== null &&
-              receipt.conversationId !== knownConversationId
-            ) {
+            if (knownConversationId !== null && receipt.conversationId !== knownConversationId) {
               keepRecoveryUnresolved(
                 "The request receipt belongs to a different conversation. Reconcile before continuing.",
               );
@@ -340,8 +336,7 @@ export function createChatController(options: ChatControllerOptions): ChatContro
             activeTurn: null,
             prompt: null,
             status: "unknown",
-            statusMessage:
-              "Request outcome is unknown. Reconcile before sending another request.",
+            statusMessage: "Request outcome is unknown. Reconcile before sending another request.",
             lastUncertainRequestId: expectedRequestId,
             lastUncertainTurnId: expectedTurnId,
             lastUncertainOrderId: expectedOrderId,
@@ -384,11 +379,7 @@ export function createChatController(options: ChatControllerOptions): ChatContro
           );
           return;
         }
-        if (
-          matchedTurn &&
-          expectedTurnId &&
-          matchedTurn.turnId !== expectedTurnId
-        ) {
+        if (matchedTurn && expectedTurnId && matchedTurn.turnId !== expectedTurnId) {
           keepRecoveryUnresolved(
             "The recovered request has a different turn ID. Reconcile before continuing.",
           );
@@ -417,8 +408,10 @@ export function createChatController(options: ChatControllerOptions): ChatContro
             statusMessage:
               "The original request is still pending or unresolved. Reconcile before continuing.",
             lastUncertainRequestId: expectedRequestId ?? guarded.lastUncertainRequestId,
-            lastUncertainTurnId: expectedTurnId ?? matchedTurn?.turnId ?? guarded.lastUncertainTurnId,
-            lastUncertainOrderId: expectedOrderId ?? matchedTurn?.orderId ?? guarded.lastUncertainOrderId,
+            lastUncertainTurnId:
+              expectedTurnId ?? matchedTurn?.turnId ?? guarded.lastUncertainTurnId,
+            lastUncertainOrderId:
+              expectedOrderId ?? matchedTurn?.orderId ?? guarded.lastUncertainOrderId,
             lastUncertainActionKind: actionKind ?? guarded.lastUncertainActionKind,
           });
           if (poll + 1 < maxPendingPolls) {
@@ -481,11 +474,7 @@ export function createChatController(options: ChatControllerOptions): ChatContro
             );
             return;
           }
-          if (
-            isPlacement &&
-            matchedTurn?.status === "done" &&
-            parsedCart.data.items.length > 0
-          ) {
+          if (isPlacement && matchedTurn?.status === "done" && parsedCart.data.items.length > 0) {
             keepRecoveryUnresolved(
               "The placed order is not yet reflected by the authoritative cart. Reconcile before continuing.",
             );
@@ -687,7 +676,11 @@ export function createChatController(options: ChatControllerOptions): ChatContro
       if (terminalErrorCode && CART_RECONCILE_ERROR_CODES.has(terminalErrorCode)) {
         await refreshCartSnapshot(opId);
       }
-      if (terminalErrorCode && ORDER_RECONCILE_ERROR_CODES.has(terminalErrorCode) && targetOrderId) {
+      if (
+        terminalErrorCode &&
+        ORDER_RECONCILE_ERROR_CODES.has(terminalErrorCode) &&
+        targetOrderId
+      ) {
         await reconcileOrderById(opId, targetOrderId, controller.signal);
       }
 
@@ -994,10 +987,8 @@ export function createChatController(options: ChatControllerOptions): ChatContro
         statusMessage:
           "Stopped waiting locally. This does not cancel or roll back server-side work — reconcile before submitting another request.",
         lastUncertainRequestId: pendingRequestId,
-        lastUncertainTurnId:
-          state.activeTurn?.turnId ?? state.lastUncertainTurnId,
-        lastUncertainOrderId:
-          state.activeTurn?.targetOrderId ?? state.lastUncertainOrderId,
+        lastUncertainTurnId: state.activeTurn?.turnId ?? state.lastUncertainTurnId,
+        lastUncertainOrderId: state.activeTurn?.targetOrderId ?? state.lastUncertainOrderId,
         lastSubmittedBeforeStarted: lostBeforeStarted,
       });
     },
@@ -1055,7 +1046,8 @@ export function createChatController(options: ChatControllerOptions): ChatContro
         const needsEditCart =
           !guarded.latestCart &&
           !guarded.lastUncertainRequestId &&
-          (guarded.lastActionKind === "setQuantity" || guarded.lastError?.code === "MIXED_RESTAURANT");
+          (guarded.lastActionKind === "setQuantity" ||
+            guarded.lastError?.code === "MIXED_RESTAURANT");
         if (needsRecommendationCart || needsEditCart) await refreshCartSnapshot(opId);
       } catch (err) {
         if (!isCurrent(opId) || isAbortedError(err)) return;
@@ -1105,7 +1097,9 @@ export function createChatController(options: ChatControllerOptions): ChatContro
       if (!isNewer) return;
 
       const invalidatesPreview =
-        isPreviewPrompt(cur.prompt) && cur.prompt.preview.cart.version !== cart.version;
+        isPreviewPrompt(cur.prompt) &&
+        (cur.prompt.preview.cart.id !== cart.id ||
+          cur.prompt.preview.cart.version !== cart.version);
       // If an external cart update arrives while a stream is active, advance invalidationEpoch
       // so a late stream completion cannot resurrect an outdated checkout preview.
       if (invalidatesPreview || cur.activeTurn !== null) {

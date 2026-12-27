@@ -9,31 +9,24 @@ type AuthLayoutProps = {
   footer?: ReactNode;
 };
 
-export function AuthLayout({
-  title,
-  subtitle,
-  modeBadge,
-  children,
-  footer,
-}: AuthLayoutProps) {
+export function AuthLayout({ title, subtitle, modeBadge, children, footer }: AuthLayoutProps) {
   return (
     <div className="flex min-h-dvh flex-col bg-[var(--color-canvas)] text-[var(--color-ink)]">
       <a href="#main-content" className="skip-link">
         Skip to main content
       </a>
 
-      <header className="border-b border-[var(--color-border)] bg-[var(--color-canvas)]">
-        <div className="mx-auto flex max-w-2xl items-center justify-between gap-3 px-4 py-3.5 sm:px-6">
-          <BrandWordmark />
-          {modeBadge && <Badge tone="saffron">{modeBadge}</Badge>}
-        </div>
-      </header>
-
       <main
         id="main-content"
         tabIndex={-1}
-        className="mx-auto flex w-full max-w-lg flex-1 flex-col justify-center px-4 py-8 sm:px-6 sm:py-12"
+        className="auth-layout mx-auto flex w-full max-w-lg flex-1 flex-col justify-center px-4 py-8 sm:px-6 sm:py-12"
       >
+        <div className="pair mb-6">
+          <a href="/" className="inline-flex min-h-11 items-center" aria-label="Twiggy Genie home">
+            <BrandWordmark />
+          </a>
+          {modeBadge && <Badge tone="saffron">{modeBadge}</Badge>}
+        </div>
         <Card as="section" tone="elevated" className="p-5 sm:p-7">
           <div className="border-b border-[var(--color-border)] pb-4">
             <h1 className="text-2xl font-bold leading-tight text-[var(--color-ink)]">{title}</h1>

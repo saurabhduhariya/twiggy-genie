@@ -25,28 +25,26 @@ type ToolTraceListProps = {
 export function ToolTraceList({ traces, defaultOpen = false }: ToolTraceListProps) {
   if (traces.length === 0) return null;
 
-  const runningCount = traces.filter((t) => t.status === "running").length;
   const failedCount = traces.filter((t) => t.status === "failed").length;
 
+  const running = traces.find((t) => t.status === "running");
+  if (running)
+    return (
+      <p role="status" className="helper">
+        {TOOL_LABELS[running.tool]}…
+      </p>
+    );
   const summaryLabel =
-    runningCount > 0
-      ? `Running ${runningCount} tool ${runningCount === 1 ? "check" : "checks"} (${traces.length} total)`
-      : failedCount > 0
-        ? `${traces.length} tool ${traces.length === 1 ? "check" : "checks"} · ${failedCount} failed`
-        : `${traces.length} tool ${traces.length === 1 ? "check" : "checks"} completed`;
+    failedCount > 0
+      ? `${traces.length} tool ${traces.length === 1 ? "check" : "checks"} · ${failedCount} failed`
+      : `${traces.length} tool ${traces.length === 1 ? "check" : "checks"} completed`;
 
   return (
-    <details
-      open={defaultOpen || runningCount > 0}
-      className="rounded-[var(--radius-md)] border border-[var(--color-border)] bg-[var(--color-surface)] px-3 py-2 text-xs text-[var(--color-ink-secondary)]"
-    >
-      <summary className="flex cursor-pointer list-none items-center justify-between gap-2 font-semibold text-[var(--color-ink)]">
-        <span>{summaryLabel}</span>
-        <span className="text-[0.6875rem] font-medium text-[var(--color-ink-muted)]">
-          Toggle trace
-        </span>
+    <details open={defaultOpen} className="helper max-w-full">
+      <summary className="action-link">
+        View checks <span className="sr-only">{summaryLabel}</span>
+        {failedCount > 0 && ` · ${failedCount} failed`}
       </summary>
-
       <ul className="mt-2 flex flex-col gap-1.5 border-t border-[var(--color-border)] pt-2">
         {traces.map((trace) => (
           <li
@@ -58,25 +56,22 @@ export function ToolTraceList({ traces, defaultOpen = false }: ToolTraceListProp
                 <span className="font-semibold text-[var(--color-ink)]">
                   {TOOL_LABELS[trace.tool]}
                 </span>
-                <span className="font-mono text-[0.6875rem] text-[var(--color-ink-muted)]">
+                <span className="font-mono text-sm text-[var(--color-ink-muted)]">
                   {trace.tool}
                 </span>
-                {trace.status === "running" && <Badge tone="saffron">Running</Badge>}
                 {trace.status === "succeeded" && <Badge tone="success">OK</Badge>}
                 {trace.status === "failed" && (
-                  <Badge tone="error">
-                    Failed{trace.code ? ` · ${trace.code}` : ""}
-                  </Badge>
+                  <Badge tone="error">Failed{trace.code ? ` · ${trace.code}` : ""}</Badge>
                 )}
               </div>
               {trace.summary && (
-                <p className="mt-0.5 break-words text-[0.75rem] text-[var(--color-ink-secondary)]">
+                <p className="mt-0.5 break-words text-sm text-[var(--color-ink-secondary)]">
                   {trace.summary}
                 </p>
               )}
             </div>
             {trace.elapsedMs !== undefined && (
-              <span className="tabular-price shrink-0 text-[0.6875rem] text-[var(--color-ink-muted)]">
+              <span className="tabular-price shrink-0 text-sm text-[var(--color-ink-muted)]">
                 {trace.elapsedMs} ms
               </span>
             )}

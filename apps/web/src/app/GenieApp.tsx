@@ -89,7 +89,21 @@ function ProtectedWorkspace({
   } = useSession();
 
   const [requestedReview, setRequestedReview] = useState<string | null>(null);
-  const [cartBusy, setCartBusy] = useState(false);
+  const [cartBusy, setCartBusy] = useState(true);
+  const [editingRequest, setEditingRequest] = useState(0);
+  const [cartNotice, setCartNotice] = useState("");
+  const [affectedDish, setAffectedDish] = useState<string | null>(null);
+  const initialRead = useRef(false);
+  useLayoutEffect(() => {
+    if (initialRead.current) return;
+    initialRead.current = true;
+    void loadCart()
+      .catch((err) => {
+        if (!isAbortedError(err))
+          setCartError("Could not load your saved cart. Open the cart to refresh.");
+      })
+      .finally(() => setCartBusy(false));
+  }, [loadCart]);
   const [cartError, setCartError] = useState<string | null>(null);
   const [cartResetBusy, setCartResetBusy] = useState(false);
   const [cartResetVersion, setCartResetVersion] = useState<number | null>(null);
@@ -205,6 +219,12 @@ function ProtectedWorkspace({
 
   const chatBusy =
     chat.status === "streaming" || chat.status === "recovering" || chat.activeTurn !== null;
+  useEffect(() => {
+    if (chatBusy) {
+      setCartNotice("");
+      setCartError(null);
+    }
+  }, [chatBusy]);
   const chatUncertain = chat.status === "unknown";
   const cartResetDisabled =
     cartBusy || cartResetBusy || chatBusy || chatUncertain || cartResetNeedsRefresh;
@@ -229,8 +249,17 @@ function ProtectedWorkspace({
     if (cartBusy || cartResetBusy || chatBusy) return;
     setCartBusy(true);
     setCartError(null);
+    setCartNotice("");
     try {
-      await loadCart();
+      const snapshot = await loadCart();
+      if (snapshot) {
+        const units = snapshot.items.reduce((sum, line) => sum + line.quantity, 0);
+        setCartNotice(
+          effectiveCart?.id === snapshot.id && effectiveCart.version === snapshot.version
+            ? "Up to date"
+            : `Cart updated · ${units} ${units === 1 ? "item" : "items"} · ${formatPaiseInr(snapshot.totalPaise)}`,
+        );
+      }
       setCartResetNeedsRefresh(false);
       setCartResetFeedback(null);
     } catch (err) {
@@ -245,6 +274,8 @@ function ProtectedWorkspace({
     if (cartBusy || cartResetBusy) return;
     setCartError(null);
     setCartResetFeedback(null);
+    setAffectedDish(action.kind === "setQuantity" ? action.dishId : null);
+    setCartNotice("");
     if (!isChatPath && action.kind !== "setQuantity") {
       onNavigate(chat.conversationId ? `/chat/${chat.conversationId}` : "/chat");
     }
@@ -279,7 +310,7 @@ function ProtectedWorkspace({
       currentBudget === null ? "order budget" : `${formatPaiseInr(currentBudget)} cart cap`;
     setCartError(
       current.lastError.code === "BUDGET_EXCEEDED"
-        ? `That quantity exceeds the ${cap}.`
+        ? `Quantity unchanged. That quantity exceeds the ${cap}.`
         : current.lastError.message,
     );
   }
@@ -295,6 +326,7 @@ function ProtectedWorkspace({
     setCartResetVersion(null);
     setCartResetFeedback(null);
     setCartError(null);
+    setCartNotice("");
     setCartResetBusy(true);
     try {
       const snapshot = await resetCart(version);
@@ -337,8 +369,21 @@ function ProtectedWorkspace({
     }
   }
 
+  const merchant = [...chat.turns]
+    .reverse()
+    .flatMap(({ promptSnapshot: prompt }) =>
+      prompt?.kind === "recommend"
+        ? prompt.candidates.map((c) => c.restaurant)
+        : prompt?.kind === "first" || prompt?.kind === "extra"
+          ? [prompt.restaurant]
+          : [],
+    )
+    .find((r) => r.id === effectiveCart?.restaurantId);
   const cartPanel = (onContinue: () => void) => (
     <CartPanel
+      merchantName={merchant?.name ?? null}
+      notice={cartNotice}
+      affectedDish={affectedDish}
       onContinue={onContinue}
       cart={effectiveCart}
       profile={profile}
@@ -402,6 +447,7 @@ function ProtectedWorkspace({
                 </Button>
                 <Button
                   size="sm"
+                  variant="destructive"
                   disabled={cartResetDisabled}
                   onClick={() => {
                     if (cartResetVersion !== null)
@@ -443,6 +489,8 @@ function ProtectedWorkspace({
         </Button>
       }
       cartSummary={effectiveCart ? { itemCount, totalLabel } : null}
+      reviewing={hasActiveReview}
+      editingRequest={editingRequest}
       reviewRef={
         isChatPath && hasActiveReview && requestedReview === chat.prompt?.ref
           ? requestedReview
@@ -451,10 +499,13 @@ function ProtectedWorkspace({
       cartPanel={cartPanel}
     >
       {path === "/profile" ? (
-        <ProfileScreen cartSettings={cartSettings} />
+        <ProfileScreen reviewChanged={!!chat.promptInvalidatedReason} cartSettings={cartSettings} />
       ) : isChatPath ? (
         <ChatWorkspace
           controller={chatController}
+          city={activeAddress?.city ?? null}
+          onEditCart={() => setEditingRequest((n) => n + 1)}
+          initialCartError={!effectiveCart ? cartError : null}
           orderTracker={orderTracker}
           onNavigate={onNavigate}
           initialConversationId={conversationId}
@@ -472,7 +523,7 @@ function ProtectedWorkspace({
           onNavigate={onNavigate}
         />
       ) : path === "/settings/mcp" ? (
-        <McpSettingsScreen now={now} />
+        <McpSettingsScreen onNavigate={onNavigate} now={now} />
       ) : (
         <Card as="section">
           <SectionHeading title="Page not found" subtitle="This protected page is unavailable." />
@@ -574,6 +625,13 @@ function GenieRouter({
     if (screen === "loading") return;
     const top = restoreY.current ?? 0;
     restoreY.current = null;
+    if (!top) {
+      const heading = document.querySelector<HTMLElement>("main h1, main [data-page-title]");
+      if (heading) {
+        heading.tabIndex = -1;
+        heading.focus({ preventScroll: true });
+      }
+    }
     window.scrollTo(0, top);
     if (window.scrollY >= top) return;
     // Orders can mount as a short skeleton. Stop restoring on user input.
@@ -633,6 +691,15 @@ function GenieRouter({
     case "/login":
       return (
         <LoginScreen
+          destination={
+            requestedPath.startsWith("/orders")
+              ? "your orders"
+              : requestedPath === "/settings/mcp"
+                ? "connect an assistant"
+                : requestedPath === "/profile"
+                  ? "your profile"
+                  : "Twiggy Genie"
+          }
           onNavigate={(path) =>
             navigate(path === "/chat" && isProtectedPath(requestedPath) ? requestedPath : path)
           }

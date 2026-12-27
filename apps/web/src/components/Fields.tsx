@@ -1,4 +1,10 @@
-import { useId, type InputHTMLAttributes, type ReactNode, type Ref, type TextareaHTMLAttributes } from "react";
+import {
+  useId,
+  type InputHTMLAttributes,
+  type ReactNode,
+  type Ref,
+  type TextareaHTMLAttributes,
+} from "react";
 
 type BaseFieldProps = {
   label: string;
@@ -30,7 +36,7 @@ export function Input({
 
   return (
     <div className="flex flex-col gap-1.5">
-      <label htmlFor={fieldId} className="text-[0.8125rem] font-semibold text-[var(--color-ink)]">
+      <label htmlFor={fieldId} className="text-sm font-semibold text-[var(--color-ink)]">
         {label}
       </label>
       <input
@@ -40,7 +46,7 @@ export function Input({
         aria-invalid={error ? true : undefined}
         aria-describedby={describedBy}
         className={[
-          "min-h-11 w-full rounded-[var(--radius-md)] border bg-[var(--color-surface-elevated)] px-3.5 py-2 text-[0.9375rem] text-[var(--color-ink)]",
+          "min-h-11 w-full rounded-[var(--radius-md)] border bg-[var(--color-surface-elevated)] px-3.5 py-2 text-base text-[var(--color-ink)]",
           "placeholder:text-[var(--color-ink-muted)] transition-colors",
           "disabled:cursor-not-allowed disabled:bg-[var(--color-disabled-bg)] disabled:text-[var(--color-disabled-ink)]",
           error
@@ -53,12 +59,12 @@ export function Input({
         {...props}
       />
       {error && (
-        <p id={errorId} role="alert" className="text-[0.8125rem] font-medium text-[var(--color-error)]">
+        <p id={errorId} role="alert" className="text-sm font-medium text-[var(--color-error)]">
           {error}
         </p>
       )}
       {hint && (
-        <p id={hintId} className="text-[0.8125rem] text-[var(--color-ink-muted)]">
+        <p id={hintId} className="text-sm text-[var(--color-ink-muted)]">
           {hint}
         </p>
       )}
@@ -92,7 +98,7 @@ export function Textarea({
 
   return (
     <div className="flex flex-col gap-1.5">
-      <label htmlFor={fieldId} className="text-[0.8125rem] font-semibold text-[var(--color-ink)]">
+      <label htmlFor={fieldId} className="text-sm font-semibold text-[var(--color-ink)]">
         {label}
       </label>
       <div className="flex items-end gap-2">
@@ -103,7 +109,7 @@ export function Textarea({
           aria-invalid={error ? true : undefined}
           aria-describedby={describedBy}
           className={[
-            "w-full min-w-0 flex-1 rounded-[var(--radius-md)] border bg-[var(--color-surface-elevated)] px-3.5 py-2.5 text-[0.9375rem] text-[var(--color-ink)]",
+            "w-full min-w-0 flex-1 rounded-[var(--radius-md)] border bg-[var(--color-surface-elevated)] px-3.5 py-2.5 text-base text-[var(--color-ink)]",
             "placeholder:text-[var(--color-ink-muted)] transition-colors resize-y",
             "disabled:cursor-not-allowed disabled:bg-[var(--color-disabled-bg)] disabled:text-[var(--color-disabled-ink)]",
             error
@@ -118,12 +124,12 @@ export function Textarea({
         {trailingControl}
       </div>
       {error && (
-        <p id={errorId} role="alert" className="text-[0.8125rem] font-medium text-[var(--color-error)]">
+        <p id={errorId} role="alert" className="text-sm font-medium text-[var(--color-error)]">
           {error}
         </p>
       )}
       {hint && (
-        <p id={hintId} className="text-[0.8125rem] text-[var(--color-ink-muted)]">
+        <p id={hintId} className="text-sm text-[var(--color-ink-muted)]">
           {hint}
         </p>
       )}

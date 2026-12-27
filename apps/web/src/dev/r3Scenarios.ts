@@ -30,6 +30,7 @@ export type R3ScenarioId =
 const authPrefix: readonly Step[] = [
   step("session", [], { state: "authenticated", email: INERT_DEMO_USER.email }),
   step("profile", [], profile),
+  step("cart", [], empty),
 ];
 
 const clarifyRef = id(8);
@@ -168,7 +169,11 @@ export const r3Scenarios: Record<R3ScenarioId, readonly Step[]> = {
   "r3-m03-allergen": [...authPrefix, ...scenarios.M03],
   "r3-m03-budget": [
     ...authPrefix,
-    step("turn", [{ requestId: id(202), text: "Add two Mysore Masala Dosas" }], budgetConflictFrames),
+    step(
+      "turn",
+      [{ requestId: id(202), text: "Add two Mysore Masala Dosas" }],
+      budgetConflictFrames,
+    ),
     step("cart", [], one),
   ],
   "r3-m07-provider": [...authPrefix, ...scenarios.M07],
