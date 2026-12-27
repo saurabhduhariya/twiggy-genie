@@ -1,4 +1,12 @@
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import type { Action, Dish, TwiggyTransport } from "@twiggy/contracts";
 import { isAbortedError } from "../auth/errors";
 import { LoginScreen } from "../auth/LoginScreen";
@@ -24,6 +32,7 @@ import {
 } from "../components";
 import {
   extractChatConversationId,
+  extractOrderId,
   isProtectedPath,
   normalizePathname,
   resolveEffectiveRoute,
@@ -34,7 +43,6 @@ import { SetupScreen } from "../profile/SetupScreen";
 import { OrdersScreen } from "../orders/OrdersScreen";
 import { OrderDetailScreen } from "../orders/OrderDetailScreen";
 import { createOrderTrackerRegistry } from "../orders/orderTracker";
-import { extractOrderId } from "../navigation/router";
 import { AppShell } from "./AppShell";
 
 type GenieAppProps = {
@@ -80,6 +88,7 @@ function ProtectedWorkspace({
     applyCartSnapshot,
   } = useSession();
 
+  const [requestedReview, setRequestedReview] = useState<string | null>(null);
   const [cartBusy, setCartBusy] = useState(false);
   const [cartError, setCartError] = useState<string | null>(null);
   const [cartResetBusy, setCartResetBusy] = useState(false);
@@ -186,6 +195,10 @@ function ProtectedWorkspace({
   const orderId = extractOrderId(path);
   const isChatPath = path === "/chat" || conversationId !== null;
 
+  useEffect(() => {
+    if (!isChatPath || requestedReview !== chat.prompt?.ref) setRequestedReview(null);
+  }, [isChatPath, requestedReview, chat.prompt?.ref]);
+
   const effectiveCart = chat.latestCart ?? sessionCart;
   const itemCount = effectiveCart?.items.reduce((sum, item) => sum + item.quantity, 0) ?? 0;
   const totalLabel = effectiveCart ? formatPaiseInr(effectiveCart.totalPaise) : "₹0";
@@ -238,6 +251,21 @@ function ProtectedWorkspace({
     const result = await chatController.sendAction(action, { label });
     if (!result.ok && result.error) {
       setCartError(result.error);
+    } else if (action.kind === "review") {
+      const current = chatController.getSnapshot();
+      if (
+        result.ok &&
+        current.chatState === "Review" &&
+        current.prompt?.kind === "first" &&
+        current.prompt.preview.cart.version === action.cartVersion &&
+        current.prompt.ref !== chat.prompt?.ref
+      ) {
+        setRequestedReview(current.prompt.ref);
+      } else {
+        setCartError(
+          current.lastError?.message ?? "Review unavailable. Check the current cart and try again.",
+        );
+      }
     } else if (action.kind === "setQuantity") {
       showQuantityError();
     }
@@ -247,7 +275,8 @@ function ProtectedWorkspace({
     const current = chatController.getSnapshot();
     if (current.status === "unknown" || !current.lastError) return;
     const currentBudget = current.latestCart?.budgetPaise ?? null;
-    const cap = currentBudget === null ? "order budget" : `${formatPaiseInr(currentBudget)} cart cap`;
+    const cap =
+      currentBudget === null ? "order budget" : `${formatPaiseInr(currentBudget)} cart cap`;
     setCartError(
       current.lastError.code === "BUDGET_EXCEEDED"
         ? `That quantity exceeds the ${cap}.`
@@ -283,7 +312,8 @@ function ProtectedWorkspace({
       setCartResetFeedback({
         source,
         tone: "error",
-        message: "Could not confirm the cart was cleared. Check your current cart before trying again.",
+        message:
+          "Could not confirm the cart was cleared. Check your current cart before trying again.",
       });
       try {
         chatController.syncExternalCart(await loadCart());
@@ -307,8 +337,9 @@ function ProtectedWorkspace({
     }
   }
 
-  const cartPanel = (
+  const cartPanel = (onContinue: () => void) => (
     <CartPanel
+      onContinue={onContinue}
       cart={effectiveCart}
       profile={profile}
       hasActiveConversation={chat.conversationId !== null && chat.version !== null}
@@ -373,7 +404,8 @@ function ProtectedWorkspace({
                   size="sm"
                   disabled={cartResetDisabled}
                   onClick={() => {
-                    if (cartResetVersion !== null) void handleResetCart(cartResetVersion, "profile");
+                    if (cartResetVersion !== null)
+                      void handleResetCart(cartResetVersion, "profile");
                   }}
                 >
                   Clear cart and start over
@@ -411,6 +443,11 @@ function ProtectedWorkspace({
         </Button>
       }
       cartSummary={effectiveCart ? { itemCount, totalLabel } : null}
+      reviewRef={
+        isChatPath && hasActiveReview && requestedReview === chat.prompt?.ref
+          ? requestedReview
+          : null
+      }
       cartPanel={cartPanel}
     >
       {path === "/profile" ? (
@@ -438,14 +475,9 @@ function ProtectedWorkspace({
         <McpSettingsScreen now={now} />
       ) : (
         <Card as="section">
-          <SectionHeading
-            title="Page not found"
-            subtitle="This protected page is unavailable."
-          />
+          <SectionHeading title="Page not found" subtitle="This protected page is unavailable." />
           <Divider />
-          <Alert tone="info">
-            Return to Genie or your orders to continue.
-          </Alert>
+          <Alert tone="info">Return to Genie or your orders to continue.</Alert>
         </Card>
       )}
     </AppShell>
@@ -482,27 +514,82 @@ function GenieRouter({
     return "/chat";
   });
 
+  // An in-flight turn may have already published its URL when the account changes.
+  // Retain initial deep links, but never restore the previous account's resource.
+  const owner = useRef<number | null>(null);
+  const switched = owner.current !== null && owner.current !== sessionGeneration;
+  const route =
+    switched && extractChatConversationId(requestedPath)
+      ? "/chat"
+      : switched && extractOrderId(requestedPath)
+        ? "/orders"
+        : requestedPath;
+  useLayoutEffect(() => {
+    if (route !== requestedPath) {
+      setRequestedPath(route);
+      if (syncHistory) window.history.replaceState(null, "", route + window.location.search);
+    }
+    owner.current =
+      session !== "loading" && session.state === "authenticated" ? sessionGeneration : null;
+  }, [requestedPath, route, session, sessionGeneration, syncHistory]);
+
+  const restoreY = useRef<number | null>(null);
   const navigate = useCallback(
     (next: AppPath) => {
-      setRequestedPath(next);
-      if (syncHistory && typeof window !== "undefined" && window.location.pathname !== next) {
-        const search = window.location.search;
-        window.history.pushState(null, "", `${next}${search}`);
+      restoreY.current = null;
+      if (syncHistory && window.location.pathname !== next) {
+        const { history, location } = window;
+        history.replaceState({ ...history.state, scrollY: window.scrollY }, "");
+        history.pushState(null, "", next + location.search);
       }
+      setRequestedPath(next);
     },
     [syncHistory],
   );
 
   useEffect(() => {
-    if (!syncHistory || typeof window === "undefined") return;
-    function handlePopState() {
+    if (!syncHistory) return;
+    const original = window.history.scrollRestoration;
+    window.history.scrollRestoration = "manual";
+    function handlePopState(event: PopStateEvent) {
+      restoreY.current = typeof event.state?.scrollY === "number" ? event.state.scrollY : 0;
       setRequestedPath(normalizePathname(window.location.pathname));
     }
     window.addEventListener("popstate", handlePopState);
-    return () => window.removeEventListener("popstate", handlePopState);
+    return () => {
+      window.history.scrollRestoration = original;
+      window.removeEventListener("popstate", handlePopState);
+    };
   }, [syncHistory]);
 
-  const resolved = resolveEffectiveRoute(requestedPath, session, profileStatus, profile);
+  const resolved = resolveEffectiveRoute(route, session, profileStatus, profile);
+  // Publishing the first conversation ID does not open another screen.
+  const screen =
+    resolved.kind === "route" && extractChatConversationId(resolved.path)
+      ? "/chat"
+      : resolved.kind === "route"
+        ? resolved.path
+        : resolved.kind;
+  useLayoutEffect(() => {
+    if (screen === "loading") return;
+    const top = restoreY.current ?? 0;
+    restoreY.current = null;
+    window.scrollTo(0, top);
+    if (window.scrollY >= top) return;
+    // Orders can mount as a short skeleton. Stop restoring on user input.
+    const observer = new ResizeObserver(() => {
+      window.scrollTo(0, top);
+      if (window.scrollY >= top) stop();
+    });
+    const events = ["wheel", "touchstart", "keydown", "pointerdown"];
+    function stop() {
+      observer.disconnect();
+      for (const event of events) window.removeEventListener(event, stop);
+    }
+    observer.observe(document.body);
+    for (const event of events) window.addEventListener(event, stop);
+    return stop;
+  }, [screen]);
 
   if (resolved.kind === "loading") {
     return (

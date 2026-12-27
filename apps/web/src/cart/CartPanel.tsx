@@ -30,6 +30,7 @@ type CartPanelProps = {
   onRefreshCart: () => void;
   onClearCart: (version: number) => void;
   onReconcileQuantity: () => void;
+  onContinue?: () => void;
   onAction: (action: Action, label: string) => void;
 };
 
@@ -50,6 +51,7 @@ export function CartPanel({
   onRefreshCart,
   onClearCart,
   onReconcileQuantity,
+  onContinue,
   onAction,
 }: CartPanelProps) {
   const [cartToClear, setCartToClear] = useState<Cart | null>(null);
@@ -342,6 +344,12 @@ export function CartPanel({
 
       {cart && cart.items.length > 0 && (
         <div className="mt-3 flex flex-col gap-2">
+          {!hasActiveConversation && !chatUncertain && !chatBusy && onContinue && (
+            <>
+              <p className="text-sm">Send Genie a message to edit or review this saved cart.</p>
+              <Button onClick={onContinue}>Continue in Genie</Button>
+            </>
+          )}
           <Button
             variant="primary"
             size="sm"

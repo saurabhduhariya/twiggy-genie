@@ -308,17 +308,13 @@ function SmokeM02View() {
               <span className="text-[0.8125rem] font-semibold text-[var(--color-ink)]">
                 Button variants
               </span>
-              <div className="flex flex-wrap gap-2">
-                <Button variant="secondary" size="sm" disabled>
-                  Secondary
-                </Button>
-                <Button variant="ghost" size="sm" disabled>
-                  Ghost
-                </Button>
-                <Button variant="destructive" size="sm" disabled>
-                  Destructive
-                </Button>
-              </div>
+              {(["primary", "secondary", "ghost", "destructive"] as const).map((variant) => (
+                <fieldset key={variant} aria-label={variant} className="flex flex-wrap gap-2">
+                  <Button variant={variant}>Enabled</Button>
+                  <Button variant={variant} disabled>Disabled</Button>
+                  <Button variant={variant} loading loadingLabel="Working">Submit</Button>
+                </fieldset>
+              ))}
             </div>
           </div>
         </Card>

@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { Address, Profile } from "@twiggy/contracts";
 import { isAbortedError, isVersionConflictError, normalizeError } from "../auth/errors";
 import { useSession } from "../auth/SessionContext";
@@ -7,6 +7,7 @@ import {
   Badge,
   Button,
   Card,
+  Dialog,
   Divider,
   EmptyState,
   MapPinIcon,
@@ -47,9 +48,16 @@ export function ProfileScreen({ cartSettings }: { cartSettings?: ReactNode }) {
   const [saveSuccess, setSaveSuccess] = useState<string | null>(null);
   const [conflictState, setConflictState] = useState<{
     draft: PreferencesDraft;
-    latest: Profile | null;
+    latest: Profile;
+    destination: Address | null;
   } | null>(null);
 
+  const [addressReview, setAddressReview] = useState<{
+    draft: PreferencesDraft;
+    destination: Address;
+    version: number;
+  } | null>(null);
+  const [archiveTarget, setArchiveTarget] = useState<Address | null>(null);
   const [addrBusy, setAddrBusy] = useState(false);
   const [addrError, setAddrError] = useState<string | null>(null);
   const [addrNotice, setAddrNotice] = useState<string | null>(null);
@@ -57,19 +65,36 @@ export function ProfileScreen({ cartSettings }: { cartSettings?: ReactNode }) {
   const [editingAddress, setEditingAddress] = useState<Address | null>(null);
   const [signOutBusy, setSignOutBusy] = useState(false);
 
+  const feedback = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!saveBusy && (saveSuccess || saveError || conflictState)) {
+      feedback.current?.focus({ preventScroll: true });
+      feedback.current?.scrollIntoView({ block: "start" });
+    }
+  }, [saveBusy, saveSuccess, saveError, conflictState]);
+
   if (!profile) return null;
 
   const userEmail = session !== "loading" && session.state === "authenticated" ? session.email : "";
   const savedProfile = conflictState?.latest ?? profile;
 
-  async function handleSaveProfile(draft: PreferencesDraft, targetVersion?: number) {
-    if (!profile) return;
+  const changesLocked = addrBusy || saveBusy || reloadBusy || !!conflictState;
+  const savedAddress = addresses.find((item) => item.id === savedProfile.addressId);
+
+  async function handleSaveProfile(
+    draft: PreferencesDraft,
+    targetVersion: number,
+    destination: Address | null,
+  ) {
+    if (!profile || saveBusy || reloadBusy || addrBusy) return;
+    setAddressReview(null);
+    setSaveSuccess(null);
     const validated = validateProfilePayload({
       diet: draft.diet,
       allergens: draft.allergens,
       budget: draft.budget,
-      addressId: profile.addressId,
-      version: targetVersion ?? profile.version,
+      addressId: destination?.id ?? profile.addressId,
+      version: targetVersion,
     });
     if (!validated.ok) {
       setSaveError(validated.error);
@@ -78,18 +103,22 @@ export function ProfileScreen({ cartSettings }: { cartSettings?: ReactNode }) {
 
     setSaveBusy(true);
     setSaveError(null);
-    setSaveSuccess(null);
     try {
       await saveProfile(validated.value);
       setConflictState(null);
-      setSaveSuccess("Profile saved.");
+      setSaveSuccess(
+        destination
+          ? `Profile saved. Delivering to ${destination.label}, ${destination.city}.`
+          : "Profile saved.",
+      );
       setFormKey((k) => k + 1);
     } catch (err) {
       if (isAbortedError(err)) return;
       if (isVersionConflictError(err)) {
         try {
           const latest = await reloadProfile();
-          setConflictState({ draft, latest });
+          if (!latest) return;
+          setConflictState({ draft, latest, destination });
           setSaveError(null);
         } catch (reloadErr) {
           if (isAbortedError(reloadErr)) return;
@@ -189,7 +218,8 @@ export function ProfileScreen({ cartSettings }: { cartSettings?: ReactNode }) {
   }
 
   async function handleArchiveAddress(target: Address) {
-    if (addrBusy) return;
+    if (changesLocked || target.id === profile?.addressId) return;
+    setArchiveTarget(null);
     setAddrBusy(true);
     setAddrError(null);
     setAddrNotice(null);
@@ -231,6 +261,7 @@ export function ProfileScreen({ cartSettings }: { cartSettings?: ReactNode }) {
           <Button
             variant="secondary"
             size="sm"
+            disabled={changesLocked}
             loading={reloadBusy}
             loadingLabel="Reloading…"
             onClick={handleReloadProfile}
@@ -255,56 +286,61 @@ export function ProfileScreen({ cartSettings }: { cartSettings?: ReactNode }) {
         </Alert>
       )}
 
-      {saveSuccess && (
-        <Alert tone="success">
-          {saveSuccess}
-        </Alert>
-      )}
+      <div ref={feedback} tabIndex={-1} hidden={!saveSuccess && !saveError && !conflictState}>
+        {saveError && <Alert tone="error">{saveError}</Alert>}
+        {saveSuccess && <Alert tone="success">{saveSuccess}</Alert>}
 
-      {conflictState && (
-        <Alert
-          tone="warning"
-          title="Profile changed elsewhere"
-          action={
-            <div className="flex flex-wrap gap-2">
-              <Button
-                variant="primary"
-                size="sm"
-                loading={saveBusy}
-                onClick={() =>
-                  handleSaveProfile(conflictState.draft, conflictState.latest?.version)
-                }
-              >
-                Save my draft
-              </Button>
-              <Button
-                variant="secondary"
-                size="sm"
-                disabled={saveBusy}
-                onClick={() => {
-                  setConflictState(null);
-                  setFormKey((k) => k + 1);
-                }}
-              >
-                Discard my draft
-              </Button>
+        {conflictState && (
+          <Alert
+            tone="warning"
+            title="Profile changed elsewhere"
+            action={
+              <div className="flex flex-wrap gap-2">
+                <Button
+                  variant="primary"
+                  size="sm"
+                  loading={saveBusy}
+                  onClick={() =>
+                    handleSaveProfile(
+                      conflictState.draft,
+                      conflictState.latest.version,
+                      conflictState.destination,
+                    )
+                  }
+                >
+                  Save my draft
+                </Button>
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  disabled={saveBusy}
+                  onClick={() => {
+                    setConflictState(null);
+                    setFormKey((k) => k + 1);
+                  }}
+                >
+                  Discard my draft
+                </Button>
+              </div>
+            }
+          >
+            <div className="space-y-1">
+              <p>
+                <strong>Saved</strong> · {savedAddress?.label ?? "Current delivery address"} ·{" "}
+                {getDietLabel(savedProfile.diet)}, {formatBudgetInr(savedProfile.budget)}, allergen
+                exclusions {savedProfile.allergens.map(getAllergenLabel).join(", ") || "none"}
+              </p>
+              <p>
+                <strong>Your draft</strong> ·{" "}
+                {conflictState.destination?.label ?? "Keep latest delivery address"} ·{" "}
+                {getDietLabel(conflictState.draft.diet)},{" "}
+                {formatBudgetInr(conflictState.draft.budget)}, allergen exclusions{" "}
+                {conflictState.draft.allergens.map(getAllergenLabel).join(", ") || "none"}
+              </p>
             </div>
-          }
-        >
-          <div className="space-y-1">
-            <p>
-              <strong>Saved</strong> · {getDietLabel(savedProfile.diet)},{" "}
-              {formatBudgetInr(savedProfile.budget)}, allergen exclusions{" "}
-              {savedProfile.allergens.map(getAllergenLabel).join(", ") || "none"}
-            </p>
-            <p>
-              <strong>Your draft</strong> · {getDietLabel(conflictState.draft.diet)},{" "}
-              {formatBudgetInr(conflictState.draft.budget)}, allergen exclusions{" "}
-              {conflictState.draft.allergens.map(getAllergenLabel).join(", ") || "none"}
-            </p>
-          </div>
-        </Alert>
-      )}
+          </Alert>
+        )}
+      </div>
 
       <Card as="section" tone="elevated" aria-labelledby="profile-preferences-heading">
         <SectionHeading title="Dietary, allergen & budget settings" />
@@ -313,16 +349,25 @@ export function ProfileScreen({ cartSettings }: { cartSettings?: ReactNode }) {
         </div>
         <Divider className="my-3" />
 
-        <PreferencesForm
-          key={`${profile.version}-${formKey}`}
-          initialDiet={conflictState ? conflictState.draft.diet : profile.diet}
-          initialAllergens={conflictState ? conflictState.draft.allergens : profile.allergens}
-          initialBudget={conflictState ? conflictState.draft.budget : profile.budget}
-          submitLabel="Save profile changes"
-          busy={saveBusy}
-          serverError={saveError}
-          onSubmit={(draft) => handleSaveProfile(draft)}
-        />
+        <fieldset disabled={!!conflictState || reloadBusy || addrBusy} className="min-w-0">
+          <PreferencesForm
+            id="profile-changes"
+            key={formKey}
+            initialDiet={conflictState ? conflictState.draft.diet : profile.diet}
+            initialAllergens={conflictState ? conflictState.draft.allergens : profile.allergens}
+            initialBudget={conflictState ? conflictState.draft.budget : profile.budget}
+            submitLabel="Save profile changes"
+            busy={saveBusy}
+            submitDisabled={changesLocked}
+            onSubmit={(draft, addressId) => {
+              if (!addressId) return handleSaveProfile(draft, profile.version, null);
+              const destination = addresses.find((item) => item.id === addressId);
+              if (destination && destination.id !== profile.addressId) {
+                setAddressReview({ draft, destination, version: profile.version });
+              }
+            }}
+          />
+        </fieldset>
       </Card>
 
       {cartSettings}
@@ -335,6 +380,7 @@ export function ProfileScreen({ cartSettings }: { cartSettings?: ReactNode }) {
               <Button
                 variant="secondary"
                 size="sm"
+                disabled={changesLocked}
                 loading={addrBusy && !addingAddress && !editingAddress}
                 onClick={handleLoadAddresses}
               >
@@ -343,7 +389,7 @@ export function ProfileScreen({ cartSettings }: { cartSettings?: ReactNode }) {
               <Button
                 variant="primary"
                 size="sm"
-                disabled={addrBusy}
+                disabled={changesLocked}
                 onClick={() => {
                   setAddingAddress(true);
                   setEditingAddress(null);
@@ -379,7 +425,7 @@ export function ProfileScreen({ cartSettings }: { cartSettings?: ReactNode }) {
             <p className="mb-3 text-sm font-bold text-[var(--color-ink)]">New delivery address</p>
             <AddressForm
               submitLabel="Save new address"
-              busy={addrBusy}
+              busy={addrBusy || saveBusy || reloadBusy}
               onCancel={() => setAddingAddress(false)}
               onSubmit={handleCreateAddress}
             />
@@ -395,7 +441,7 @@ export function ProfileScreen({ cartSettings }: { cartSettings?: ReactNode }) {
               key={`${editingAddress.id}-${editingAddress.version}`}
               initialValue={editingAddress}
               submitLabel="Save address changes"
-              busy={addrBusy}
+              busy={addrBusy || saveBusy || reloadBusy}
               onCancel={() => setEditingAddress(null)}
               onSubmit={(input) => handleEditAddress(editingAddress, input)}
             />
@@ -405,7 +451,9 @@ export function ProfileScreen({ cartSettings }: { cartSettings?: ReactNode }) {
         {addresses.length === 0 ? (
           <EmptyState
             icon={<MapPinIcon size={20} />}
-            title={addressesLoaded ? "No saved addresses returned" : "Saved addresses not loaded yet"}
+            title={
+              addressesLoaded ? "No saved addresses returned" : "Saved addresses not loaded yet"
+            }
             description={
               addressesLoaded
                 ? "Add a delivery address in one of the six supported cities."
@@ -414,56 +462,138 @@ export function ProfileScreen({ cartSettings }: { cartSettings?: ReactNode }) {
           />
         ) : (
           <ul className="flex flex-col gap-3">
-            {addresses.map((item) => {
-              const isActive = item.id === profile.addressId;
-              return (
-                <li
-                  key={item.id}
-                  className="flex flex-wrap items-center justify-between gap-3 rounded-[var(--radius-md)] border border-[var(--color-border)] bg-[var(--color-surface)] p-3.5"
-                >
-                  <div className="min-w-0">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span className="min-w-0 wrap-anywhere font-semibold text-[var(--color-ink)]">
-                        {item.label}
-                      </span>
-                      <Badge tone="neutral">{item.city}</Badge>
-                      {isActive && <Badge tone="teal">Active</Badge>}
+            {[...addresses]
+              .sort(
+                (a, b) => Number(b.id === profile.addressId) - Number(a.id === profile.addressId),
+              )
+              .map((item) => {
+                const isActive = item.id === profile.addressId;
+                return (
+                  <li
+                    key={item.id}
+                    aria-label={`${item.label}, ${item.city}`}
+                    className="flex flex-wrap items-center justify-between gap-3 rounded-[var(--radius-md)] border border-[var(--color-border)] bg-[var(--color-surface)] p-3.5"
+                  >
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="min-w-0 wrap-anywhere font-semibold text-[var(--color-ink)]">
+                          {item.label}
+                        </span>
+                        <Badge tone="neutral">{item.city}</Badge>
+                        {isActive && <Badge tone="teal">Active</Badge>}
+                      </div>
+                      {isActive && (
+                        <p className="mt-1 text-xs text-[var(--color-ink-muted)]">
+                          Select another address before archiving this one.
+                        </p>
+                      )}
                     </div>
-                  </div>
 
-                  <div className="flex flex-wrap items-center gap-2">
-                    <Button
-                      variant="secondary"
-                      size="sm"
-                      disabled={addrBusy}
-                      onClick={() => {
-                        setEditingAddress(item);
-                        setAddingAddress(false);
-                        setAddrError(null);
-                      }}
-                    >
-                      Edit
-                    </Button>
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      disabled={addrBusy || isActive}
-                      title={
-                        isActive
-                          ? "Active delivery address cannot be archived while selected on your profile"
-                          : `Archive ${item.label}`
-                      }
-                      onClick={() => handleArchiveAddress(item)}
-                    >
-                      Archive
-                    </Button>
-                  </div>
-                </li>
-              );
-            })}
+                    <div className="flex flex-wrap items-center gap-2">
+                      {!isActive && (
+                        <Button
+                          type="submit"
+                          form="profile-changes"
+                          name="addressId"
+                          value={item.id}
+                          disabled={changesLocked || addingAddress || !!editingAddress}
+                        >
+                          Use this address
+                        </Button>
+                      )}
+                      <Button
+                        variant="secondary"
+                        size="sm"
+                        disabled={changesLocked}
+                        onClick={() => {
+                          setEditingAddress(item);
+                          setAddingAddress(false);
+                          setAddrError(null);
+                        }}
+                      >
+                        Edit
+                      </Button>
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        disabled={changesLocked || isActive || addingAddress || !!editingAddress}
+                        title={
+                          isActive
+                            ? "Active delivery address cannot be archived while selected on your profile"
+                            : `Archive ${item.label}`
+                        }
+                        onClick={() => setArchiveTarget(item)}
+                      >
+                        Archive
+                      </Button>
+                    </div>
+                  </li>
+                );
+              })}
           </ul>
         )}
       </Card>
+      {addressReview && (
+        <Dialog
+          open
+          title="Change delivery address?"
+          description="Save this address and your current preferences together. Review your cart again before ordering."
+          onClose={() => setAddressReview(null)}
+          footer={
+            <>
+              <Button variant="secondary" onClick={() => setAddressReview(null)}>
+                Go back
+              </Button>
+              <Button
+                onClick={() =>
+                  void handleSaveProfile(
+                    addressReview.draft,
+                    addressReview.version,
+                    addressReview.destination,
+                  )
+                }
+              >
+                Save address and preferences
+              </Button>
+            </>
+          }
+        >
+          <p className="wrap-anywhere font-semibold">
+            {addressReview.destination.label}, {addressReview.destination.city}
+          </p>
+          <p>
+            {getDietLabel(addressReview.draft.diet)} · {formatBudgetInr(addressReview.draft.budget)}
+          </p>
+          <p>
+            Allergen exclusions:{" "}
+            {addressReview.draft.allergens.map(getAllergenLabel).join(", ") || "none"}
+          </p>
+        </Dialog>
+      )}
+      {archiveTarget && (
+        <Dialog
+          open
+          title="Archive delivery address?"
+          onClose={() => setArchiveTarget(null)}
+          footer={
+            <>
+              <Button variant="secondary" onClick={() => setArchiveTarget(null)}>
+                Keep address
+              </Button>
+              <Button
+                variant="destructive"
+                onClick={() => void handleArchiveAddress(archiveTarget)}
+              >
+                Confirm archive
+              </Button>
+            </>
+          }
+        >
+          <p className="wrap-anywhere">
+            Remove {archiveTarget.label}, {archiveTarget.city} from your saved addresses?
+          </p>
+        </Dialog>
+      )}
     </div>
   );
 }

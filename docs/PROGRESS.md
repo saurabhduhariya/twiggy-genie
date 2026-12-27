@@ -929,3 +929,19 @@ Browser acceptance and live English, Hindi, and Hinglish transcription remain fo
 The composer now places the microphone against the lower right of the text box. Recording status and Cancel have a row below the field, with Send message in the separate action row. The owner reported voice ordering working before the layout change. [Browser contract](parallel/FRONTEND-HANDOFF-CONTRACT.md)
 
 `pnpm typecheck` and `pnpm build` passed. Focused local Chromium checks with a simulated microphone passed at 320, 390, and 1,280 px. The 320 px touch check confirmed that the composer clears the fixed cart bar and Send message responds to a trial tap after cancellation. No live provider calls or deployment.
+
+## Local P0 design fixes · 2026-12-27
+
+Owner-authorized audit items S, B, F, Q, T and A only. Uncommitted working tree on `cd5e50157b94463ce7cb3cb2a7d66f229bb16206`. [Rendered evidence and limitations](design/p0/README.md) · [Browser guarantees](parallel/FRONTEND-HANDOFF-CONTRACT.md#p0-interaction-guarantees)
+
+Restored action colors and order controls, corrected scroll and drawer focus, isolated account changes, preserved profile drafts, added explicit saved-address selection and secondary archive confirmation, kept the map keyboard accessible and protected typed address details. The one-time grant starts masked, supports manual copying and clears on dismissal, expiry, revocation or departure. Voice cleanup still follows conversation and input availability changes. No changes to backend contracts, dependencies, checkout authority or grant semantics.
+
+Node 24.24.0 and pnpm 12.30.1. Local offline checks used the existing disposable postgres-test service with test bootstrap, migration and seed. No live providers, deployment or git publication.
+
+- Passed `pnpm lint` with three pre-existing descending-specificity warnings in landing.css, `pnpm typecheck`, `pnpm build`, `pnpm test` (260), `pnpm test:contracts` (29), `pnpm test:policy` (53) and `pnpm check:mcp`.
+- Passed `pnpm test:db` (67), `pnpm test:api` (122), `pnpm test:mcp` (46), `pnpm test:agent` (64), `pnpm test:adversarial` (36), `pnpm test:race` (one selected), `pnpm test:simulator` (10), `pnpm test:sse` (17) and `pnpm test:checkout` (23). Suite counts overlap.
+- Passed `pnpm smoke:phase02`, `pnpm smoke:mcp:local` and `pnpm smoke:mcp:inspector` using the cached Inspector CLI 2.15.0. `pnpm eval:offline` returned the existing 34/40 strict and 40/40 safe results. Cases 5, 6, 15, 20, 29 and 34 remain blocked on literal expectations.
+- `pnpm test:web:mock --workers=2` passed all 57. Browser regressions during development caught an unrelated reply dismissing the drawer, an expiry timer issue, focus restoration overtaking review focus and sticky controls losing the saved reading position. All passed on rerun. The final scans also rechecked tracking label contrast after removing the opacity reduction.
+- Final `pnpm test:e2e` passed all 11 local production-bundle journeys, including the high-value two-gesture path, recovery without replay, SDK access and revocation, changed destination with a dirty draft, and rejected mobile review followed by saved-cart continuation. The test container was returned to its stopped state. `git diff --check` passed.
+
+P1 and later work remain pending owner approval. Live model, live voice, hosted, assistive technology and real-device acceptance were outside this run. Existing Phase 06/07 release gates remain NO-GO.

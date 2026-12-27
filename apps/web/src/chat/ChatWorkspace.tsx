@@ -174,7 +174,7 @@ function TurnBubble({
         </div>
       )}
 
-      <div className="flex flex-col gap-2.5 rounded-[var(--radius-lg)] border border-[var(--color-border)] p-4">
+      <div data-genie-reply="" className="flex flex-col gap-2.5 rounded-[var(--radius-lg)] border border-[var(--color-border)] p-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <span className="text-xs font-bold tracking-wide text-[var(--color-ink-secondary)] uppercase">
             Twiggy Genie
@@ -330,7 +330,7 @@ export function ChatWorkspace({
   const visibleActiveTurn = cartQuantityTurn ? null : chat.activeTurn;
   const restoredRef = useRef<string | null>(null);
   const prevInvalidationRef = useRef(previewInvalidationCount);
-  const transcriptEndRef = useRef<HTMLDivElement>(null);
+  const transcriptRef = useRef<HTMLElement>(null);
   const userScrolledUpRef = useRef(false);
 
   useEffect(() => {
@@ -398,24 +398,29 @@ export function ChatWorkspace({
     chat.chatState,
   ]);
 
-  useEffect(() => {
-    if (typeof window === "undefined") return;
-    function handleScroll() {
-      const distanceFromBottom =
-        document.documentElement.scrollHeight - window.scrollY - window.innerHeight;
-      userScrolledUpRef.current = distanceFromBottom > 140;
-    }
-    window.addEventListener("scroll", handleScroll, { passive: true });
-    return () => window.removeEventListener("scroll", handleScroll);
-  }, []);
-
   const turnCount = visibleTurns.length;
   const activeStreaming = visibleActiveTurn !== null;
+  const lastTurn = visibleTurns.at(-1)?.localId;
+  const previousTurn = useRef(lastTurn);
   useEffect(() => {
-    if (!userScrolledUpRef.current && (turnCount > 0 || activeStreaming)) {
-      transcriptEndRef.current?.scrollIntoView({ behavior: "auto", block: "nearest" });
+    if (activeStreaming) {
+      userScrolledUpRef.current = false;
+      let furthest = window.scrollY;
+      const onScroll = () => {
+        furthest = Math.max(furthest, window.scrollY);
+        if (window.scrollY < furthest - 24) userScrolledUpRef.current = true;
+      };
+      window.addEventListener("scroll", onScroll, { passive: true });
+      return () => window.removeEventListener("scroll", onScroll);
     }
-  }, [turnCount, activeStreaming]);
+    if (lastTurn && lastTurn !== previousTurn.current && !userScrolledUpRef.current &&
+      !document.querySelector('[role="dialog"]')) {
+      const heading = document.getElementById("checkout-heading");
+      const reply = transcriptRef.current?.querySelector(":scope > article:last-of-type > [data-genie-reply]");
+      (heading ?? reply)?.scrollIntoView({ block: "start" });
+    }
+    previousTurn.current = lastTurn;
+  }, [activeStreaming, lastTurn]);
 
   const isBusy =
     cartChanging ||
@@ -595,7 +600,7 @@ export function ChatWorkspace({
           </div>
         </Card>
       ) : (
-        <section aria-label="Conversation transcript" className="flex flex-col gap-4">
+        <section ref={transcriptRef} aria-label="Conversation transcript" className="flex flex-col gap-4">
           {visibleTurns.map((turn) => (
             <TurnBubble
               key={turn.localId}
@@ -657,7 +662,6 @@ export function ChatWorkspace({
               </div>
             </article>
           )}
-          <div ref={transcriptEndRef} />
           {playback.message && (
             <p role="status" className="text-xs text-[var(--color-ink-secondary)]">
               {playback.message}

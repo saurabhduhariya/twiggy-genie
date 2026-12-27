@@ -22,7 +22,7 @@ async function setup(page: Page, label = "Home delivery") {
   ).toBeVisible();
   await page.context().grantPermissions(["geolocation"]);
   await page.context().setGeolocation({ latitude: 12.9680135, longitude: 77.587095 });
-  await page.route("https://photon.komoot.io/reverse?*", (route) => route.fulfill({ status: 503 }));
+  await page.route("https://photon.komoot.io/reverse?*", (route) => route.fulfill({ json: { features: [] } }));
   await page.getByLabel("Delivery address", { exact: true }).fill(label);
   await page.getByLabel("Supported city").selectOption("Bengaluru");
   await page.getByRole("button", { name: "Use current location" }).click();
@@ -554,4 +554,80 @@ test("second-tab profile changes and expired reviews require fresh approval", as
   } finally {
     await db.end();
   }
+});
+
+test("changing destination reviews unsaved preferences, saves both and retires the old checkout", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await login(page, id());
+  await setup(page);
+  const review = await order(page, 1);
+  await expect(review).toBeVisible();
+  await page.getByRole("link", { name: "Profile" }).click();
+  await page.getByRole("button", { name: "Load saved addresses" }).click();
+  await expect(page.getByRole("button", { name: "Refresh addresses" })).toBeVisible();
+  await page.getByRole("button", { name: "Add address" }).click();
+  await page.getByLabel("Delivery address", { exact: true }).fill("Office entrance");
+  await page.getByRole("button", { name: "Use current location" }).click();
+  await expect(page.getByText("Delivery location selected.")).toBeVisible();
+  await page.getByRole("button", { name: "Save new address" }).click();
+  const office = page.getByRole("listitem").filter({ hasText: "Office entrance" });
+  const useAddress = office.getByRole("button", { name: "Use this address" });
+  await expect(useAddress).toBeEnabled();
+  const budget = page.getByLabel("Optional per-order budget cap (₹ INR)");
+  await budget.fill("750");
+  await useAddress.click();
+  const dialog = page.getByRole("dialog", { name: "Change delivery address?" });
+  await expect(dialog).toContainText("Office entrance");
+  await expect(dialog).toContainText("750");
+  await dialog.getByRole("button", { name: "Go back" }).click();
+  await expect(office.getByText("Active")).toHaveCount(0);
+  await expect(budget).toHaveValue("750");
+  await useAddress.click();
+  await dialog.getByRole("button", { name: "Save address and preferences" }).click();
+  await expect(office.getByText("Active")).toBeVisible();
+  await expect(office.getByRole("button", { name: "Archive" })).toBeDisabled();
+  await expect(budget).toHaveValue("750");
+  await expect(page.getByText(/Review your cart again before confirming/)).toBeVisible();
+  await page.goBack();
+  await expect(page.getByLabel("Ask Twiggy Genie")).toBeEnabled();
+  await expect(review).toHaveCount(0);
+  await expect(page.getByRole("button", { name: /Confirm & place order/ })).toHaveCount(0);
+  await page.getByRole("button", { name: "Review order", exact: true }).click();
+  await expect(review).toContainText("Office entrance");
+});
+
+test("mobile cart keeps a rejected review actionable and resumes a saved cart without sending a turn", async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 800 });
+  const email = id();
+  await login(page, email);
+  await setup(page);
+  const review = await order(page, 1);
+  await expect(review).toBeVisible();
+  await review.getByRole("button", { name: "Decline" }).click();
+  await expect(review).toHaveCount(0);
+  await page.getByRole("button", { name: "Open cart" }).click();
+  const drawer = page.getByRole("dialog", { name: "Order cart" });
+  let attempts = 0;
+  await page.route("**/api/chat/turns", async (route) => {
+    attempts++;
+    await route.fulfill({ status: 429, json: {
+      error: { code: "RATE_LIMITED", message: "Try again later.", retryable: false, requestId: randomUUID() },
+    } });
+  });
+  const requestReview = drawer.getByRole("button", { name: "Review order", exact: true });
+  await requestReview.click();
+  await expect(drawer.getByRole("alert")).toBeVisible();
+  await expect(requestReview).toBeEnabled();
+  await expect(review).toHaveCount(0);
+  expect(attempts).toBe(1);
+
+  await login(page, email);
+  await page.getByRole("button", { name: "Open cart" }).click();
+  await drawer.getByRole("button", { name: "Refresh cart" }).click();
+  await expect(requestReview).toBeDisabled();
+  await drawer.getByRole("button", { name: "Continue in Genie" }).click();
+  await expect(drawer).toHaveCount(0);
+  await expect(page.getByLabel("Ask Twiggy Genie")).toBeFocused();
+  await expect(page.getByLabel("Ask Twiggy Genie")).toHaveValue("");
+  expect(attempts).toBe(1);
 });

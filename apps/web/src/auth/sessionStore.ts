@@ -172,7 +172,9 @@ export function createSessionController(
         if (options?.throwOnAborted) throw ABORTED_TRANSPORT_ERROR;
         return null;
       }
+      const changed = state.profile !== null && state.profile.version !== result.version;
       updateState({
+        previewInvalidationCount: state.previewInvalidationCount + (changed ? 1 : 0),
         profile: result,
         profileStatus: result.addressId ? "ready" : "setupRequired",
         profileError: null,
@@ -191,6 +193,8 @@ export function createSessionController(
         });
         return null;
       }
+      // Keep the editable profile mounted if a background conflict refresh fails.
+      if (options?.silent && state.profile) throw err;
       updateState({
         profile: null,
         profileError: normalizeError(err),

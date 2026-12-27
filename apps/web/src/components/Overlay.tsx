@@ -25,6 +25,8 @@ function useFocusManagement(
   onClose: () => void,
   panelRef: React.RefObject<HTMLDivElement | null>,
 ) {
+  const closeRef = useRef(onClose);
+  closeRef.current = onClose;
   const previousFocusRef = useRef<HTMLElement | null>(null);
 
   useEffect(() => {
@@ -43,7 +45,7 @@ function useFocusManagement(
     function handleKeyDown(event: KeyboardEvent) {
       if (event.key === "Escape") {
         event.preventDefault();
-        onClose();
+        closeRef.current();
         return;
       }
       if (event.key !== "Tab" || !panelRef.current) return;
@@ -75,9 +77,9 @@ function useFocusManagement(
     return () => {
       document.removeEventListener("keydown", handleKeyDown);
       document.body.style.overflow = originalOverflow;
-      previousFocusRef.current?.focus();
+      previousFocusRef.current?.focus({ preventScroll: true });
     };
-  }, [open, onClose, panelRef]);
+  }, [open, panelRef]);
 }
 
 export function Dialog({ open, onClose, title, description, children, footer }: OverlayProps) {
@@ -105,7 +107,7 @@ export function Dialog({ open, onClose, title, description, children, footer }: 
         aria-labelledby={titleId}
         aria-describedby={description ? descriptionId : undefined}
         tabIndex={-1}
-        className="relative z-10 w-full max-w-lg rounded-[var(--radius-lg)] border border-[var(--color-border-strong)] bg-[var(--color-surface-elevated)] shadow-[var(--shadow-overlay)]"
+        className="relative z-10 flex max-h-[calc(100dvh-2rem)] w-full max-w-lg flex-col overflow-y-auto rounded-[var(--radius-lg)] border border-[var(--color-border-strong)] bg-[var(--color-surface-elevated)] shadow-[var(--shadow-overlay)]"
       >
         <div className="flex items-start justify-between gap-3 border-b border-[var(--color-border)] px-5 py-4">
           <div className="min-w-0">

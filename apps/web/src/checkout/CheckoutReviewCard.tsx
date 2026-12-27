@@ -65,7 +65,7 @@ export function CheckoutReviewCard({
                 ? "Checkout review · High-value order (Step 1 of 2)"
                 : "Checkout review · Ready for approval"}
           </p>
-          <h2 className="mt-1 text-lg font-bold text-[var(--color-ink)]">
+          <h2 id={invalidPreview ? undefined : "checkout-heading"} tabIndex={-1} className="mt-1 text-lg font-bold text-[var(--color-ink)]">
             {restaurant.name}
           </h2>
           <p className="text-xs text-[var(--color-ink-secondary)]">

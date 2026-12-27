@@ -47,13 +47,7 @@ type AlertProps = {
   className?: string;
 };
 
-export function Alert({
-  tone = "info",
-  title,
-  children,
-  action,
-  className = "",
-}: AlertProps) {
+export function Alert({ tone = "info", title, children, action, className = "" }: AlertProps) {
   const style = toneStyles[tone];
   const role = tone === "error" || tone === "warning" ? "alert" : "status";
 
@@ -61,7 +55,7 @@ export function Alert({
     <div
       role={role}
       className={[
-        "flex items-start gap-3 rounded-[var(--radius-md)] border px-3.5 py-3 text-sm",
+        "flex flex-wrap items-start gap-3 rounded-[var(--radius-md)] border px-3.5 py-3 text-sm",
         style.container,
         className,
       ]
@@ -69,7 +63,7 @@ export function Alert({
         .join(" ")}
     >
       <ToneIcon tone={tone} />
-      <div className="min-w-0 flex-1">
+      <div className="min-w-0 flex-[1_1_10rem] wrap-anywhere">
         {title ? (
           <p className="font-semibold leading-snug">{title}</p>
         ) : (
@@ -83,7 +77,7 @@ export function Alert({
           {children}
         </div>
       </div>
-      {action && <div className="shrink-0">{action}</div>}
+      {action && <div className="max-w-full">{action}</div>}
     </div>
   );
 }

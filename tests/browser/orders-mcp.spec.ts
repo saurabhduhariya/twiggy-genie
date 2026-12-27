@@ -103,7 +103,16 @@ test("R5 cancellation requires a deliberate review and only confirms server canc
   await page.getByRole("button", { name: "Cancel order" }).click();
   await expect(page.getByRole("region", { name: "Order cancellation review" })).toBeVisible();
   await expect(page.getByText("Cancel this order?")).toBeVisible();
-  await page.getByRole("button", { name: "Confirm cancellation" }).click();
+  const steps = page.getByRole("region", { name: "Live order tracking" }).getByText(/^Step [1-5]$/);
+  await expect(steps).toHaveCount(5);
+  for (const step of await steps.all()) {
+    await expect(step).toHaveCSS("opacity", "1");
+    await expect(step).toHaveCSS("font-size", "12px");
+  }
+  const confirm = page.getByRole("button", { name: "Confirm cancellation" });
+  await expect(confirm).toHaveCSS("background-color", "rgb(163, 36, 36)");
+  await expect(confirm).toHaveCSS("color", "rgb(255, 255, 255)");
+  await confirm.click();
   await expect(page.getByText("Order cancelled")).toBeVisible({ timeout: 10_000 });
   await expect(page.getByText("Cancellation receipt")).toBeVisible();
   await expect(page.getByRole("region", { name: "Order cancellation review" })).toHaveCount(0);
@@ -173,6 +182,15 @@ test("R5 MCP grant appears once, can be copied and dismissed, then revoked with 
   await expect(tokenRegion.getByTestId("mcp-onetime-token")).toHaveValue(
     "INERT-FIXTURE-NOT-A-GRANT",
   );
+  const field = tokenRegion.getByLabel("One-time MCP bearer token");
+  await expect(field).toHaveAttribute("type", "password");
+  await expect(tokenRegion.getByRole("heading")).toBeFocused();
+  await expect(page.getByRole("button", { name: "Open cart" })).toBeHidden();
+  await expect(tokenRegion.getByRole("button", { name: "Copy token" })).toBeInViewport({ ratio: 1 });
+  await tokenRegion.getByRole("button", { name: "Show token" }).click();
+  await expect(field).toHaveAttribute("type", "text");
+  await tokenRegion.getByRole("button", { name: "Hide token" }).click();
+  await expect(field).toHaveAttribute("type", "password");
   const hasSecretInStorage = await page.evaluate(() => {
     const values = [localStorage, sessionStorage].flatMap((storage) =>
       Object.keys(storage).map((key) => storage.getItem(key) ?? ""),
@@ -180,9 +198,15 @@ test("R5 MCP grant appears once, can be copied and dismissed, then revoked with 
     return values.some((value) => value.includes("INERT-FIXTURE-NOT-A-GRANT"));
   });
   expect(hasSecretInStorage).toBe(false);
+  await page.evaluate(() => Object.defineProperty(navigator, "clipboard", {
+    value: { writeText: async (value: string) => {
+      if (value !== "INERT-FIXTURE-NOT-A-GRANT") throw new Error("Unexpected copy value");
+    } },
+  }));
   const copyToken = tokenRegion.getByRole("button", { name: "Copy token" });
   await copyToken.focus();
   await copyToken.press("Enter");
+  await expect(tokenRegion.getByRole("button", { name: "Copied token" })).toBeVisible();
   const dismissToken = tokenRegion.getByRole("button", { name: "Dismiss token" });
   await dismissToken.focus();
   await dismissToken.press("Enter");
@@ -291,11 +315,14 @@ test("R6 MCP copy fallback selects the value and never reports a failed write as
 
   await page.getByRole("button", { name: "Create MCP grant" }).click();
   const tokenRegion = page.getByRole("region", { name: "New MCP access token" });
-  const tokenInput = page.getByRole("textbox", { name: "One-time MCP bearer token" });
+  const tokenInput = page.getByLabel("One-time MCP bearer token");
   await expect(tokenInput).toHaveValue("INERT-FIXTURE-NOT-A-GRANT");
   await page.getByRole("button", { name: "Copy token" }).click();
   await expect(page.getByRole("status")).toContainText("press Ctrl+C or Command+C");
   await expect(tokenInput).toBeFocused();
+  await expect(tokenInput).toHaveAttribute("type", "text");
+  expect(await tokenInput.evaluate((el: HTMLInputElement) =>
+    el.selectionStart === 0 && el.selectionEnd === el.value.length)).toBe(true);
   await expect(tokenRegion.getByRole("button", { name: "Copy token" })).toBeVisible();
 
   await page.evaluate(() => {
@@ -307,6 +334,9 @@ test("R6 MCP copy fallback selects the value and never reports a failed write as
   await page.getByRole("button", { name: "Copy token" }).click();
   await expect(page.getByRole("status")).toContainText("Clipboard access is unavailable");
   await expect(tokenInput).toBeFocused();
+  await expect(tokenInput).toHaveAttribute("type", "text");
+  expect(await tokenInput.evaluate((el: HTMLInputElement) =>
+    el.selectionStart === 0 && el.selectionEnd === el.value.length)).toBe(true);
   await expect(tokenRegion.getByRole("button", { name: "Copy token" })).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(360);
 });
@@ -414,7 +444,7 @@ test("R6 a newly issued token supersedes the prior one and dismissal clears both
     ({ callId, tokens }) => window.__twiggyRace?.resolveCall(callId, { tokens }),
     { callId: firstRefresh, tokens: [firstGrant] },
   );
-  const tokenInput = page.getByRole("textbox", { name: "One-time MCP bearer token" });
+  const tokenInput = page.getByLabel("One-time MCP bearer token");
   await expect(tokenInput).toHaveValue("INERT-R6-FIRST-TOKEN");
 
   await create.click();
@@ -441,4 +471,24 @@ test("R6 a newly issued token supersedes the prior one and dismissal clears both
 
   await page.getByRole("button", { name: "Dismiss token" }).click();
   await expect(page.getByRole("region", { name: "New MCP access token" })).toHaveCount(0);
+});
+
+test("a delayed clipboard response cannot reveal a dismissed token or announce success", async ({ page }) => {
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, "clipboard", {
+      value: {
+        writeText: () => new Promise<void>((resolve) => {
+          window.addEventListener("finish-copy", () => resolve(), { once: true });
+        }),
+      },
+    });
+  });
+  await page.goto("/settings/mcp?devScenario=r5-mcp");
+  await page.getByRole("button", { name: "Create MCP grant" }).click();
+  await page.getByRole("button", { name: "Copy token" }).click();
+  await page.getByRole("button", { name: "Dismiss token" }).click();
+  await page.evaluate(() => window.dispatchEvent(new Event("finish-copy")));
+  await expect(page.getByRole("status")).toContainText("Token hidden");
+  await expect(page.getByTestId("mcp-onetime-token")).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Create MCP grant" })).toBeFocused();
 });

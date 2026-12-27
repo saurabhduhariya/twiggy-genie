@@ -12,8 +12,11 @@ export function useVoicePlayback(conversationId: string | null) {
     window.speechSynthesis.cancel();
   }, []);
 
+  const previousConversation = useRef(conversationId);
   useLayoutEffect(() => {
     window.speechSynthesis?.getVoices();
+    if (previousConversation.current === conversationId) return cancel;
+    previousConversation.current = conversationId;
     setSpeakingId(null);
     setMessage("");
     return cancel;

@@ -46,9 +46,12 @@ export function AddressForm({
   const [errors, setErrors] = useState<Partial<Record<keyof AddressDraft, string>>>({});
   const [geoError, setGeoError] = useState<string | null>(null);
   const [locationBusy, setLocationBusy] = useState(false);
-  const [lookupStatus, setLookupStatus] = useState<"idle" | "loading" | "filled" | "unavailable">("idle");
+  const [lookupStatus, setLookupStatus] = useState<"idle" | "loading" | "filled" | "unavailable">(
+    "idle",
+  );
+  const [suggestion, setSuggestion] = useState<string | null>(null);
   const labelRef = useRef<HTMLInputElement>(null);
-  const locationRef = useRef<HTMLDivElement>(null);
+  const locationRef = useRef<HTMLFieldSetElement>(null);
   const labelEdits = useRef(0);
   const locationRequest = useRef<LocationRequest | null>(null);
 
@@ -60,6 +63,7 @@ export function AddressForm({
     const request = { controller: new AbortController(), labelRevision: labelEdits.current };
     locationRequest.current = request;
     setGeoError(null);
+    setSuggestion(null);
     setLookupStatus("idle");
     setLocationBusy(true);
     return request;
@@ -81,8 +85,12 @@ export function AddressForm({
 
     if (source === "device" && address?.city) setCity(address.city);
     if (address && request.labelRevision === labelEdits.current) {
-      setLabel(address.label);
-      setErrors((prev) => ({ ...prev, label: "" }));
+      if (label.trim()) {
+        setSuggestion(address.label);
+      } else {
+        setLabel(address.label);
+        setErrors((prev) => ({ ...prev, label: "" }));
+      }
       setLookupStatus("filled");
     } else {
       setLookupStatus(address ? "idle" : "unavailable");
@@ -154,6 +162,7 @@ export function AddressForm({
         value={label}
         onChange={(event) => {
           labelEdits.current += 1;
+          setSuggestion(null);
           setLabel(event.target.value);
           if (errors.label) setErrors((prev) => ({ ...prev, label: "" }));
         }}
@@ -175,6 +184,7 @@ export function AddressForm({
           onChange={(event) => {
             const selected = City.safeParse(event.target.value);
             if (!selected.success || selected.data === city) return;
+            setSuggestion(null);
             setCity(selected.data);
             setPosition(null);
             setGeoError(null);
@@ -192,14 +202,17 @@ export function AddressForm({
         </select>
       </div>
 
-      <div
+      <fieldset
         ref={locationRef}
         tabIndex={-1}
-        role="group"
-        aria-label="Delivery location"
         aria-describedby={locationHintId}
         className="flex flex-col gap-2"
       >
+        <legend className="sr-only">Delivery location</legend>
+        <p className="text-xs text-[var(--color-ink-muted)]">
+          Photon uses the selected coordinates to suggest a nearby address. We don’t send your typed
+          address to Photon.
+        </p>
         <div className="flex flex-wrap items-center gap-2">
           <Button
             variant="secondary"
@@ -231,8 +244,25 @@ export function AddressForm({
             ? "Finding a nearby address…"
             : position
               ? "Delivery location selected."
-              : "Use your current location or a map pin to find a nearby address with Photon."}
+              : "Choose your current location or a map pin."}
         </p>
+        {suggestion && (
+          <div className="space-y-1 text-sm">
+            <p className="wrap-anywhere">Suggested address: {suggestion}</p>
+            <Button
+              variant="secondary"
+              disabled={busy || locationBusy}
+              onClick={() => {
+                setLabel(suggestion);
+                setSuggestion(null);
+                setErrors((prev) => ({ ...prev, label: "" }));
+                labelRef.current?.focus();
+              }}
+            >
+              Use suggested address
+            </Button>
+          </div>
+        )}
         {lookupStatus === "filled" && (
           <p className="text-xs text-[var(--color-ink-muted)]">
             Review the suggested address and add any missing details.{" "}
@@ -243,7 +273,8 @@ export function AddressForm({
         )}
         {lookupStatus === "unavailable" && (
           <p role="status" className="text-xs text-[var(--color-ink-muted)]">
-            Address lookup is unavailable. Enter your delivery address above to use the selected location.
+            Address lookup is unavailable. Enter your delivery address above to use the selected
+            location.
           </p>
         )}
         {geoError && <Alert tone="warning">{geoError}</Alert>}
@@ -269,7 +300,7 @@ export function AddressForm({
             />
           )}
         </div>
-      </div>
+      </fieldset>
 
       <div className="flex flex-wrap items-center gap-2">
         <Button

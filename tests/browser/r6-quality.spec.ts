@@ -125,3 +125,60 @@ test("R6 essential design-token text colors meet WCAG AA contrast", async ({ pag
     expect(contrast.ratio, `${contrast.name} contrast ratio`).toBeGreaterThanOrEqual(4.5);
   }
 });
+
+test("button variants keep readable labels and visible focus on paper and white", async ({
+  page,
+}) => {
+  await page.goto("/?devScenario=smoke-m02");
+  const gallery = page.getByRole("region", { name: "Development UI state patterns" });
+  await expect(gallery).toBeVisible();
+  await page.addStyleTag({ content: "button { transition: none !important; }" });
+  const fills = {
+    primary: ["rgb(7, 91, 78)", "rgb(5, 71, 61)", "rgb(4, 55, 48)"],
+    destructive: ["rgb(163, 36, 36)", "rgb(130, 27, 27)", "rgb(105, 22, 22)"],
+    secondary: ["rgb(250, 247, 238)", "rgb(230, 242, 239)", "rgb(236, 235, 226)"],
+    ghost: ["rgba(0, 0, 0, 0)", "rgb(230, 242, 239)", "rgb(236, 235, 226)"],
+  } as const;
+  for (const paper of [true, false]) {
+    await gallery.evaluate((element, isPaper) => {
+      element.closest(".app-shell")?.classList.toggle("paper-theme", isPaper);
+      element.style.backgroundColor = isPaper ? "#faf7ee" : "#fff";
+    }, paper);
+    for (const variant of ["primary", "secondary", "ghost", "destructive"] as const) {
+      const group = gallery.getByRole("group", { name: variant, exact: true });
+      const enabled = group.getByRole("button", { name: "Enabled" });
+      const busy = group.getByRole("button", { name: "Working" });
+      await expect(busy).toHaveAttribute("aria-busy", "true");
+      for (const button of [busy, group.getByRole("button", { name: "Disabled" })]) {
+        await expect(button).toBeDisabled();
+        await button.hover();
+        await expect(button).toHaveCSS("color", "rgb(84, 100, 94)");
+        await expect(button).toHaveCSS("background-color", "rgb(235, 233, 225)");
+      }
+      await page.mouse.move(0, 0);
+      await page.keyboard.press("Tab");
+      await enabled.focus();
+      await expect(enabled).toHaveCSS("outline-style", "solid");
+      await expect(enabled).toHaveCSS("outline-width", "3px");
+      const solid = variant === "primary" || variant === "destructive";
+      const [rest, hover, pressed] = fills[variant];
+      await expect(enabled).toHaveCSS(
+        "background-color",
+        !paper && variant === "secondary" ? "rgb(255, 255, 255)" : rest,
+      );
+      await expect(enabled).toHaveCSS(
+        "color",
+        solid ? "rgb(255, 255, 255)" : variant === "ghost" ? "rgb(55, 79, 75)" : "rgb(21, 47, 43)",
+      );
+      await enabled.hover();
+      await expect(enabled).toHaveCSS("background-color", hover);
+      await page.mouse.down();
+      await expect(enabled).toHaveCSS("color", solid ? "rgb(255, 255, 255)" : "rgb(21, 47, 43)");
+      await expect(enabled).toHaveCSS(
+        "background-color",
+        !paper && !solid ? "rgb(235, 227, 210)" : pressed,
+      );
+      await page.mouse.up();
+    }
+  }
+});

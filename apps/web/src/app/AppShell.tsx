@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import {
   BagIcon,
   Badge,
@@ -41,7 +41,8 @@ type AppShellProps = {
   modeBadge?: string;
   headerActions?: ReactNode;
   cartSummary?: { itemCount: number; totalLabel: string } | null;
-  cartPanel: ReactNode;
+  reviewRef?: string | null;
+  cartPanel: ReactNode | ((continueInGenie: () => void) => ReactNode);
   children: ReactNode;
 };
 
@@ -54,11 +55,38 @@ export function AppShell({
   modeBadge,
   headerActions,
   cartSummary,
+  reviewRef,
   cartPanel,
   children,
 }: AppShellProps) {
   const [navOpen, setNavOpen] = useState(false);
   const [cartOpen, setCartOpen] = useState(false);
+  const [focusTarget, setFocusTarget] = useState<"chat-composer" | "checkout-heading" | null>(null);
+
+  const panel =
+    typeof cartPanel === "function"
+      ? cartPanel(() => {
+          setCartOpen(false);
+          setFocusTarget("chat-composer");
+          onNavigate?.("/chat");
+        })
+      : cartPanel;
+
+  useEffect(() => {
+    if (!reviewRef || !document.getElementById("checkout-heading")) return;
+    setCartOpen(false);
+    setFocusTarget("checkout-heading");
+  }, [reviewRef]);
+
+  // Wait for the drawer's focus trap and restoration cleanup to finish.
+  useEffect(() => {
+    if (cartOpen || !focusTarget) return;
+    setFocusTarget(null);
+    const target = document.getElementById(focusTarget);
+    target?.focus({ preventScroll: true });
+    target?.scrollIntoView({ block: focusTarget === "chat-composer" ? "center" : "start" });
+  }, [cartOpen, focusTarget]);
+
   const itemLabel = cartSummary
     ? `${cartSummary.itemCount} ${cartSummary.itemCount === 1 ? "item" : "items"}`
     : null;
@@ -118,7 +146,7 @@ export function AppShell({
   return (
     <div
       className={[
-        "flex min-h-dvh flex-col bg-[var(--color-canvas)] text-[var(--color-ink)]",
+        "app-shell flex min-h-dvh flex-col bg-[var(--color-canvas)] text-[var(--color-ink)]",
         activeRoute === "chat" || activeRoute === "profile" ? "paper-theme" : "",
       ].join(" ")}
     >
@@ -158,8 +186,12 @@ export function AppShell({
           {children}
         </main>
 
-        <aside aria-label="Order cart" className="paper-theme hidden lg:sticky lg:top-[5.25rem] lg:block">
-          {cartPanel}
+        <aside
+          aria-label="Order cart"
+          aria-description={`Delivering to ${locationLabel}`}
+          className="paper-theme hidden lg:sticky lg:top-[5.25rem] lg:block"
+        >
+          {panel}
         </aside>
       </div>
 
@@ -171,7 +203,7 @@ export function AppShell({
 
       <section
         aria-label="Cart summary"
-        className="paper-theme fixed inset-x-0 bottom-0 z-30 border-t border-[var(--color-border-strong)] bg-[var(--color-surface-elevated)] px-3 py-2.5 shadow-[var(--shadow-overlay)] lg:hidden"
+        className="mobile-cart paper-theme fixed inset-x-0 bottom-0 z-30 border-t border-[var(--color-border-strong)] bg-[var(--color-surface-elevated)] px-3 py-2.5 shadow-[var(--shadow-overlay)] lg:hidden"
       >
         <div className="mx-auto flex max-w-[var(--shell-max-width)] items-center justify-between gap-3">
           <div className="flex min-w-0 items-center gap-2.5">
@@ -204,8 +236,8 @@ export function AppShell({
           {navItems.map((item) => renderNavItem(item, true))}
         </nav>
         <p className="mt-5 rounded-[var(--radius-md)] border border-[var(--color-border)] bg-[var(--color-surface)] p-3 text-xs leading-relaxed text-[var(--color-ink-muted)]">
-          Open an order to review its details, follow server status updates, or request cancellation.
-          MCP grants are shown once when created and can be revoked here.
+          Open an order to review its details, follow server status updates, or request
+          cancellation. MCP grants are shown once when created and can be revoked here.
         </p>
       </Drawer>
 
@@ -217,7 +249,7 @@ export function AppShell({
         description={cartSummary ? `${itemLabel} · ${cartSummary.totalLabel}` : "Cart not loaded"}
         side="bottom"
       >
-        {cartPanel}
+        {panel}
       </Drawer>
     </div>
   );

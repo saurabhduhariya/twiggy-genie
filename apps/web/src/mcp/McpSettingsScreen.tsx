@@ -1,5 +1,5 @@
 import type { Grant, TwiggyTransport } from "@twiggy/contracts";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useSession } from "../auth/SessionContext";
 import { Button, Dialog } from "../components";
 import { formatTimestamp } from "../orders/OrderTrackingTimeline";
@@ -44,6 +44,28 @@ export function McpSettingsScreen({ now = Date.now }: McpSettingsScreenProps) {
   const issueNeedsReconciliationRef = useRef(false);
   const endpointInputRef = useRef<HTMLInputElement>(null);
   const tokenInputRef = useRef<HTMLInputElement>(null);
+  const tokenHeadingRef = useRef<HTMLHeadingElement>(null);
+  const [revealed, setRevealed] = useState(false);
+  const [manualSelection, setManualSelection] = useState(0);
+  const copyOp = useRef(0);
+
+  useLayoutEffect(() => {
+    copyOp.current += 1;
+    setCopiedKey(null);
+    setRevealed(false);
+    setManualSelection(0);
+    if (issuedSecret) {
+      tokenHeadingRef.current?.focus({ preventScroll: true });
+      tokenHeadingRef.current?.scrollIntoView({ block: "start" });
+    }
+  }, [issuedSecret]);
+
+  useLayoutEffect(() => {
+    if (manualSelection && revealed) {
+      tokenInputRef.current?.focus();
+      tokenInputRef.current?.select();
+    }
+  }, [manualSelection, revealed]);
 
   const mcpEndpoint = getConfiguredMcpEndpoint();
 
@@ -108,31 +130,19 @@ export function McpSettingsScreen({ now = Date.now }: McpSettingsScreenProps) {
   }, [loadGrants, sessionGeneration]);
 
   async function handleCopy(kind: "endpoint" | "token", value: string) {
-    setCopiedKey(null);
+    const op = ++copyOp.current;
     const startGen = generationRef.current;
-    const target = kind === "endpoint" ? endpointInputRef.current : tokenInputRef.current;
-    const selectForManualCopy = () => {
-      target?.focus();
-      target?.select();
-      setStatusMessage(
-        "Clipboard access is unavailable. The value is selected; press Ctrl+C or Command+C to copy it manually.",
-      );
-    };
-
-    if (kind === "token" && issuedSecret && Date.parse(issuedSecret.expiresAt) <= now()) {
-      setIssuedSecret(null);
-      setStatusMessage("This grant has expired. Its one-time token is no longer available.");
-      return;
-    }
-
-    if (typeof navigator === "undefined" || !navigator.clipboard?.writeText) {
-      selectForManualCopy();
-      return;
-    }
-
+    const current = () =>
+      mountedRef.current &&
+      generationRef.current === startGen &&
+      op === copyOp.current &&
+      (kind === "endpoint" || (issuedSecret && Date.parse(issuedSecret.expiresAt) > now()));
+    if (!current()) return;
+    setCopiedKey(null);
+    setStatusMessage(null);
     try {
       await navigator.clipboard.writeText(value);
-      if (!mountedRef.current || generationRef.current !== startGen) return;
+      if (!current()) return;
       setCopiedKey(kind);
       setStatusMessage(
         kind === "endpoint"
@@ -140,8 +150,17 @@ export function McpSettingsScreen({ now = Date.now }: McpSettingsScreenProps) {
           : "Copied one-time bearer token to clipboard.",
       );
     } catch {
-      if (!mountedRef.current || generationRef.current !== startGen) return;
-      selectForManualCopy();
+      if (!current()) return;
+      if (kind === "token") {
+        setRevealed(true);
+        setManualSelection((attempt) => attempt + 1);
+      } else {
+        endpointInputRef.current?.focus();
+        endpointInputRef.current?.select();
+      }
+      setStatusMessage(
+        "Clipboard access is unavailable. Long-press the selection and choose Copy, or press Ctrl+C or Command+C.",
+      );
     }
   }
 
@@ -151,7 +170,8 @@ export function McpSettingsScreen({ now = Date.now }: McpSettingsScreenProps) {
       issuing ||
       loading ||
       issueNeedsReconciliationRef.current
-    ) return;
+    )
+      return;
     const opId = ++issueOpRef.current;
     issueInFlightRef.current = opId;
     const startGen = generationRef.current;
@@ -162,13 +182,15 @@ export function McpSettingsScreen({ now = Date.now }: McpSettingsScreenProps) {
     try {
       // Never auto-retry grant issuance after failure!
       const issued = await transport.issueGrant();
-      if (!mountedRef.current || issueOpRef.current !== opId || generationRef.current !== startGen) {
+      if (
+        !mountedRef.current ||
+        issueOpRef.current !== opId ||
+        generationRef.current !== startGen
+      ) {
         return;
       }
       setIssuedSecret(issued);
-      setStatusMessage(
-        "New MCP access grant created. Copy this token now — it will not be shown again.",
-      );
+      setStatusMessage("Grant created. Copy your token before leaving this page.");
       await loadGrants();
     } catch (err) {
       if (
@@ -230,16 +252,20 @@ export function McpSettingsScreen({ now = Date.now }: McpSettingsScreenProps) {
   useEffect(() => {
     if (!issuedSecret) return;
     const expiresAt = Date.parse(issuedSecret.expiresAt);
-    const remainingMs = expiresAt - now();
-    if (!Number.isFinite(expiresAt) || remainingMs <= 0) {
+    let timer: ReturnType<typeof setTimeout>;
+    function expire() {
       setIssuedSecret(null);
       setStatusMessage("This grant has expired. Its one-time token is no longer available.");
-      return;
     }
-    const timer = setTimeout(() => {
-      setIssuedSecret((current) => (current?.id === issuedSecret.id ? null : current));
-      setStatusMessage("This grant has expired. Its one-time token is no longer available.");
-    }, Math.min(remainingMs, 2_147_000_000));
+    function scheduleExpiry() {
+      const remaining = expiresAt - now();
+      if (!Number.isFinite(remaining) || remaining <= 0) return expire();
+      // Timers are limited to a signed 32-bit delay. Longer grants need another check.
+      const maxDelay = 2_147_000_000;
+      timer =
+        remaining > maxDelay ? setTimeout(scheduleExpiry, maxDelay) : setTimeout(expire, remaining);
+    }
+    scheduleExpiry();
     return () => clearTimeout(timer);
   }, [issuedSecret, now]);
 
@@ -248,31 +274,30 @@ export function McpSettingsScreen({ now = Date.now }: McpSettingsScreenProps) {
   return (
     <div className="space-y-5">
       <div>
-        <h1 className="font-serif text-2xl font-bold text-ink">MCP access</h1>
-        <p className="mt-1 text-sm text-ink-soft">
+        <h1 className="font-serif text-2xl font-bold text-[var(--color-ink)]">MCP access</h1>
+        <p className="mt-1 text-sm text-[var(--color-ink-muted)]">
           Connect external Model Context Protocol (MCP) clients to your Twiggy Genie account using
           scoped bearer tokens. The browser never calls MCP directly and never uses MCP grants for
           browser sign-in.
         </p>
       </div>
 
-      {/* Live region for status / copy announcements */}
-      <div aria-live="polite" aria-atomic="true" className="sr-only">
-        {statusMessage ?? ""}
-      </div>
-
       {/* Configured MCP Endpoint & Connection Instructions */}
       <section
         aria-label="MCP endpoint configuration"
-        className="rounded-xl border border-line bg-surface p-4 shadow-sm"
+        className="rounded-xl border border-[var(--color-border)] bg-[var(--color-surface-elevated)] p-4 shadow-sm"
       >
-        <h2 className="font-serif text-base font-semibold text-ink">Configured MCP endpoint</h2>
-        <p className="mt-1 text-xs text-ink-soft">
-          Provide the documented <span className="font-mono text-ink">/mcp</span> endpoint and a
-          personal bearer token in the{" "}
-          <span className="font-mono text-ink">Authorization: Bearer &lt;token&gt;</span> header of
-          your external MCP client. Treat bearer tokens like passwords and revoke any token you no
-          longer use.
+        <h2 className="font-serif text-base font-semibold text-[var(--color-ink)]">
+          Configured MCP endpoint
+        </h2>
+        <p className="mt-1 text-xs text-[var(--color-ink-muted)]">
+          Provide the documented <span className="font-mono text-[var(--color-ink)]">/mcp</span>{" "}
+          endpoint and a personal bearer token in the{" "}
+          <span className="font-mono text-[var(--color-ink)]">
+            Authorization: Bearer &lt;token&gt;
+          </span>{" "}
+          header of your external MCP client. Treat bearer tokens like passwords and revoke any
+          token you no longer use.
         </p>
 
         <div className="mt-3 flex flex-wrap items-center gap-2">
@@ -283,28 +308,28 @@ export function McpSettingsScreen({ now = Date.now }: McpSettingsScreenProps) {
             readOnly
             value={mcpEndpoint}
             onFocus={(event) => event.currentTarget.select()}
-            className="min-w-0 flex-1 rounded-lg border border-line bg-paper-alt px-3 py-2 font-mono text-xs text-ink"
+            className="min-w-0 flex-1 rounded-lg border border-[var(--color-border)] bg-[var(--color-surface-subtle)] px-3 py-2 font-mono text-xs text-[var(--color-ink)]"
           />
-          <button
-            type="button"
+          <Button
+            variant="secondary"
+            size="sm"
             onClick={() => void handleCopy("endpoint", mcpEndpoint)}
-            className="shrink-0 rounded-lg border border-line bg-surface px-3 py-2 text-xs font-semibold text-ink transition hover:bg-paper-alt"
           >
             {copiedKey === "endpoint" ? "Copied endpoint" : "Copy endpoint"}
-          </button>
+          </Button>
         </div>
 
-        <ol className="mt-3 list-inside list-decimal space-y-1 text-xs text-ink-soft">
+        <ol className="mt-3 list-inside list-decimal space-y-1 text-xs text-[var(--color-ink-muted)]">
           <li>Create an MCP access grant below and copy the one-time bearer token immediately.</li>
           <li>Configure your MCP client with the endpoint URL above and bearer authentication.</li>
           <li>Revoke the grant from this page at any time to disconnect the external client.</li>
         </ol>
       </section>
 
-      {statusMessage ? (
+      {statusMessage && !issuedSecret ? (
         <p
           role="status"
-          className="rounded-xl border border-accent/30 bg-accent-soft px-4 py-3 text-xs font-medium text-accent"
+          className="rounded-xl border border-[var(--color-teal)]/30 bg-[var(--color-teal-soft)] px-4 py-3 text-xs font-medium text-[var(--color-teal)]"
         >
           {statusMessage}
         </p>
@@ -313,16 +338,12 @@ export function McpSettingsScreen({ now = Date.now }: McpSettingsScreenProps) {
       {errorMessage ? (
         <div
           role="alert"
-          className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-danger/30 bg-danger-soft px-4 py-3 text-xs text-danger"
+          className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--color-error)]/30 bg-[var(--color-error-soft)] px-4 py-3 text-xs text-[var(--color-error)]"
         >
           <span>{errorMessage}</span>
-          <button
-            type="button"
-            onClick={() => void loadGrants()}
-            className="rounded border border-danger/40 bg-surface px-2.5 py-1 font-semibold text-danger hover:bg-danger-soft"
-          >
+          <Button variant="secondary" size="sm" onClick={() => void loadGrants()}>
             Reload grants
-          </button>
+          </Button>
         </div>
       ) : null}
 
@@ -330,52 +351,62 @@ export function McpSettingsScreen({ now = Date.now }: McpSettingsScreenProps) {
       {issuedSecret && Date.parse(issuedSecret.expiresAt) > nowMs ? (
         <section
           aria-label="New MCP access token"
-          className="rounded-xl border-2 border-accent bg-accent-soft/60 p-4 shadow-sm"
+          className="rounded-xl border-2 border-[var(--color-teal)] bg-[var(--color-teal-soft)]/60 p-4 shadow-sm"
         >
-          <div className="flex flex-wrap items-start justify-between gap-2">
-            <div>
-              <p className="text-[11px] font-semibold uppercase tracking-wider text-accent">
-                Shown once — copy now
-              </p>
-              <h2 className="mt-0.5 font-serif text-base font-semibold text-ink">
-                New MCP bearer token
-              </h2>
-              <p className="mt-0.5 text-xs text-ink-soft">
-                Grant <span className="font-mono">{issuedSecret.id.slice(0, 8)}</span> · Expires{" "}
-                {formatTimestamp(issuedSecret.expiresAt)}
-              </p>
-            </div>
-            <button
-              type="button"
-              onClick={() => setIssuedSecret(null)}
-              className="rounded-lg border border-line bg-surface px-3 py-1 text-xs font-medium text-ink hover:bg-paper-alt"
-            >
-              Dismiss token
-            </button>
-          </div>
-
-          <div className="mt-3 flex flex-wrap items-center gap-2">
+          <h2 ref={tokenHeadingRef} tabIndex={-1} className="text-lg font-semibold">
+            New MCP bearer token
+          </h2>
+          <p className="mt-1 text-sm">
+            Shown once · Expires {formatTimestamp(issuedSecret.expiresAt)}
+          </p>
+          <div className="mt-3 flex items-center gap-2">
             <input
               ref={tokenInputRef}
-              type="text"
+              type={revealed ? "text" : "password"}
+              autoComplete="off"
+              spellCheck={false}
+              id="grant-token"
               data-testid="mcp-onetime-token"
               aria-label="One-time MCP bearer token"
               readOnly
               value={issuedSecret.token}
               onFocus={(event) => event.currentTarget.select()}
-              className="min-w-0 flex-1 rounded-lg border border-accent/30 bg-surface px-3 py-2 font-mono text-xs text-ink"
+              className="min-w-0 flex-1 rounded-lg border border-[var(--color-border-strong)] bg-[var(--color-surface-elevated)] px-3 py-2 font-mono text-sm"
             />
             <Button
-              size="sm"
-              onClick={() => void handleCopy("token", issuedSecret.token)}
-              className="shrink-0"
+              variant="secondary"
+              onClick={() => {
+                setManualSelection(0);
+                setRevealed(!revealed);
+              }}
             >
-              {copiedKey === "token" ? "Copied token" : "Copy token"}
+              {revealed ? "Hide token" : "Show token"}
             </Button>
           </div>
-          <p className="mt-2 text-xs text-ink-soft">
-            For your security, this raw token is never saved in browser storage and disappears as
-            soon as you dismiss it, leave this page, or sign out.
+          <div className="mt-3 flex flex-wrap gap-2">
+            <Button onClick={() => void handleCopy("token", issuedSecret.token)}>
+              {copiedKey === "token" ? "Copied token" : "Copy token"}
+            </Button>
+            <Button
+              variant="secondary"
+              onClick={() => {
+                setIssuedSecret(null);
+                setStatusMessage(
+                  "Token hidden. The grant remains active until expiry or revocation.",
+                );
+                document.getElementById("create-grant")?.focus();
+              }}
+            >
+              Dismiss token
+            </Button>
+          </div>
+          <p role="status" className="mt-2 text-sm font-medium text-[var(--color-teal)]">
+            {statusMessage}
+          </p>
+          <p className="mt-2 text-sm text-[var(--color-ink-secondary)]">
+            Grant <span className="font-mono">{issuedSecret.id.slice(0, 8)}</span>. Keep this token
+            private. Dismissing it or leaving this page removes it here. A copy may remain on your
+            clipboard.
           </p>
         </section>
       ) : null}
@@ -383,17 +414,22 @@ export function McpSettingsScreen({ now = Date.now }: McpSettingsScreenProps) {
       {/* Active & Expired Grants List */}
       <section
         aria-label="MCP access grants"
-        className="rounded-xl border border-line bg-surface p-4 shadow-sm"
+        className="rounded-xl border border-[var(--color-border)] bg-[var(--color-surface-elevated)] p-4 shadow-sm"
       >
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
-            <h2 className="font-serif text-base font-semibold text-ink">Personal access grants</h2>
-            <p className="text-xs text-ink-soft">
-              Raw secrets are never stored or retrievable after creation.
+            <h2 className="font-serif text-base font-semibold text-[var(--color-ink)]">
+              Personal access grants
+            </h2>
+            <p className="text-xs text-[var(--color-ink-muted)]">
+              {issuedSecret
+                ? "Creating another grant hides the token above. Copy it first. Both grants will remain active."
+                : "You can only copy a token when you create it."}
             </p>
           </div>
           <Button
             size="sm"
+            id="create-grant"
             disabled={loading || issueNeedsReconciliation}
             loading={issuing}
             loadingLabel="Creating grant…"
@@ -408,14 +444,14 @@ export function McpSettingsScreen({ now = Date.now }: McpSettingsScreenProps) {
         </div>
 
         {loading && grants.length === 0 ? (
-          <p className="mt-4 text-sm text-ink-soft">Loading your MCP grants…</p>
+          <p className="mt-4 text-sm text-[var(--color-ink-muted)]">Loading your MCP grants…</p>
         ) : grants.length === 0 ? (
-          <p className="mt-4 rounded-lg border border-dashed border-line bg-paper-alt p-4 text-center text-xs text-ink-soft">
+          <p className="mt-4 rounded-lg border border-dashed border-[var(--color-border)] bg-[var(--color-surface-subtle)] p-4 text-center text-xs text-[var(--color-ink-muted)]">
             No MCP grants have been created yet. Create a grant above to connect an external MCP
             client.
           </p>
         ) : (
-          <ul className="mt-4 divide-y divide-line">
+          <ul className="mt-4 divide-y divide-[var(--color-border)]">
             {grants.map((grant) => {
               const expired = Date.parse(grant.expiresAt) <= nowMs;
               return (
@@ -425,20 +461,20 @@ export function McpSettingsScreen({ now = Date.now }: McpSettingsScreenProps) {
                 >
                   <div className="min-w-0">
                     <div className="flex flex-wrap items-center gap-2">
-                      <span className="font-mono text-sm font-semibold text-ink">
+                      <span className="font-mono text-sm font-semibold text-[var(--color-ink)]">
                         Grant {grant.id.slice(0, 8)}
                       </span>
                       <span
                         className={`inline-flex items-center rounded-full border px-2 py-0.5 text-[11px] font-medium ${
                           expired
-                            ? "border-warn/30 bg-warn-soft text-warn"
-                            : "border-accent/30 bg-accent-soft text-accent"
+                            ? "border-[var(--color-warning)]/30 bg-[var(--color-warning-soft)] text-[var(--color-warning)]"
+                            : "border-[var(--color-teal)]/30 bg-[var(--color-teal-soft)] text-[var(--color-teal)]"
                         }`}
                       >
                         {expired ? "Expired" : "Active"}
                       </span>
                     </div>
-                    <p className="mt-0.5 text-xs text-ink-soft">
+                    <p className="mt-0.5 text-xs text-[var(--color-ink-muted)]">
                       {expired ? "Expired" : "Expires"} {formatTimestamp(grant.expiresAt)}
                     </p>
                   </div>
@@ -467,18 +503,14 @@ export function McpSettingsScreen({ now = Date.now }: McpSettingsScreenProps) {
       >
         {pendingRevoke ? (
           <div className="space-y-4">
-            <p className="text-sm text-ink">
+            <p className="text-sm text-[var(--color-ink)]">
               Grant <span className="font-mono font-semibold">{pendingRevoke.id.slice(0, 8)}</span>{" "}
               (expires {formatTimestamp(pendingRevoke.expiresAt)}) will be permanently revoked.
             </p>
             <div className="flex flex-wrap justify-end gap-2">
-              <button
-                type="button"
-                onClick={() => setPendingRevoke(null)}
-                className="rounded-lg border border-line bg-surface px-3.5 py-2 text-xs font-medium text-ink hover:bg-paper-alt"
-              >
+              <Button variant="secondary" size="sm" onClick={() => setPendingRevoke(null)}>
                 Cancel
-              </button>
+              </Button>
               <Button
                 size="sm"
                 variant="destructive"

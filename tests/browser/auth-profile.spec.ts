@@ -129,6 +129,7 @@ test("R2 profile editing, address edit, and secondary address archive", async ({
   // Archive secondary Office address (active Home Archive button remains disabled)
   await expect(page.locator("li", { hasText: "Home (Main Gate)" }).getByRole("button", { name: "Archive" })).toBeDisabled();
   await page.locator("li", { hasText: "Office" }).getByRole("button", { name: "Archive" }).click();
+  await page.getByRole("button", { name: "Confirm archive" }).click();
   await expect(page.getByText('Archived delivery address "Office".')).toBeVisible();
 });
 
@@ -230,6 +231,12 @@ test("R2 mobile setup handles denied browser geolocation and offers a keyboard m
   await page.getByRole("button", { name: "Save delivery address" }).click();
   await expect(page.getByText("Use your current location or choose a pin on the map.")).toBeVisible();
 
+  await page.route("https://tile.openstreetmap.org/**", (route) => route.fulfill({ status: 503 }));
+  await page.getByRole("button", { name: "Choose pin on map" }).click();
+  await expect(page.getByText(/Map tiles are unavailable/)).toBeVisible();
+  await expect(page.getByRole("button", { name: "Use this pin" })).toBeDisabled();
+  await expect(page.getByLabel("Delivery address", { exact: true })).toHaveValue("Home");
+  await page.getByRole("button", { name: "Hide map" }).click();
   await page.route("https://tile.openstreetmap.org/**", (route) => route.fulfill({
     contentType: "image/svg+xml",
     body: '<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256"/>',
@@ -247,9 +254,12 @@ test("R2 mobile setup handles denied browser geolocation and offers a keyboard m
     },
   }));
   await page.getByRole("button", { name: "Choose pin on map" }).click();
+  await expect(page.getByRole("region", { name: "Bengaluru delivery map" })).toHaveAttribute("tabindex", "0");
   await page.getByRole("region", { name: "Bengaluru delivery map" }).press("ArrowRight");
   await page.getByRole("button", { name: "Use this pin" }).click();
   await expect(page.getByText("Delivery location selected.")).toBeVisible();
+  await expect(page.getByLabel("Delivery address", { exact: true })).toHaveValue("Home");
+  await page.getByRole("button", { name: "Use suggested address" }).click();
   await expect(page.getByLabel("Delivery address", { exact: true })).toHaveValue("Sample Pin Road, Bengaluru");
 
   const scrollWidth = await page.evaluate(() => document.documentElement.scrollWidth);

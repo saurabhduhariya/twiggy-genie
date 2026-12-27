@@ -6,13 +6,13 @@ export type ButtonSize = "sm" | "md";
 
 const variantClasses: Record<ButtonVariant, string> = {
   primary:
-    "bg-[var(--color-teal)] text-[var(--color-on-teal)] border border-[var(--color-teal)] hover:bg-[var(--color-teal-hover)] active:bg-[var(--color-teal-active)]",
+    "bg-[var(--color-teal)] text-[var(--color-on-teal)] border border-[var(--color-teal)] enabled:hover:bg-[var(--color-teal-hover)] enabled:active:bg-[var(--color-teal-active)]",
   secondary:
-    "bg-[var(--color-surface-elevated)] text-[var(--color-ink)] border border-[var(--color-border-strong)] hover:bg-[var(--color-surface)] active:bg-[var(--color-surface-subtle)]",
+    "bg-[var(--color-surface-elevated)] text-[var(--color-ink)] border border-[var(--color-border-strong)] enabled:hover:bg-[var(--color-teal-soft)] enabled:active:bg-[var(--color-surface-subtle)]",
   ghost:
-    "bg-transparent text-[var(--color-ink-secondary)] border border-transparent hover:bg-[var(--color-surface)] hover:text-[var(--color-ink)] active:bg-[var(--color-surface-subtle)]",
+    "bg-transparent text-[var(--color-ink-secondary)] border border-transparent enabled:hover:bg-[var(--color-teal-soft)] enabled:hover:text-[var(--color-ink)] enabled:active:bg-[var(--color-surface-subtle)]",
   destructive:
-    "bg-[var(--color-error)] text-white border border-[var(--color-error)] hover:bg-[var(--color-error-hover)]",
+    "bg-[var(--color-error)] text-white border border-[var(--color-error)] enabled:hover:bg-[var(--color-error-hover)] enabled:active:bg-[var(--color-error-active)]",
 };
 
 const sizeClasses: Record<ButtonSize, string> = {
@@ -85,8 +85,8 @@ export function IconButton({
         "inline-flex min-h-11 min-w-11 items-center justify-center rounded-[var(--radius-md)] transition-colors",
         "cursor-pointer disabled:cursor-not-allowed disabled:bg-[var(--color-disabled-bg)] disabled:text-[var(--color-disabled-ink)]",
         variant === "secondary"
-          ? "bg-[var(--color-surface-elevated)] text-[var(--color-ink)] border border-[var(--color-border-strong)] hover:bg-[var(--color-surface)]"
-          : "bg-transparent text-[var(--color-ink-secondary)] border border-transparent hover:bg-[var(--color-surface)] hover:text-[var(--color-ink)]",
+          ? "bg-[var(--color-surface-elevated)] text-[var(--color-ink)] border border-[var(--color-border-strong)] enabled:hover:bg-[var(--color-teal-soft)]"
+          : "bg-transparent text-[var(--color-ink-secondary)] border border-transparent enabled:hover:bg-[var(--color-teal-soft)] enabled:hover:text-[var(--color-ink)]",
         className,
       ]
         .filter(Boolean)

@@ -1,17 +1,11 @@
+import { Button } from "../components/Button";
 import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
 import { formatPaiseInr } from "../cart/formatters";
 import type { ChatController } from "../chat/chatController";
 import { CancelReviewCard } from "../checkout/CancelReviewCard";
 import type { AppPath } from "../navigation/routes";
-import {
-  isCancellableStatus,
-  type OrderTrackerRegistry,
-} from "./orderTracker";
-import {
-  formatStatusLabel,
-  formatTimestamp,
-  OrderTrackingTimeline,
-} from "./OrderTrackingTimeline";
+import { isCancellableStatus, type OrderTrackerRegistry } from "./orderTracker";
+import { formatStatusLabel, formatTimestamp, OrderTrackingTimeline } from "./OrderTrackingTimeline";
 
 export type OrderDetailScreenProps = {
   orderId: string;
@@ -37,11 +31,7 @@ export function OrderDetailScreen({
     [chatController],
   );
 
-  const tracking = useSyncExternalStore(
-    subscribeOrder,
-    getOrderSnapshot,
-    getOrderSnapshot,
-  );
+  const tracking = useSyncExternalStore(subscribeOrder, getOrderSnapshot, getOrderSnapshot);
 
   const chat = useSyncExternalStore(
     subscribeChat,
@@ -97,10 +87,7 @@ export function OrderDetailScreen({
 
   async function handleDeclineCancel() {
     setActionError(null);
-    const res = await chatController.sendAction(
-      { kind: "decline" },
-      { label: "Keep order" },
-    );
+    const res = await chatController.sendAction({ kind: "decline" }, { label: "Keep order" });
     if (!res.ok && res.error) {
       setActionError(res.error);
     }
@@ -109,17 +96,13 @@ export function OrderDetailScreen({
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <button
-          type="button"
-          onClick={() => onNavigate("/orders")}
-          className="inline-flex items-center gap-1.5 rounded-lg border border-line bg-surface px-3 py-1.5 text-xs font-medium text-ink transition hover:bg-paper-alt"
-        >
+        <Button variant="secondary" onClick={() => onNavigate("/orders")}>
           ← Back to orders
-        </button>
+        </Button>
         <span
           role="note"
           aria-label={`Full order reference ${orderId}`}
-          className="max-w-full break-all text-right font-mono text-xs text-ink-soft"
+          className="max-w-full break-all text-right font-mono text-xs text-[var(--color-ink-muted)]"
         >
           Order {orderId}
         </span>
@@ -128,7 +111,7 @@ export function OrderDetailScreen({
       {tracking.connection === "loading" && !order ? (
         <section
           aria-label="Loading order details"
-          className="rounded-xl border border-line bg-surface p-6 text-center text-sm text-ink-soft"
+          className="rounded-xl border border-[var(--color-border)] bg-[var(--color-surface-elevated)] p-6 text-center text-sm text-[var(--color-ink-muted)]"
         >
           Loading authoritative order details…
         </section>
@@ -136,31 +119,37 @@ export function OrderDetailScreen({
 
       {order ? (
         <>
-          <section className="rounded-xl border border-line bg-surface p-4 shadow-sm">
+          <section className="rounded-xl border border-[var(--color-border)] bg-[var(--color-surface-elevated)] p-4 shadow-sm">
             <div className="flex flex-wrap items-start justify-between gap-3">
               <div className="min-w-0">
-                <p className="text-xs font-medium uppercase tracking-wider text-ink-soft">
+                <p className="text-xs font-medium uppercase tracking-wider text-[var(--color-ink-muted)]">
                   {order.restaurant.cuisine}
                 </p>
-                <h1 className="mt-0.5 break-words font-serif text-2xl font-bold text-ink">
+                <h1 className="mt-0.5 break-words font-serif text-2xl font-bold text-[var(--color-ink)]">
                   {order.restaurant.name}
                 </h1>
-                <p className="mt-1 text-xs text-ink-soft">
+                <p className="mt-1 text-xs text-[var(--color-ink-muted)]">
                   Placed {formatTimestamp(order.placedAt)} · Status:{" "}
-                  <strong className="text-ink">{formatStatusLabel(order.status)}</strong>
+                  <strong className="text-[var(--color-ink)]">
+                    {formatStatusLabel(order.status)}
+                  </strong>
                 </p>
               </div>
               <div className="text-right">
-                <p className="text-xl font-bold text-ink">{formatPaiseInr(order.totalPaise)}</p>
-                <p className="text-xs text-ink-soft">Original ETA {order.etaMinutes} min</p>
+                <p className="text-xl font-bold text-[var(--color-ink)]">
+                  {formatPaiseInr(order.totalPaise)}
+                </p>
+                <p className="text-xs text-[var(--color-ink-muted)]">
+                  Original ETA {order.etaMinutes} min
+                </p>
               </div>
             </div>
 
-            <div className="mt-4 border-t border-line pt-3">
-              <h2 className="text-xs font-semibold uppercase tracking-wider text-ink-soft">
+            <div className="mt-4 border-t border-[var(--color-border)] pt-3">
+              <h2 className="text-xs font-semibold uppercase tracking-wider text-[var(--color-ink-muted)]">
                 Items ordered
               </h2>
-              <ul className="mt-2 space-y-1.5 text-sm text-ink">
+              <ul className="mt-2 space-y-1.5 text-sm text-[var(--color-ink)]">
                 {order.items.map((item) => (
                   <li key={item.dishId} className="flex items-start justify-between gap-2">
                     <span className="min-w-0 break-words">
@@ -174,26 +163,25 @@ export function OrderDetailScreen({
               </ul>
             </div>
 
-            <div className="mt-4 border-t border-line pt-3 text-xs text-ink-soft">
+            <div className="mt-4 border-t border-[var(--color-border)] pt-3 text-xs text-[var(--color-ink-muted)]">
               <h2 className="font-semibold uppercase tracking-wider">Delivery address</h2>
-              <p className="mt-1 break-words text-sm text-ink">
+              <p className="mt-1 break-words text-sm text-[var(--color-ink)]">
                 <strong>{order.delivery.label}</strong> — {order.delivery.city}
               </p>
             </div>
 
             {canOfferCancel ? (
-              <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-line pt-3">
-                <p className="text-xs text-ink-soft">
+              <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-[var(--color-border)] pt-3">
+                <p className="text-xs text-[var(--color-ink-muted)]">
                   Orders can be cancelled before preparation begins, subject to server validation.
                 </p>
-                <button
-                  type="button"
+                <Button
+                  variant="secondary"
                   disabled={chatBusy}
                   onClick={() => void handleRequestCancel()}
-                  className="rounded-lg border border-danger/40 bg-danger-soft px-3.5 py-1.5 text-xs font-semibold text-danger transition hover:bg-danger hover:text-white disabled:cursor-not-allowed disabled:opacity-50"
                 >
                   {chatBusy ? "Working…" : "Cancel order"}
-                </button>
+                </Button>
               </div>
             ) : null}
           </section>
@@ -214,7 +202,7 @@ export function OrderDetailScreen({
             chat.lastError.code === "ORDER_NOT_CANCELLABLE") ? (
             <div
               role="alert"
-              className="rounded-xl border border-warn/40 bg-warn-soft p-3 text-xs text-warn"
+              className="rounded-xl border border-[var(--color-warning)]/40 bg-[var(--color-warning-soft)] p-3 text-xs text-[var(--color-warning)]"
             >
               <strong className="font-semibold">Cancellation could not be completed:</strong>{" "}
               {chat.lastError.message}
@@ -224,7 +212,7 @@ export function OrderDetailScreen({
           {actionError ? (
             <div
               role="alert"
-              className="rounded-xl border border-danger/30 bg-danger-soft p-3 text-xs text-danger"
+              className="rounded-xl border border-[var(--color-error)]/30 bg-[var(--color-error-soft)] p-3 text-xs text-[var(--color-error)]"
             >
               {actionError}
             </div>
@@ -233,19 +221,15 @@ export function OrderDetailScreen({
           {chat.status === "unknown" ? (
             <div
               role="status"
-              className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-warn/40 bg-warn-soft p-3 text-xs text-warn"
+              className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--color-warning)]/40 bg-[var(--color-warning-soft)] p-3 text-xs text-[var(--color-warning)]"
             >
               <span>
                 {chat.statusMessage ??
                   "The last request outcome is uncertain. Reconcile before retrying."}
               </span>
-              <button
-                type="button"
-                onClick={() => void chatController.reconcile()}
-                className="rounded border border-warn/40 bg-surface px-2.5 py-1 font-semibold text-warn hover:bg-warn-soft"
-              >
+              <Button variant="secondary" onClick={() => void chatController.reconcile()}>
                 Reconcile state
-              </button>
+              </Button>
             </div>
           ) : null}
 
@@ -257,16 +241,12 @@ export function OrderDetailScreen({
       ) : tracking.errorMessage ? (
         <div
           role="alert"
-          className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-danger/30 bg-danger-soft p-4 text-sm text-danger"
+          className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[var(--color-error)]/30 bg-[var(--color-error-soft)] p-4 text-sm text-[var(--color-error)]"
         >
           <span>{tracking.errorMessage}</span>
-          <button
-            type="button"
-            onClick={() => void tracker.refreshNow(orderId)}
-            className="rounded-lg border border-danger/40 bg-surface px-3 py-1 text-xs font-semibold text-danger hover:bg-danger-soft"
-          >
+          <Button variant="secondary" onClick={() => void tracker.refreshNow(orderId)}>
             Retry
-          </button>
+          </Button>
         </div>
       ) : null}
     </div>

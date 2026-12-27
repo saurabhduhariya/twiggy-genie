@@ -10,6 +10,7 @@ export type PreferencesDraft = {
 };
 
 type PreferencesFormProps = {
+  id?: string;
   initialDiet?: Diet;
   initialAllergens?: readonly Allergen[];
   initialBudget?: number | null;
@@ -17,10 +18,11 @@ type PreferencesFormProps = {
   submitDisabled?: boolean;
   busy?: boolean;
   serverError?: string | null;
-  onSubmit: (draft: PreferencesDraft) => Promise<void> | void;
+  onSubmit: (draft: PreferencesDraft, addressId?: string) => Promise<void> | void;
 };
 
 export function PreferencesForm({
+  id,
   initialDiet = "veg",
   initialAllergens = [],
   initialBudget = null,
@@ -57,15 +59,23 @@ export function PreferencesForm({
     }
 
     setBudgetError(null);
-    await onSubmit({
-      diet,
-      allergens,
-      budget: budgetParsed.value,
-    });
+    const submitter = (event.nativeEvent as SubmitEvent).submitter;
+    const addressId =
+      submitter instanceof HTMLButtonElement && submitter.name === "addressId"
+        ? submitter.value
+        : undefined;
+    await onSubmit(
+      {
+        diet,
+        allergens,
+        budget: budgetParsed.value,
+      },
+      addressId,
+    );
   }
 
   return (
-    <form onSubmit={handleSubmit} noValidate className="flex flex-col gap-3.5">
+    <form id={id} onSubmit={handleSubmit} noValidate className="flex flex-col gap-3.5">
       {serverError && (
         <Alert tone="error" title="Could not save profile">
           {serverError}
@@ -73,7 +83,9 @@ export function PreferencesForm({
       )}
 
       <fieldset disabled={busy}>
-        <legend className="mb-1.5 text-sm font-bold text-[var(--color-ink)]">Dietary preference</legend>
+        <legend className="mb-1.5 text-sm font-bold text-[var(--color-ink)]">
+          Dietary preference
+        </legend>
         <div className="grid grid-cols-2 gap-2">
           {DIET_OPTIONS.map((option) => {
             const selected = diet === option.value;

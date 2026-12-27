@@ -40,44 +40,7 @@
 .paper-theme {
   --color-surface: var(--color-canvas);
   --color-surface-elevated: var(--color-canvas);
-  --color-surface-subtle: color-mix(in srgb, var(--color-canvas) 94%, var(--color-ink));
-  --color-border: var(--color-ink);
-  --color-border-strong: var(--color-ink);
-  --focus-ring-color: var(--color-ink);
-
-  --color-teal: var(--color-ink);
-  --color-teal-soft: var(--color-canvas);
-  --color-teal-border: var(--color-ink);
-  --color-saffron: var(--color-ink);
-  --color-saffron-ink: var(--color-ink);
-  --color-saffron-soft: var(--color-canvas);
-  --color-saffron-border: var(--color-ink);
-  --color-success: var(--color-ink);
-  --color-success-soft: var(--color-canvas);
-  --color-success-border: var(--color-ink);
-  --color-warning: var(--color-ink);
-  --color-warning-soft: var(--color-canvas);
-  --color-warning-border: var(--color-ink);
-  --color-error: var(--color-ink);
-  --color-error-soft: var(--color-canvas);
-  --color-error-border: var(--color-ink);
-  --color-info: var(--color-ink);
-  --color-info-soft: var(--color-canvas);
-  --color-info-border: var(--color-ink);
-  --color-disabled-bg: var(--color-surface-subtle);
-}
-
-.paper-theme button:is([data-button-variant="primary"], [data-button-variant="destructive"]):enabled {
-  background-color: var(--color-canvas);
-  color: var(--color-ink);
-}
-
-.paper-theme button[data-button-variant]:enabled:hover {
-  background-color: var(--color-surface-subtle);
-}
-
-.paper-theme button[data-button-variant]:disabled {
-  border-color: var(--color-ink-muted);
+  --color-surface-subtle: #ecebe2;
 }
 
 .skip-link {
@@ -134,4 +97,47 @@
     transition-duration: 0.01ms;
     scroll-behavior: auto;
   }
+}
+
+.app-shell main :where(a, button, input, textarea, select, summary, [tabindex], [data-genie-reply]) {
+  scroll-margin-top: calc(var(--header-height) + 1rem);
+}
+
+#checkout-heading {
+  scroll-margin-top: calc(var(--header-height) + 4rem);
+}
+
+html:has(.app-shell) {
+  scroll-padding-bottom: calc(5rem + env(safe-area-inset-bottom));
+}
+
+.mobile-cart {
+  padding-bottom: calc(0.625rem + env(safe-area-inset-bottom));
+}
+
+@media (min-width: 64rem) {
+  html:has(.app-shell) {
+    scroll-padding-bottom: 1rem;
+  }
+}
+
+@media (max-height: 28rem) {
+  .app-shell > header,
+  .app-shell .mobile-cart {
+    position: static;
+  }
+
+  .app-shell main :where(a, button, input, textarea, select, summary, [tabindex], [data-genie-reply]),
+  #checkout-heading {
+    scroll-margin-top: 1rem;
+  }
+
+  html:has(.app-shell) {
+    scroll-padding-bottom: 1rem;
+  }
+}
+
+/* Keep the one-time copy controls clear of the fixed mobile cart. */
+.app-shell:has(#grant-token) .mobile-cart {
+  display: none;
 }

@@ -170,7 +170,11 @@ test("R2.1 stale addAddress resolution in SetupScreen does not populate Account 
   await page.context().setGeolocation({ latitude: 12.968, longitude: 77.587 });
   await page.route("https://photon.komoot.io/reverse?*", (route) => route.fulfill({ status: 503 }));
   await page.getByLabel("Delivery address", { exact: true }).fill("Account A Secret Home");
+  const lookup = page.waitForResponse((response) => new URL(response.url()).hostname === "photon.komoot.io");
   await page.getByRole("button", { name: "Use current location" }).click();
+  expect((await lookup).status()).toBe(503);
+  await expect(page.getByText(/Address lookup is unavailable/)).toBeVisible();
+  await expect(page.getByLabel("Delivery address", { exact: true })).toHaveValue("Account A Secret Home");
   await expect(page.getByText("Delivery location selected.")).toBeVisible();
   await page.getByRole("button", { name: "Save delivery address" }).click();
   const addAddrAId = await waitForCall(page, "addAddress");

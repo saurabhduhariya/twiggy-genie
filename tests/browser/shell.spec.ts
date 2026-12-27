@@ -85,3 +85,19 @@ test("R1 mobile cart drawer and navigation drawer work via keyboard with reduced
   await expect(navDrawer).toHaveCount(0);
   await expect(openNav).toBeFocused();
 });
+
+test("new routes start at the top and Back returns to the previous reading position", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 800 });
+  await page.goto("/profile?devScenario=profile-edit");
+  await expect(page.getByRole("button", { name: "Save profile changes" })).toBeVisible();
+  await page.evaluate(() => window.scrollTo(0, 330));
+  const before = await page.evaluate(() => window.scrollY);
+  expect(before).toBeGreaterThan(100);
+  await page.getByRole("button", { name: "Open navigation menu" }).click();
+  await page.getByRole("link", { name: "Genie", exact: true }).click();
+  await expect(page.getByLabel("Ask Twiggy Genie")).toBeVisible();
+  await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(0);
+  await page.goBack();
+  await expect(page.getByRole("button", { name: "Save profile changes" })).toBeVisible();
+  await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(before);
+});

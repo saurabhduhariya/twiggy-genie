@@ -61,11 +61,16 @@ export function useVoiceInput(
     stopTracks(recording.stream);
   }, []);
 
+  const previous = useRef({ conversationId, disabled, transcribe });
   useLayoutEffect(() => {
+    const last = previous.current;
+    if (last.conversationId === conversationId && last.disabled === disabled && last.transcribe === transcribe) return;
+    previous.current = { conversationId, disabled, transcribe };
+    discard();
     setState("idle");
     setMessage("");
-    return discard;
   }, [conversationId, disabled, discard, transcribe]);
+  useLayoutEffect(() => discard, [discard]);
 
   function cancel() {
     discard();
@@ -81,7 +86,7 @@ export function useVoiceInput(
 
   function stop() {
     const recording = active.current;
-    if (!recording || recording.recorder?.state !== "recording") return;
+    if (recording?.recorder?.state !== "recording") return;
     recording.stopping = true;
     clearTimeout(recording.timer);
     recording.recorder.stop();

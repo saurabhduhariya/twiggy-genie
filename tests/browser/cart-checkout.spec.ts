@@ -266,3 +266,24 @@ test("R4 mobile 360px checkout drawer, double-click safety, and account switch i
   await expect(page.getByText("Order 1 dosa")).toHaveCount(0);
   expect(consoleErrors).toEqual([]);
 });
+
+test("mobile review closes only after the new prompt arrives and focuses its heading", async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 800 });
+  await page.goto("/chat?devScenario=r4-m04-quantity");
+  await page.getByRole("button", { name: "Order 1 Mysore Masala Dosa from Chaat Hub 1" }).click();
+  const review = page.getByRole("region", { name: "Checkout order review" });
+  await expect(review).toBeVisible();
+  await page.getByRole("button", { name: "Open cart" }).click();
+  const drawer = page.getByRole("dialog", { name: "Order cart" });
+  await drawer.getByRole("button", { name: "Increase quantity of Mysore Masala Dosa" }).click();
+  await expect(drawer.getByLabel("Quantity of Mysore Masala Dosa: 2")).toBeVisible();
+  await expect(review).toHaveCount(0);
+  await drawer.getByRole("button", { name: "Review order" }).click();
+  await expect(drawer).toHaveCount(0);
+  const heading = review.getByRole("heading", { name: "Chaat Hub 1" });
+  await expect(heading).toBeFocused();
+  await expect(heading).toBeInViewport({ ratio: 1 });
+  expect((await heading.boundingBox())?.y).toBeGreaterThan(65);
+  await expect(review.getByRole("button", { name: /Confirm & place order \(₹686\)/ })).toBeEnabled();
+  await expect(page.getByRole("region", { name: "Order placement confirmation" })).toHaveCount(0);
+});

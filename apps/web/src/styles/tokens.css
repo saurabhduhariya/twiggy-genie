@@ -12,7 +12,7 @@
   --color-ink-muted: #536864;
 
   --color-border: #dcd2be;
-  --color-border-strong: #bfb297;
+  --color-border-strong: #6b8077;
 
   --color-teal: #075b4e;
   --color-teal-hover: #05473d;
@@ -36,6 +36,7 @@
 
   --color-error: #a32424;
   --color-error-hover: #821b1b;
+  --color-error-active: #691616;
   --color-error-soft: #fceaea;
   --color-error-border: #e4a3a3;
 
@@ -43,8 +44,8 @@
   --color-info-soft: #eaf3fa;
   --color-info-border: #a1c6e2;
 
-  --color-disabled-bg: #e7e1d4;
-  --color-disabled-ink: #6a7774;
+  --color-disabled-bg: #ebe9e1;
+  --color-disabled-ink: #54645e;
 
   /* Typography */
   --font-display: Georgia, "Iowan Old Style", "Palatino Linotype", "Book Antiqua", serif;

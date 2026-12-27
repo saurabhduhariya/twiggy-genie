@@ -1,3 +1,4 @@
+import { Button } from "../components/Button";
 import type { Prompt, Order } from "@twiggy/contracts";
 import { formatPaiseInr } from "../cart/formatters";
 
@@ -21,29 +22,29 @@ export function CancelReviewCard({
   return (
     <section
       aria-label="Order cancellation review"
-      className="rounded-xl border-2 border-danger/40 bg-surface p-4 shadow-sm"
+      className="rounded-xl border-2 border-[var(--color-error)]/40 bg-[var(--color-surface-elevated)] p-4 shadow-sm"
     >
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div>
-          <p className="text-[11px] font-semibold uppercase tracking-wider text-danger">
+          <p className="text-[11px] font-semibold uppercase tracking-wider text-[var(--color-error)]">
             Explicit cancellation confirmation required
           </p>
-          <h3 className="mt-0.5 font-serif text-lg font-semibold text-ink">
+          <h3 className="mt-0.5 font-serif text-lg font-semibold text-[var(--color-ink)]">
             Cancel order at {matchedOrder?.restaurant.name ?? "this restaurant"}
           </h3>
-          <p className="mt-0.5 font-mono text-xs text-ink-soft">
+          <p className="mt-0.5 font-mono text-xs text-[var(--color-ink-muted)]">
             Order reference: {prompt.orderId.slice(0, 8)}
           </p>
         </div>
         {matchedOrder ? (
-          <span className="rounded-lg bg-paper-alt px-2.5 py-1 text-sm font-semibold text-ink">
+          <span className="rounded-lg bg-[var(--color-surface-subtle)] px-2.5 py-1 text-sm font-semibold text-[var(--color-ink)]">
             {formatPaiseInr(matchedOrder.totalPaise)}
           </span>
         ) : null}
       </div>
 
       {matchedOrder ? (
-        <ul className="mt-3 space-y-1 rounded-lg border border-line bg-paper-alt px-3 py-2 text-xs text-ink">
+        <ul className="mt-3 space-y-1 rounded-lg border border-[var(--color-border)] bg-[var(--color-surface-subtle)] px-3 py-2 text-xs text-[var(--color-ink)]">
           {matchedOrder.items.map((item) => (
             <li key={item.dishId} className="flex items-center justify-between gap-2">
               <span>
@@ -55,32 +56,22 @@ export function CancelReviewCard({
         </ul>
       ) : null}
 
-      <p className="mt-3 rounded-lg border border-line bg-paper-alt px-3 py-2 text-sm text-ink">
+      <p className="mt-3 rounded-lg border border-[var(--color-border)] bg-[var(--color-surface-subtle)] px-3 py-2 text-sm text-[var(--color-ink)]">
         {prompt.text}
       </p>
 
-      <p className="mt-3 text-xs text-ink-soft">
+      <p className="mt-3 text-xs text-[var(--color-ink-muted)]">
         Cancelling this order is permanent once confirmed by the server. Previous cart items will
         not be restored automatically.
       </p>
 
       <div className="mt-4 flex flex-wrap items-center gap-2">
-        <button
-          type="button"
-          disabled={busy}
-          onClick={onConfirm}
-          className="rounded-lg bg-danger px-4 py-2 text-sm font-semibold text-white transition hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50"
-        >
+        <Button variant="destructive" disabled={busy} onClick={onConfirm}>
           {busy ? "Submitting…" : "Confirm cancellation"}
-        </button>
-        <button
-          type="button"
-          disabled={busy}
-          onClick={onDecline}
-          className="rounded-lg border border-line bg-surface px-4 py-2 text-sm font-medium text-ink transition hover:bg-paper-alt disabled:cursor-not-allowed disabled:opacity-50"
-        >
+        </Button>
+        <Button variant="secondary" disabled={busy} onClick={onDecline}>
           Keep order
-        </button>
+        </Button>
       </div>
     </section>
   );

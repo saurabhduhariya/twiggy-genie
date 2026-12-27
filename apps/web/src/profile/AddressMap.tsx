@@ -25,7 +25,7 @@ export function AddressMap({
   disabled: boolean;
   onSelect: (position: AddressPosition) => void;
 }) {
-  const mapNode = useRef<HTMLDivElement>(null);
+  const mapNode = useRef<HTMLElement>(null);
   const mapRef = useRef<LeafletMap | null>(null);
   const hintId = useId();
   const [status, setStatus] = useState<"loading" | "ready" | "unavailable">("loading");
@@ -70,8 +70,10 @@ export function AddressMap({
             const bounds = tile.getBoundingClientRect();
             return (
               tile.naturalWidth > 0 &&
-              x >= bounds.left && x < bounds.right &&
-              y >= bounds.top && y < bounds.bottom
+              x >= bounds.left &&
+              x < bounds.right &&
+              y >= bounds.top &&
+              y < bounds.bottom
             );
           });
           setStatus(centreLoaded ? "ready" : "unavailable");
@@ -103,11 +105,9 @@ export function AddressMap({
         Drag, tap, or use the arrow keys to move the pin. Zoom in for a precise location.
       </p>
       <div className="relative isolate w-full overflow-hidden rounded-[var(--radius-md)] border border-[var(--color-border)]">
-        <div
+        <section
           ref={mapNode}
-          tabIndex={0}
-          role="region"
-          aria-label={city + " delivery map"}
+          aria-label={`${city} delivery map`}
           aria-describedby={hintId}
           className="h-64 w-full focus-visible:outline-offset-[-3px]"
         />
@@ -117,11 +117,14 @@ export function AddressMap({
         />
       </div>
       {status === "loading" && (
-        <p role="status" className="text-xs text-[var(--color-ink-muted)]">Loading map…</p>
+        <p role="status" className="text-xs text-[var(--color-ink-muted)]">
+          Loading map…
+        </p>
       )}
       {status === "unavailable" && (
         <p role="status" className="text-xs text-[var(--color-ink-muted)]">
-          Map tiles are unavailable here. Move the map, reopen it to retry, or use your current location.
+          Map tiles are unavailable here. Move the map, reopen it to retry, or use your current
+          location.
         </p>
       )}
       <div className="flex flex-wrap gap-2">
